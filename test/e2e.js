@@ -828,7 +828,19 @@ const CANNED_BANK = (() => {
     if (!opts.includes('Shape of You')) throw new Error('اسم الأغنية الصح مو موجود');
   });
 
-  await step('الآيفون: سؤال الأغنية ينحوّل لـ«منو يغني» بلا خيارات', async () => {
+  /* قرار 2026-10-15: المقاطع تشتغل بالآيفون هم — ما يرجع شرط المنصة بالغلط */
+  await step('مقاطع الأغاني مسموحة بالآيفون والأندرويد', async () => {
+    const r = await page.evaluate(() => {
+      const real = window.currentPlatform;
+      const out = {};
+      for (const p of ['ios', 'android', 'web']) { window.currentPlatform = () => p; out[p] = songClipsAllowed(); }
+      window.currentPlatform = real;
+      return out;
+    });
+    if (!r.ios || !r.android) throw new Error('المقاطع مطفّية بمنصة: ' + JSON.stringify(r));
+  });
+
+  await step('مفتاح الإطفاء: سؤال الأغنية ينحوّل لـ«منو يغني» بلا خيارات', async () => {
     const r = await page.evaluate(() => songQuestionToText({
       mediaType: 'song', text: 'خمّن', answer: 'Shape of You - Ed Sheeran',
       decoys: ['Perfect - Ed Sheeran', 'Thinking Out Loud - Ed Sheeran']
@@ -1589,56 +1601,49 @@ const CANNED_BANK = (() => {
     if (!r.answer.includes(' - ')) throw new Error('تغيّر الجواب بأندرويد: ' + r.answer);
   });
 
-  await step('على الآيفون: يتحوّل لسؤال نصي «منو يغني…؟» بلا مقطع', async () => {
+  /* قرار صاحب التطبيق 2026-10-15: الآيفون مثل أندرويد بالضبط */
+  await step('على الآيفون: السؤال يبقى صوتي مثل أندرويد', async () => {
     const r = await page.evaluate(() => {
       const real = window.Capacitor;
       window.Capacitor = { getPlatform: () => 'ios' };
       try {
         const qs = pickQuestionsForBankTopic('أغاني تجريبية');
-        return {
-          media: qs.map(q => q.mediaType),
-          images: qs.map(q => q.image),
-          text: qs[0].text,
-          answer: qs[0].answer,
-          count: qs.length
-        };
+        return { media: qs.map(q => q.mediaType), text: qs[0].text, answer: qs[0].answer, count: qs.length };
       } finally { window.Capacitor = real; }
     });
     if (r.count !== 6) throw new Error('عدد الأسئلة تغيّر: ' + r.count);
-    if (r.media.some(m => m === 'song')) throw new Error('بقي سؤال صوتي بالآيفون');
-    if (r.images.some(Boolean)) throw new Error('بقيت بيانات المقطع بالآيفون');
-    if (!/^منو يغني «.+»؟$/.test(r.text)) throw new Error('صيغة السؤال غلط: ' + r.text);
-    if (r.answer.includes(' - ')) throw new Error('الجواب لازم يكون اسم المطرب بس: ' + r.answer);
-    if (!r.answer.startsWith('مطرب')) throw new Error('الجواب مو اسم المطرب: ' + r.answer);
+    if (!r.media.every(m => m === 'song')) throw new Error('انشال الصوت من الآيفون: ' + r.media.join(','));
+    if (r.text !== 'خمّن اسم هذي الأغنية') throw new Error('تغيّر نص السؤال بالآيفون: ' + r.text);
+    if (!r.answer.includes(' - ')) throw new Error('تغيّر الجواب بالآيفون: ' + r.answer);
   });
 
-  await step('الآيفون ما ينادي متجر آبل إطلاقاً', async () => {
-    const hits = await page.evaluate(async () => {
+  await step('الآيفون يجيب المقطع من متجر آبل ويطلع زر التشغيل', async () => {
+    const r = await page.evaluate(async () => {
       const realFetch = window.fetch;
       const realCap = window.Capacitor;
       const calls = [];
-      window.fetch = (u, o) => { calls.push(String(u)); return realFetch(u, o); };
+      // نتيجة وهمية بدل الإنترنت — نفحص المسار مو المتجر
+      window.fetch = u => {
+        calls.push(String(u));
+        return Promise.resolve({ json: () => Promise.resolve({ results: [
+          { previewUrl: 'about:blank', artistName: 'ب', trackViewUrl: '#' }] }) });
+      };
       window.Capacitor = { getPlatform: () => 'ios' };
       try {
-        const qs = pickQuestionsForBankTopic('أغاني تجريبية');
-        // نجرّب المشغّل مباشرة على سؤال صوتي — حزام الأمان لازم يوقفه
         const modal = document.createElement('div');
         modal.innerHTML = '<div id="song-player"></div>';
         wireSongPlayer(modal, { mediaType: 'song', image: 'أي أغنية', answer: 'أ - ب' });
         await new Promise(r => setTimeout(r, 200));
-        return { calls: calls.filter(u => u.includes('itunes.apple.com')),
-                 note: modal.querySelector('#song-player').innerText,
-                 songs: qs.filter(q => q.mediaType === 'song').length };
+        return { calls: calls.filter(u => u.includes('itunes.apple.com')).length,
+                 play: !!modal.querySelector('#song-play'), audio: !!modal.querySelector('#song-audio') };
       } finally { window.fetch = realFetch; window.Capacitor = realCap; }
     });
-    if (hits.songs !== 0) throw new Error('بقيت أسئلة صوتية');
-    if (hits.calls.length) throw new Error('انطلب متجر آبل بالآيفون: ' + hits.calls.join(' | '));
-    if (!hits.note.includes('منو يغني')) throw new Error('ماكو بديل نصي بالمشغّل: ' + hits.note);
+    if (!r.calls) throw new Error('الآيفون ما طلب المقطع');
+    if (!r.play || !r.audio) throw new Error('ما طلع مشغّل المقطع بالآيفون');
   });
 
-  /* «تبديل السؤال» يسحب من البنك الخام مباشرة — لو ما يمر بالتحويل،
-     سؤال أغنية ينبدل بالآيفون ويطلع «خمّن اسم هذي الأغنية» بلا مقطع */
-  await step('الآيفون: تبديل السؤال بفئة أغاني يجيب سؤال نصي', async () => {
+  /* «تبديل السؤال» يسحب من البنك الخام — بالآيفون البديل يبقى صوتي مثل الأصل */
+  await step('الآيفون: تبديل السؤال بفئة أغاني يجيب سؤال صوتي', async () => {
     const r = await page.evaluate(() => {
       const real = window.Capacitor;
       window.Capacitor = { getPlatform: () => 'ios' };
@@ -1659,8 +1664,7 @@ const CANNED_BANK = (() => {
       } finally { window.Capacitor = real; }
     });
     if (!r.used) throw new Error('التبديل ما صار');
-    if (r.media === 'song') throw new Error('البديل طلع سؤال صوتي بالآيفون');
-    if (!/^منو يغني «.+»؟$/.test(r.text)) throw new Error('البديل مو نصي: ' + r.text);
+    if (r.media !== 'song') throw new Error('البديل انحوّل لنص بالآيفون: ' + r.text);
   });
 
   /* البنك يكدر يسبق التطبيق: نوع وسائط جديد (صورة/فيديو) ينضاف من لوحة

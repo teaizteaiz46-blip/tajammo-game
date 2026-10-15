@@ -412,8 +412,7 @@ function wireSongPlayer(modal, q){
   const container = modal.querySelector('#song-player');
   if(!container) return;
 
-  /* حزام أمان: على الآيفون (أو لو المقاطع مطفّية بـ SONG_CLIPS_ENABLED)
-     ما ننادي متجر آبل إطلاقاً. المفروض أسئلة الأغاني تنحوّل لنص قبل ما
+  /* حزام أمان: لو المقاطع مطفّية بـ SONG_CLIPS_ENABLED ما ننادي متجر آبل إطلاقاً. المفروض أسئلة الأغاني تنحوّل لنص قبل ما
      توصل هنا (songQuestionToText)، بس لو وصلت لأي سبب نوقف هنا. */
   if(!songClipsAllowed()){
     container.innerHTML = '<div class="section-sub">اسألوا الفريق: منو يغني هذي الأغنية؟</div>';
@@ -451,13 +450,26 @@ function wireSongPlayer(modal, q){
       const audio = container.querySelector('#song-audio');
       let stopHandle = null;
 
-      const playClip = ()=>{
-        if(stopHandle) clearTimeout(stopHandle);
+      const seekToStart = ()=>{
         // لو المقطع أقصر من نقطة البداية، نرجع للصفر بدل ما ما يشتغل شي
         const from = (audio.duration && start >= audio.duration) ? 0 : start;
         try{ audio.currentTime = from; }catch(e){ /* ما تحمّل بعد */ }
-        audio.play().catch(()=>{});
+      };
+      /* الآيفون ما يحمّل الصوت مسبقاً (يتجاهل preload)، فلو نحدد البداية قبل
+         ما توصل معلومات المقطع تنهمل ويبدي من الصفر. فنحددها لمن توصل،
+         والإيقاف يبدي يعد من لحظة ما يشتغل الصوت فعلاً مو من الضغطة. */
+      const armStop = ()=>{
+        if(stopHandle) clearTimeout(stopHandle);
         stopHandle = setTimeout(()=>{ audio.pause(); }, secs * 1000);
+      };
+      const playClip = ()=>{
+        // «عيدها» والمقطع شغّال: «playing» ما ينطلق مرة ثانية، فنرجع ونعد من هسه
+        if(!audio.paused){ seekToStart(); armStop(); return; }
+        if(stopHandle) clearTimeout(stopHandle);
+        if(audio.readyState >= 1) seekToStart();
+        else audio.addEventListener('loadedmetadata', seekToStart, { once:true });
+        audio.addEventListener('playing', armStop, { once:true });
+        audio.play().catch(()=>{});
       };
 
       container.querySelector('#song-play').addEventListener('click', playClip);

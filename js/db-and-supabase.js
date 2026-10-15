@@ -272,18 +272,16 @@ function pickFromTier(tier, topicName, pts, n){
   saveUsedQuestions();
   return chosen.map(i=>tier[i]);
 }
-/* أسئلة الأغاني تشغّل مقطع ٣٠ ثانية من متجر آبل (iTunes Search API).
-   على الآيفون تتحوّل لسؤال نصي بدل المقطع: الجواب بالبنك
-   «اسم الأغنية - المطرب»، فنسأل عن المطرب ونعطي الاسم.
-   على أندرويد المقطع يشتغل — قرار صاحب التطبيق (سياسة كوكل بلي مغطّاة).
-   تنبيه: شروط آبل للمقاطع تمنع استخدامها «كقيمة ترفيهية مستقلة» عن
-   الترويج للبيع، وهي شروط على المحتوى نفسه مو على المنصة.
-   SONG_CLIPS_ENABLED = false يطفّي المقاطع على كل المنصات بضربة وحدة. */
+/* أسئلة الأغاني تشغّل مقطع ٣٠ ثانية من متجر آبل (iTunes Search API)
+   على أندرويد والآيفون — قرار صاحب التطبيق (2026-10-15)، وهو عارف
+   المخاطرة: شروط آبل للمقاطع تمنع استخدامها «كقيمة ترفيهية مستقلة» عن
+   الترويج للبيع. لو آبل رفضت أو صار اعتراض:
+   SONG_CLIPS_ENABLED = false يطفّي المقاطع على كل المنصات بضربة وحدة،
+   وسؤال الأغنية يتحوّل لنص «منو يغني «…»؟» (songQuestionToText). */
 const SONG_CLIPS_ENABLED = true;
 
 function songClipsAllowed(){
-  if(!SONG_CLIPS_ENABLED) return false;
-  return !((typeof currentPlatform === 'function') && currentPlatform() === 'ios');
+  return SONG_CLIPS_ENABLED;
 }
 
 function songQuestionToText(q){
