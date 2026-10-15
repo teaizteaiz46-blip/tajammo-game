@@ -407,6 +407,9 @@ function artistLooksRight(expected, got){
   return tokens.filter(t => g.indexOf(t) !== -1).length / tokens.length >= 0.5;
 }
 
+/* شكد ننتظر بحث متجر آبل قبل ما نطلع «حاول مرة ثانية» */
+let SONG_SEARCH_TIMEOUT_MS = 15000;
+
 function wireSongPlayer(modal, q){
   if(q.mediaType !== 'song' || !q.image) return;
   const container = modal.querySelector('#song-player');
@@ -423,9 +426,21 @@ function wireSongPlayer(modal, q){
   const dash = (q.answer || '').lastIndexOf(' - ');
   const expectedArtist = dash > -1 ? q.answer.slice(dash + 3) : '';
 
+  /* النت بالعراق ممكن يعلّك: بلا حد زمني يبقى «جاري التحميل» للأبد.
+     فنوقف بعد SONG_SEARCH_TIMEOUT_MS ونطلع زر «حاول مرة ثانية». */
+  const showRetry = msg => {
+    container.innerHTML = `<div class="section-sub">${msg}</div>
+      <button class="btn btn-ghost btn-sm" id="song-retry" style="margin-top:8px;">↻ حاول مرة ثانية</button>`;
+    container.querySelector('#song-retry').addEventListener('click', ()=> wireSongPlayer(modal, q));
+  };
+  container.innerHTML = '<div class="section-sub">...جاري تحميل المقطع</div>';
+
   // limit=5 مو 1: أول نتيجة مو دائماً الصح، وتشغيل أغنية غلط أسوأ من
   // عدم تشغيل أي شي لأن اللاعب يحسب الجواب غلط
-  fetch('https://itunes.apple.com/search?term=' + encodeURIComponent(q.image) + '&entity=song&limit=5')
+  Promise.race([
+    fetch('https://itunes.apple.com/search?term=' + encodeURIComponent(q.image) + '&entity=song&limit=5'),
+    new Promise((_, no) => setTimeout(()=> no(new Error('timeout')), SONG_SEARCH_TIMEOUT_MS))
+  ])
     .then(r=>r.json())
     .then(data=>{
       const withPreview = (data.results || []).filter(r => r.previewUrl);
@@ -445,37 +460,57 @@ function wireSongPlayer(modal, q){
         <audio id="song-audio" src="${escapeAttr(track.previewUrl)}" preload="auto"></audio>
         <button class="btn btn-gold btn-sm" id="song-play">▶ شغّل المقطع (${arNum(secs)} ثواني)</button>
         <button class="btn btn-ghost btn-sm" id="song-again" style="margin-inline-start:8px;">↻ عيدها</button>
+        <div class="section-sub" id="song-note" style="margin-top:6px;"></div>
         <div style="margin-top:8px;"><a href="${escapeAttr(track.trackViewUrl||'#')}" target="_blank" rel="noopener" style="color:var(--muted); font-size:12px;">استمع كامل على Apple Music ↗</a></div>
       `;
       const audio = container.querySelector('#song-audio');
-      let stopHandle = null;
+      const playBtn = container.querySelector('#song-play');
+      const note = container.querySelector('#song-note');
+      const playLabel = playBtn.textContent;
+      // «جاري التحميل» على الزر: بالنت البطيء اللاعب يحسب الزر عاطل ويضل يضغط
+      const setLoading = on => { playBtn.textContent = on ? '⏳ جاري التحميل…' : playLabel; };
 
+      /* الإيقاف حسب مكان الصوت مو حسب ساعة: لو النت علّك بنص المقطع، الساعة
+         تكمل تعد والصوت واكف — فاللاعب يسمع أقل من الثواني المحددة. هيچ
+         يسمع الثواني كاملة مهما تأخر التحميل. */
+      let clipEnd = null, pendingSeek = false;
       const seekToStart = ()=>{
         // لو المقطع أقصر من نقطة البداية، نرجع للصفر بدل ما ما يشتغل شي
         const from = (audio.duration && start >= audio.duration) ? 0 : start;
         try{ audio.currentTime = from; }catch(e){ /* ما تحمّل بعد */ }
+        clipEnd = from + secs;
       };
+      audio.addEventListener('timeupdate', ()=>{
+        if(clipEnd !== null && audio.currentTime >= clipEnd){ clipEnd = null; audio.pause(); }
+      });
+      audio.addEventListener('waiting', ()=> setLoading(true));
+      audio.addEventListener('playing', ()=> { setLoading(false); note.textContent = ''; });
+      audio.addEventListener('pause', ()=> setLoading(false));
+      audio.addEventListener('error', ()=>{
+        setLoading(false);
+        note.textContent = 'ما تحمّل الصوت — النت بطيء، اضغط «شغّل» مرة ثانية';
+      });
+
       /* الآيفون ما يحمّل الصوت مسبقاً (يتجاهل preload)، فلو نحدد البداية قبل
-         ما توصل معلومات المقطع تنهمل ويبدي من الصفر. فنحددها لمن توصل،
-         والإيقاف يبدي يعد من لحظة ما يشتغل الصوت فعلاً مو من الضغطة. */
-      const armStop = ()=>{
-        if(stopHandle) clearTimeout(stopHandle);
-        stopHandle = setTimeout(()=>{ audio.pause(); }, secs * 1000);
-      };
+         ما توصل معلومات المقطع تنهمل ويبدي من الصفر. فنحددها لمن توصل. */
       const playClip = ()=>{
-        // «عيدها» والمقطع شغّال: «playing» ما ينطلق مرة ثانية، فنرجع ونعد من هسه
-        if(!audio.paused){ seekToStart(); armStop(); return; }
-        if(stopHandle) clearTimeout(stopHandle);
+        note.textContent = '';
+        if(audio.error) audio.load();          // فشل قبل؟ نبدي التحميل من جديد
         if(audio.readyState >= 1) seekToStart();
-        else audio.addEventListener('loadedmetadata', seekToStart, { once:true });
-        audio.addEventListener('playing', armStop, { once:true });
-        audio.play().catch(()=>{});
+        else if(!pendingSeek){
+          pendingSeek = true;
+          audio.addEventListener('loadedmetadata', ()=>{ pendingSeek = false; seekToStart(); }, { once:true });
+        }
+        if(audio.paused){
+          setLoading(audio.readyState < 3);
+          audio.play().catch(()=> setLoading(false));
+        }
       };
 
-      container.querySelector('#song-play').addEventListener('click', playClip);
+      playBtn.addEventListener('click', playClip);
       container.querySelector('#song-again').addEventListener('click', playClip);
     })
-    .catch(()=>{ container.innerHTML = '<div class="section-sub">تعذّر تحميل المقطع — تأكد من اتصال الإنترنت</div>'; });
+    .catch(()=> showRetry('النت بطيء — ما تحمّل المقطع'));
 }
 
 function renderQuestionOverlay(){

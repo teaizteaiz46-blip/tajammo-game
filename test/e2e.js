@@ -1642,6 +1642,63 @@ const CANNED_BANK = (() => {
     if (!r.play || !r.audio) throw new Error('ما طلع مشغّل المقطع بالآيفون');
   });
 
+  /* النت البطيء: البحث يعلّك ← بعد المهلة يطلع «حاول مرة ثانية»، وإعادة المحاولة تجيب المشغّل */
+  await step('نت بطيء: بحث المقطع يعلّك ← زر «حاول مرة ثانية» يشتغل', async () => {
+    const r = await page.evaluate(async () => {
+      const realFetch = window.fetch, realT = SONG_SEARCH_TIMEOUT_MS;
+      let hang = true;
+      window.fetch = () => hang ? new Promise(() => {}) : Promise.resolve({ json: () => Promise.resolve({ results: [
+        { previewUrl: 'about:blank', artistName: 'ب', trackViewUrl: '#' }] }) });
+      SONG_SEARCH_TIMEOUT_MS = 80;
+      try {
+        const modal = document.createElement('div');
+        modal.innerHTML = '<div id="song-player"></div>';
+        wireSongPlayer(modal, { mediaType: 'song', image: 'أي أغنية', answer: 'أ - ب' });
+        await new Promise(r => setTimeout(r, 200));
+        const retry = modal.querySelector('#song-retry');
+        const stuckText = modal.querySelector('#song-player').innerText;
+        hang = false;
+        if (retry) retry.click();
+        await new Promise(r => setTimeout(r, 150));
+        return { retry: !!retry, stuckText, play: !!modal.querySelector('#song-play') };
+      } finally { window.fetch = realFetch; SONG_SEARCH_TIMEOUT_MS = realT; }
+    });
+    if (!r.retry) throw new Error('ما طلع زر إعادة المحاولة: ' + r.stuckText);
+    if (!r.play) throw new Error('إعادة المحاولة ما جابت المشغّل');
+  });
+
+  await step('المقطع يوقف حسب مكان الصوت (ما ينقص لو النت علّك بالنص)', async () => {
+    const r = await page.evaluate(async () => {
+      const realFetch = window.fetch;
+      window.fetch = () => Promise.resolve({ json: () => Promise.resolve({ results: [
+        { previewUrl: 'about:blank', artistName: 'ب', trackViewUrl: '#' }] }) });
+      try {
+        const modal = document.createElement('div');
+        modal.innerHTML = '<div id="song-player"></div>';
+        wireSongPlayer(modal, { mediaType: 'song', image: 'أي أغنية', answer: 'أ - ب', clipStart: 5, clipSeconds: 10 });
+        await new Promise(r => setTimeout(r, 100));
+        const a = modal.querySelector('#song-audio');
+        // نزوّر صوت محمّل وشغّال حتى نفحص منطق الإيقاف بلا ملف حقيقي
+        let paused = true, t = 0, pauses = 0;
+        Object.defineProperty(a, 'readyState', { get: () => 4 });
+        Object.defineProperty(a, 'duration', { get: () => 30 });
+        Object.defineProperty(a, 'paused', { get: () => paused });
+        Object.defineProperty(a, 'currentTime', { get: () => t, set: v => { t = v; } });
+        a.play = () => { paused = false; return Promise.resolve(); };
+        a.pause = () => { paused = true; pauses++; };
+        modal.querySelector('#song-play').click();
+        const startAt = t;
+        t = 12; a.dispatchEvent(new Event('timeupdate'));   // تعليق بالنص: الوقت الحقيقي مر بس الصوت بعده هنا
+        const early = pauses;
+        t = 15.1; a.dispatchEvent(new Event('timeupdate'));
+        return { startAt, early, late: pauses };
+      } finally { window.fetch = realFetch; }
+    });
+    if (r.startAt !== 5) throw new Error('ما بدا من الثانية المحددة: ' + r.startAt);
+    if (r.early !== 0) throw new Error('وقف قبل ما يكمل الثواني');
+    if (r.late !== 1) throw new Error('ما وقف بعد الثواني المحددة');
+  });
+
   /* «تبديل السؤال» يسحب من البنك الخام — بالآيفون البديل يبقى صوتي مثل الأصل */
   await step('الآيفون: تبديل السؤال بفئة أغاني يجيب سؤال صوتي', async () => {
     const r = await page.evaluate(() => {
