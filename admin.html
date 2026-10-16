@@ -397,6 +397,20 @@
           <div class="prev" id="prev"></div>
         </div>
 
+        <!-- ─── إدارة الفئة: تغيير الاسم (مشرف ومحرر) + الحذف الكامل (مشرف بس) ─── -->
+        <div class="card hidden" id="tm-card">
+          <h2>إدارة الفئة</h2>
+          <label>تغيير اسم «<span id="tm-cur"></span>»</label>
+          <input type="text" id="tm-new" placeholder="الاسم الجديد">
+          <button class="btn btn-gold btn-sm" id="tm-rename" style="width:100%; margin-top:8px;">✎ غيّر الاسم</button>
+          <div class="hint">كل أسئلة الفئة وقسمها ينتقلن للاسم الجديد. يوصل للاعبين خلال يوم.</div>
+          <div id="tm-del-box" class="hidden" style="margin-top:16px; padding-top:14px; border-top:1px solid var(--line);">
+            <button class="btn btn-ghost btn-sm" id="tm-delete" style="width:100%; color:#ffb2b2; border-color:rgba(198,80,80,.5);">🗑 احذف الفئة كاملة ويا أسئلتها</button>
+            <div class="hint">يطلب منك تكتب اسم الفئة للتأكيد. الأسئلة المحذوفة تبقى نسختها بسجل التعديلات، ونقاط الفرق ما تتأثر.</div>
+          </div>
+          <div class="msg" id="tm-msg"></div>
+        </div>
+
         <div class="card">
           <h2>جاهزية الفئة</h2>
           <div id="stats"><div class="spin">…</div></div>
@@ -622,6 +636,11 @@ function onTopicChange(){
   syncSectionSelect();
   const isNew = $('topic-sel').value === NEW_TOPIC;
   $('new-topic-row').classList.toggle('hidden', !isNew);
+  $('tm-card').classList.toggle('hidden', isNew || !$('topic-sel').value);
+  $('tm-del-box').classList.toggle('hidden', role !== 'admin');
+  $('tm-cur').textContent = isNew ? '' : $('topic-sel').value;
+  $('tm-new').value = '';
+  say($('tm-msg'), '');
   if(isNew){
     $('stats').innerHTML = '<div class="tiny">فئة جديدة — ماكو أسئلة بعد</div>';
     $('list').innerHTML = '<div class="tiny">ماكو أسئلة بعد</div>';
@@ -634,6 +653,47 @@ function onTopicChange(){
   loadChoices();
 }
 $('topic-sel').addEventListener('change', onTopicChange);
+
+/* ═════════ إدارة الفئة ═════════
+   الاثنين بدوال بقاعدة البيانات (rename_bank_topic / delete_bank_topic) — معاملة
+   وحدة، وكل سؤال يتغيّر أو ينمسح تنحفظ نسخته القديمة بـ bank_change_log. */
+const TM_ERR = { TOPIC_EXISTS: 'أكو فئة بهذا الاسم أصلاً — اختار اسم ثاني', BAD_NAME: 'الاسم فاضي أو أطول من ٦٠ حرف',
+  NO_SUCH_TOPIC: 'الفئة ما موجودة — حدّث الصفحة', CONFIRM_MISMATCH: 'الاسم اللي كتبته ما يطابق اسم الفئة — ما انحذف شي',
+  NOT_ADMIN: 'الحذف للمشرف بس', NOT_EDITOR: 'هذا الحساب ما عنده صلاحية' };
+const tmErr = e => { const k = Object.keys(TM_ERR).find(k => (e.message || '').includes(k)); return k ? TM_ERR[k] : e.message; };
+
+$('tm-rename').addEventListener('click', async ()=>{
+  const old = $('topic-sel').value, neu = $('tm-new').value.replace(/\s+/g, ' ').trim(), msg = $('tm-msg');
+  if(!old || old === NEW_TOPIC) return;
+  if(!neu) return say(msg, 'اكتب الاسم الجديد', 'err');
+  if(neu === old) return say(msg, 'نفس الاسم الحالي', 'err');
+  if(!confirm('تغيّر اسم «' + old + '» إلى «' + neu + '»؟')) return;
+  $('tm-rename').disabled = true;
+  say(msg, 'جاري التغيير…', 'warn');
+  const { data, error } = await sb.rpc('rename_bank_topic', { p_old: old, p_new: neu });
+  $('tm-rename').disabled = false;
+  if(error) return say(msg, 'ما تغيّر: ' + tmErr(error), 'err');
+  await loadSections();
+  await loadTopics(neu);
+  say($('tm-msg'), '✓ صار اسمها «' + neu + '» (' + arNum(data) + ' سؤال)', 'ok');
+});
+
+$('tm-delete').addEventListener('click', async ()=>{
+  const t = $('topic-sel').value, msg = $('tm-msg');
+  if(!t || t === NEW_TOPIC || role !== 'admin') return;
+  const n = (topics.find(x => x.topic === t) || {}).total || 0;
+  const typed = prompt('راح تنحذف «' + t + '» ويا ' + n + ' سؤال وخياراتهن.\n\nللتأكيد اكتب اسم الفئة بالضبط:');
+  if(typed == null) return;
+  if(typed.trim() !== t) return say(msg, TM_ERR.CONFIRM_MISMATCH, 'err');
+  $('tm-delete').disabled = true;
+  say(msg, 'جاري الحذف…', 'warn');
+  const { data, error } = await sb.rpc('delete_bank_topic', { p_topic: t, p_confirm: typed.trim() });
+  $('tm-delete').disabled = false;
+  if(error) return say(msg, 'ما انحذفت: ' + tmErr(error), 'err');
+  await loadSections();
+  await loadTopics();
+  say($('save-msg'), '✓ انحذفت «' + t + '» ويا ' + arNum(data) + ' سؤال', 'ok');
+});
 
 function currentTopic(){
   const v = $('topic-sel').value;
