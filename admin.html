@@ -157,7 +157,7 @@
     </div>
     <button class="btn btn-gold" id="login" style="width:100%;">دخول</button>
     <div class="msg" id="gate-msg"></div>
-    <div class="hint">نفس حساب التطبيق. الكتابة مسموحة للمشرفين بس — قاعدة البيانات نفسها ترفض أي أحد غيرهم، مو الصفحة.</div>
+    <div class="hint">نفس حساب التطبيق. الكتابة مسموحة للمشرفين والمحررين بس — قاعدة البيانات نفسها ترفض أي أحد غيرهم، مو الصفحة.</div>
   </div>
 
   <!-- ══════════ اللوحة ══════════ -->
@@ -174,7 +174,63 @@
       <button data-t="q" class="on">أسئلة وفئات</button>
       <button data-t="s">أغاني</button>
       <button data-t="e">تصفح وتعديل</button>
-      <button data-t="f">ملاحظات اللاعبين <span class="badge hidden" id="f-badge"></span></button>
+      <button data-t="x">📥 رفع ملف إكسل</button>
+      <button data-t="f" id="tab-btn-f">ملاحظات اللاعبين <span class="badge hidden" id="f-badge"></span></button>
+    </div>
+
+    <!-- ══════════ تبويب رفع ملف إكسل ══════════
+         الملف ← معاينة كل سؤال وجوابه وخياراته ويا فحص الأغلاط ← «ارفع». الرفع
+         بمعاملة وحدة بقاعدة البيانات (import_bank_questions): يا ينرفع كله يا ولا شي. -->
+    <div class="hidden" id="tab-x">
+      <div class="card">
+        <h2>رفع أسئلة من ملف إكسل</h2>
+        <div class="hint" style="margin:-6px 0 14px;">
+          كل سطر بالملف = سؤال. الأعمدة: <b>الموضوع</b> · <b>القسم</b> · <b>النقاط</b> (١٠٠ / ٢٠٠ / ٤٠٠ / ٦٠٠) ·
+          <b>السؤال</b> · <b>الجواب</b> · <b>خيار غلط ١</b> · <b>خيار غلط ٢</b> · <b>خيار غلط ٣</b> (الخيارات اختيارية — بس إذا كتبت، لازم اثنين على الأقل).
+          الموضوع الجديد ينولد لحاله، والموجود تنضاف أسئلته عليه.
+        </div>
+        <div class="btn-row" style="gap:10px; flex-wrap:wrap;">
+          <button class="btn btn-ghost" id="x-template">📄 نزّل قالب جاهز</button>
+          <label class="btn btn-gold" style="margin:0; cursor:pointer;">📂 اختار ملف الإكسل
+            <input type="file" id="x-file" accept=".xlsx,.xls,.csv" class="hidden"></label>
+        </div>
+        <div class="msg" id="x-msg"></div>
+      </div>
+
+      <div id="x-review" class="hidden">
+        <div class="card">
+          <h2>المواضيع بالملف</h2>
+          <div id="x-topics"></div>
+        </div>
+        <div class="card">
+          <h2>الأسئلة <span class="tiny" id="x-count"></span></h2>
+          <div class="seg" id="x-filter" style="margin-bottom:12px;">
+            <button data-f="all" class="on">الكل</button>
+            <button data-f="err">بيها غلط</button>
+            <button data-f="warn">بيها تنبيه</button>
+          </div>
+          <div class="e-wrap"><div id="x-table"></div></div>
+        </div>
+        <div class="card" style="position:sticky; bottom:10px; z-index:2;">
+          <button class="btn btn-gold" id="x-upload" style="width:100%;" disabled>⬆️ ارفع</button>
+          <div class="msg" id="x-up-msg"></div>
+          <div class="hint">الأسئلة تطلع للاعبين خلال يوم على الأكثر (التطبيق يحدّث البنك كل ٢٤ ساعة). كل تعديل أو حذف بعدين ينحفظ بسجل حتى يرجع إذا صار غلط.</div>
+        </div>
+      </div>
+
+      <!-- إدارة المحررين — تطلع للمشرف بس -->
+      <div class="card hidden" id="x-editors-card">
+        <h2>المحررين</h2>
+        <div class="hint" style="margin:-6px 0 12px;">المحرر يضيف ويعدّل أسئلة ومواضيع، ويرفع ملفات إكسل. <b>ما يكدر يحذف أسئلة</b>،
+          ولا يشوف ملاحظات اللاعبين أو أي بيانات مستخدمين. لازم يسوي حساب بالتطبيق أول، وبعدين تضيف إيميله هنا.</div>
+        <div class="row two" style="align-items:end;">
+          <div><label>إيميل حسابه بالتطبيق</label><input type="email" id="x-ed-email" dir="ltr" placeholder="name@example.com"></div>
+          <div><label>ملاحظة (اختياري)</label><input type="text" id="x-ed-note" placeholder="مثلاً: مبرمج الأسئلة"></div>
+        </div>
+        <button class="btn btn-gold btn-sm" id="x-ed-add">➕ أضفه محرر</button>
+        <div class="msg" id="x-ed-msg"></div>
+        <div id="x-ed-list" style="margin-top:12px;"></div>
+      </div>
     </div>
 
     <!-- ══════════ تبويب ملاحظات اللاعبين ══════════
@@ -416,7 +472,7 @@
           <div class="msg" id="s-save-msg"></div>
           <div class="hint">
             ينحفظ السؤال «خمّن اسم هذي الأغنية» والجواب «اسم الأغنية - المطرب» — نفس صيغة الأغاني الموجودة بالبنك.
-            <br><b>على الآيفون</b> المقطع ما يشتغل (شروط آبل) ويتحوّل السؤال تلقائياً لـ«منو يغني…؟».
+            <br>المقطع يشتغل بالأندرويد، وبالآيفون من التحديث الجاي (قبله يتحوّل السؤال لـ«منو يغني…؟»).
           </div>
         </div>
       </div>
@@ -425,6 +481,8 @@
 </div>
 
 <script src="https://unpkg.com/@supabase/supabase-js@2"></script>
+<!-- قراءة وكتابة ملفات الإكسل (SheetJS) — لتبويب «رفع ملف إكسل» -->
+<script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
 <script>
 const SUPABASE_URL = "https://pajxormplmloivyankji.supabase.co";
 const SUPABASE_ANON_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InBhanhvcm1wbG1sb2l2eWFua2ppIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NjA0ODQ3OTksImV4cCI6MjA3NjA2MDc5OX0.eEPB_Gt5HywU9oGNXLpSNc4IA7CTTL7CX-EMKDE3yec";
@@ -462,21 +520,30 @@ $('login').addEventListener('click', async ()=>{
 });
 $('pw').addEventListener('keydown', e => { if(e.key === 'Enter') $('login').click(); });
 
+/* «admin» = صاحب التطبيق، «editor» = محرر محتوى (يضيف ويعدّل بلا حذف).
+   الإخفاء هنا راحة بس — الحماية الحقيقية بسياسات قاعدة البيانات. */
+let role = null;
+
 async function enter(session){
   const msg = $('gate-msg');
-  const { data: isAdmin, error } = await sb.rpc('is_app_admin');
-  if(error){ say(msg, 'تعذّر التحقق من الصلاحية: ' + error.message, 'err'); return; }
-  if(!isAdmin){
-    say(msg, 'هذا الحساب مو مشرف. الإضافة مقفولة عليه من قاعدة البيانات نفسها.', 'err');
+  const [a, e] = await Promise.all([sb.rpc('is_app_admin'), sb.rpc('is_content_editor')]);
+  if(a.error || e.error){ say(msg, 'تعذّر التحقق من الصلاحية: ' + (a.error || e.error).message, 'err'); return; }
+  role = a.data ? 'admin' : e.data ? 'editor' : null;
+  if(!role){
+    say(msg, 'هذا الحساب مو مشرف ولا محرر. الإضافة مقفولة عليه من قاعدة البيانات نفسها.', 'err');
     await sb.auth.signOut();
     return;
   }
   $('gate').classList.add('hidden');
   $('panel').classList.remove('hidden');
-  $('who').textContent = session.user.email;
+  $('who').textContent = session.user.email + (role === 'editor' ? ' · محرر' : '');
+  document.body.classList.toggle('is-editor', role === 'editor');
+  // ملاحظات اللاعبين بيها بيانات أجهزة وحسابات — للمشرف بس
+  $('tab-btn-f').classList.toggle('hidden', role !== 'admin');
+  $('x-editors-card').classList.toggle('hidden', role !== 'admin');
   await loadSections();
   await loadTopics();
-  loadFeedbackBadge();             // عدد ملاحظات اللاعبين المفتوحة على التبويب
+  if(role === 'admin'){ loadFeedbackBadge(); loadEditors(); }
 }
 
 $('logout').addEventListener('click', async ()=>{
@@ -604,7 +671,7 @@ async function loadList(){
         <td>${esc(r.answer)}</td>
         <td>${choicesOf(r) ? '<span class="has-ch" title="' + esc(choicesOf(r).join(' / ')) + '">✓</span>' : ''}
             <button class="edit-ch" data-id="${r.id}" title="اكتب أو عدّل الخيارات">✎</button></td>
-        <td><button class="del" data-id="${r.id}" title="حذف">✕</button></td>
+        <td>${role === 'admin' ? `<button class="del" data-id="${r.id}" title="حذف">✕</button>` : ''}</td>
       </tr>`).join('') + '</tbody></table>';
 
   $('list').querySelectorAll('.edit-ch').forEach(b => b.addEventListener('click', ()=> openChoicesFor(+b.dataset.id)));
@@ -889,6 +956,7 @@ $('tabs').addEventListener('click', e=>{
   $('tab-s').classList.toggle('hidden', b.dataset.t !== 's');
   $('tab-e').classList.toggle('hidden', b.dataset.t !== 'e');
   $('tab-f').classList.toggle('hidden', b.dataset.t !== 'f');
+  $('tab-x').classList.toggle('hidden', b.dataset.t !== 'x');
   if(b.dataset.t === 's') fillSongTopics();
   if(b.dataset.t === 'e') fillEditTopics();
   if(b.dataset.t === 'f') loadFeedback();
@@ -1442,6 +1510,258 @@ $('s-save').addEventListener('click', async ()=>{
   say(msg, '✓ انضافت «' + title + '» لفئة «' + topic + '»', 'ok');
   await loadTopics($('topic-sel').value);
   fillSongTopics();
+});
+
+/* ═════════ تبويب رفع ملف إكسل ═════════
+   يقرا الملف بالمتصفح (ما يرفعه لأي مكان)، يفحص كل سطر، ويعرض المعاينة.
+   الرفع نفسه بـ import_bank_questions — نفس الفحوصات تنعاد بقاعدة البيانات،
+   فلو أحد تجاوز الصفحة، السيرفر يرفض. */
+const X_POINTS = [100, 200, 400, 600];
+const X_HEAD = {
+  topic:    ['الموضوع', 'الفئة', 'topic', 'category'],
+  section:  ['القسم', 'section'],
+  points:   ['النقاط', 'نقاط', 'points'],
+  question: ['السؤال', 'question'],
+  answer:   ['الجواب', 'الإجابة', 'الاجابة', 'answer'],
+};
+let xRows = [];          // الأسطر بعد الفحص
+let xFilter = 'all';
+
+/* «٤٠٠» أو «400» أو «400 نقطة» ← 400 */
+function xNum(v){
+  const s = String(v == null ? '' : v).replace(/[٠-٩]/g, d => '٠١٢٣٤٥٦٧٨٩'.indexOf(d)).replace(/[^\d]/g, '');
+  return s ? Number(s) : NaN;
+}
+const xClean = v => String(v == null ? '' : v).replace(/\s+/g, ' ').trim();
+
+$('x-template').addEventListener('click', ()=>{
+  const head = ['الموضوع', 'القسم', 'النقاط', 'السؤال', 'الجواب', 'خيار غلط ١', 'خيار غلط ٢', 'خيار غلط ٣'];
+  const ex = sections[0] ? sections[0].name : '';
+  const rows = [head,
+    ['اسم الموضوع', ex, 100, 'سؤال سهل هنا', 'الجواب الصح', 'خيار غلط', 'خيار غلط ثاني', ''],
+    ['اسم الموضوع', ex, 200, 'سؤال متوسط', 'الجواب', '', '', ''],
+    ['اسم الموضوع', ex, 400, 'سؤال صعب', 'الجواب', 'خيار', 'خيار', 'خيار'],
+    ['اسم الموضوع', ex, 600, 'أصعب سؤال', 'الجواب', '', '', '']];
+  const wb = XLSX.utils.book_new();
+  const ws = XLSX.utils.aoa_to_sheet(rows);
+  ws['!cols'] = [{wch:20},{wch:16},{wch:8},{wch:50},{wch:26},{wch:20},{wch:20},{wch:20}];
+  ws['!views'] = [{ RTL: true }];
+  XLSX.utils.book_append_sheet(wb, ws, 'الأسئلة');
+  const secWs = XLSX.utils.aoa_to_sheet([['الأقسام المتاحة (انسخ الاسم بالضبط)']].concat(sections.map(s => [s.name])));
+  secWs['!cols'] = [{wch:36}];
+  XLSX.utils.book_append_sheet(wb, secWs, 'الأقسام');
+  const help = XLSX.utils.aoa_to_sheet([
+    ['شلون تعبّي الملف'],
+    ['كل سطر = سؤال واحد. اكتب اسم الموضوع بكل سطر (نفس الاسم بالضبط لنفس الموضوع).'],
+    ['النقاط: 100 سهل، 200 متوسط، 400 صعب، 600 الأصعب.'],
+    ['حتى الموضوع ينلعب لازم أقل شي: 2 من 100، 2 من 200، 1 من 400، 1 من 600. الأحسن 6 من كل مستوى.'],
+    ['الخيارات الغلط اختيارية — بس إذا كتبت، اكتب اثنين أو ثلاثة، قريبين من الصح وبنفس صيغته.'],
+    ['القسم: من ورقة «الأقسام». إذا الموضوع موجود أصلاً، قسمه ما يتغيّر من الملف.']]);
+  help['!cols'] = [{wch:100}];
+  XLSX.utils.book_append_sheet(wb, help, 'تعليمات');
+  XLSX.writeFile(wb, 'قالب أسئلة تجمّع.xlsx');
+});
+
+$('x-file').addEventListener('change', async e=>{
+  const f = e.target.files && e.target.files[0];
+  e.target.value = '';                          // نفس الملف مرة ثانية بعد التعديل يشتغل
+  if(!f) return;
+  const msg = $('x-msg');
+  say(msg, 'جاري قراءة الملف…', 'warn');
+  $('x-review').classList.add('hidden');
+  say($('x-up-msg'), '');
+  try{
+    const wb = XLSX.read(await f.arrayBuffer(), { type: 'array' });
+    const ws = wb.Sheets[wb.SheetNames[0]];
+    const grid = XLSX.utils.sheet_to_json(ws, { header: 1, defval: '', raw: false });
+    await xAnalyze(grid);
+    say(msg, '');
+  }catch(err){
+    say(msg, 'تعذّر قراءة الملف: ' + (err && err.message || err), 'err');
+  }
+});
+
+async function xAnalyze(grid){
+  // نلكه سطر العناوين (أول سطر بي «السؤال» و«الجواب»)
+  const hi = grid.findIndex(r => r.some(c => X_HEAD.question.includes(xClean(c).toLowerCase()) || X_HEAD.question.includes(xClean(c))));
+  if(hi < 0) throw new Error('ما لكيت سطر العناوين — لازم يكون بي عمود «السؤال» و«الجواب». نزّل القالب وامشي عليه.');
+  const head = grid[hi].map(c => xClean(c));
+  const col = {};
+  for(const k in X_HEAD) col[k] = head.findIndex(h => X_HEAD[k].includes(h) || X_HEAD[k].includes(h.toLowerCase()));
+  const decoyCols = head.map((h, i) => /^(خيار|choice|option)/i.test(h) ? i : -1).filter(i => i >= 0);
+  const missing = ['topic', 'points', 'question', 'answer'].filter(k => col[k] < 0);
+  if(missing.length) throw new Error('أعمدة ناقصة: ' + missing.map(k => X_HEAD[k][0]).join('، '));
+
+  const secNames = new Set(sections.map(s => s.name));
+  const get = (r, k) => col[k] >= 0 ? xClean(r[col[k]]) : '';
+  xRows = [];
+  grid.slice(hi + 1).forEach((r, i) => {
+    if(!r.some(c => xClean(c))) return;         // سطر فاضي
+    xRows.push({
+      line: hi + i + 2,                          // رقم السطر مثل ما يشوفه بالإكسل
+      topic: get(r, 'topic'), section: get(r, 'section'), pointsRaw: get(r, 'points'),
+      points: xNum(get(r, 'points')), question: get(r, 'question'), answer: get(r, 'answer'),
+      decoys: decoyCols.map(c => xClean(r[c])).filter(Boolean),
+      errs: [], warns: []
+    });
+  });
+  if(!xRows.length) throw new Error('الملف ما بي أسئلة تحت سطر العناوين.');
+
+  // الأسئلة الموجودة بنفس المواضيع — حتى نمسك المكرر
+  const names = [...new Set(xRows.map(r => r.topic).filter(Boolean))];
+  const existing = {};
+  // موضوع موضوع: Supabase يرجّع ١٠٠٠ سطر بالطلب على الأكثر، ومواضيع سوا ممكن تعبره
+  await Promise.all(names.map(async name => {
+    const { data, error } = await sb.from('category_questions').select('question').eq('topic', name).limit(1000);
+    if(error) throw new Error('تعذّر فحص الأسئلة الموجودة: ' + error.message);
+    existing[name] = new Set((data || []).map(q => normalizeArabic(q.question)));
+  }));
+  const known = new Set(topics.map(t => t.topic));
+  const seen = {};
+
+  // قسم كل موضوع بالملف: أول قسم مكتوب، وإذا اختلف بين الأسطر نعلّم
+  const fileSection = {};
+  xRows.forEach(r => { if(r.topic && r.section && !fileSection[r.topic]) fileSection[r.topic] = r.section; });
+
+  xRows.forEach(r => {
+    const E = t => r.errs.push(t), W = t => r.warns.push(t);
+    if(!r.topic) E('الموضوع فاضي');
+    else if(r.topic.length > 60) E('اسم الموضوع أطول من ٦٠ حرف');
+    if(!r.question) E('السؤال فاضي'); else if(r.question.length > 500) E('السؤال طويل كلش (أكثر من ٥٠٠ حرف)');
+    if(!r.answer) E('الجواب فاضي'); else if(r.answer.length > 200) E('الجواب طويل كلش (أكثر من ٢٠٠ حرف)');
+    if(!X_POINTS.includes(r.points)) E('النقاط لازم ١٠٠ أو ٢٠٠ أو ٤٠٠ أو ٦٠٠' + (r.pointsRaw ? ' (مكتوب: ' + r.pointsRaw + ')' : ''));
+    if(r.section && !secNames.has(r.section)) E('القسم «' + r.section + '» مو موجود — شوف ورقة «الأقسام» بالقالب');
+    if(r.topic && r.section && fileSection[r.topic] && r.section !== fileSection[r.topic])
+      W('قسم مختلف عن باقي أسطر نفس الموضوع — ينحسب «' + fileSection[r.topic] + '»');
+
+    if(r.decoys.length === 1) E('خيار غلط واحد بس — اكتب اثنين على الأقل أو امسحه');
+    else if(r.decoys.length > 3) E('أكثر من ٣ خيارات غلط');
+    else if(!r.decoys.length) W('بلا خيارات — مساعدة «خيارات» ما تطلع لهذا السؤال');
+    const na = normalizeArabic(r.answer);
+    if(r.decoys.some(d => normalizeArabic(d) === na)) E('واحد من الخيارات الغلط نفس الجواب الصح');
+    if(new Set(r.decoys.map(normalizeArabic)).size !== r.decoys.length) E('خيارين غلط متكررين');
+
+    const nq = normalizeArabic(r.question);
+    if(r.topic && nq){
+      if(existing[r.topic] && existing[r.topic].has(nq)) E('السؤال موجود أصلاً بهذا الموضوع');
+      const k = r.topic + '|' + nq;
+      if(seen[k]) E('مكرر بالملف (نفس السطر ' + arNum(seen[k]) + ')'); else seen[k] = r.line;
+    }
+  });
+
+  // ملخص كل موضوع: جديد لو موجود، قسمه، والعدد بكل مستوى بعد الرفع
+  const byTopic = {};
+  xRows.forEach(r => {
+    if(!r.topic) return;
+    const t = byTopic[r.topic] = byTopic[r.topic] || { n: 0, c: { 100:0, 200:0, 400:0, 600:0 } };
+    t.n++; if(!r.errs.length && t.c[r.points] != null) t.c[r.points]++;
+  });
+  const stat = Object.fromEntries(topics.map(t => [t.topic, t]));
+  $('x-topics').innerHTML = '<table><thead><tr><th>الموضوع</th><th>الحالة</th><th>القسم</th><th>الأسئلة بالملف</th><th>بعد الرفع — عدد كل مستوى</th></tr></thead><tbody>'
+    + Object.entries(byTopic).map(([name, t]) => {
+        const s = stat[name] || { c100:0, c200:0, c400:0, c600:0 };
+        const c = [s.c100 + t.c[100], s.c200 + t.c[200], s.c400 + t.c[400], s.c600 + t.c[600]];
+        const ready = c[0] >= 2 && c[1] >= 2 && c[2] >= 1 && c[3] >= 1;
+        const isNew = !known.has(name);
+        const sec = isNew ? (fileSection[name] || '— بلا قسم (منوعات) —')
+                          : (topicSection[name] || '— بلا قسم —') + (fileSection[name] && fileSection[name] !== topicSection[name] ? ' <span class="tiny">(الملف يكول «' + esc(fileSection[name]) + '» — ما يتغيّر)</span>' : '');
+        return `<tr><td><b>${esc(name)}</b></td>
+          <td>${isNew ? '<span class="tag" style="color:var(--gold);border-color:var(--gold-dim)">جديد</span>' : '<span class="tag">موجود</span>'}</td>
+          <td>${isNew ? esc(sec) : sec}</td><td>${arNum(t.n)}</td>
+          <td>${X_POINTS.map((p, i) => '<span class="tag" style="margin:0 0 3px 3px">' + arNum(p) + ': <b style="color:' + (c[i] >= (p <= 200 ? 2 : 1) ? 'var(--ivory)' : '#ffb2b2') + '">' + arNum(c[i]) + '</b></span>').join('')}<br>${ready ? '<span class="has-ch">✓ جاهز ينلعب</span>' : '<span style="color:#ffb2b2">⚠️ ناقص — ما ينلعب لحد ما يكمل</span>'}</td></tr>`;
+      }).join('') + '</tbody></table>';
+
+  $('x-review').classList.remove('hidden');
+  xRender();
+}
+
+function xRender(){
+  const nErr = xRows.filter(r => r.errs.length).length;
+  const nWarn = xRows.filter(r => !r.errs.length && r.warns.length).length;
+  const ok = xRows.length - nErr;
+  $('x-count').textContent = '— ' + arNum(xRows.length) + ' سطر · ' + arNum(ok) + ' سليم'
+    + (nErr ? ' · ' + arNum(nErr) + ' بيها غلط' : '') + (nWarn ? ' · ' + arNum(nWarn) + ' بيها تنبيه' : '');
+  const shown = xRows.filter(r => xFilter === 'all' || (xFilter === 'err' ? r.errs.length : (!r.errs.length && r.warns.length)));
+  $('x-table').innerHTML = '<table class="e-tbl" style="min-width:820px"><thead><tr><th style="width:46px">السطر</th><th style="width:120px">الموضوع</th>'
+    + '<th style="width:52px">النقاط</th><th>السؤال</th><th style="width:20%">الجواب</th><th style="width:20%">الخيارات الغلط</th><th style="width:22%">الفحص</th></tr></thead><tbody>'
+    + shown.map(r => `<tr style="${r.errs.length ? 'background:rgba(198,80,80,.10)' : ''}">
+        <td class="tiny">${arNum(r.line)}</td><td>${esc(r.topic)}</td>
+        <td>${X_POINTS.includes(r.points) ? '<span class="pts">' + arNum(r.points) + '</span>' : esc(r.pointsRaw)}</td>
+        <td>${esc(r.question)}</td><td style="color:var(--sage);font-weight:700">${esc(r.answer)}</td>
+        <td>${r.decoys.map(esc).join('<br>') || '<span class="tiny">—</span>'}</td>
+        <td class="e-st">${r.errs.map(t => '<div class="err">✗ ' + esc(t) + '</div>').join('')}
+            ${r.warns.map(t => '<div style="color:var(--gold)">⚠ ' + esc(t) + '</div>').join('')}
+            ${!r.errs.length && !r.warns.length ? '<div class="ok">✓ تمام</div>' : ''}</td></tr>`).join('')
+    + '</tbody></table>' + (shown.length ? '' : '<div class="tiny" style="padding:10px">ماكو أسطر بهذا الفلتر</div>');
+
+  const btn = $('x-upload');
+  btn.disabled = !!nErr || !xRows.length;
+  btn.textContent = nErr ? '✗ صلّح ' + arNum(nErr) + ' سطر بالملف وارجع اختاره' : '⬆️ ارفع ' + arNum(xRows.length) + ' سؤال';
+}
+
+$('x-filter').addEventListener('click', e=>{
+  const b = e.target.closest('button'); if(!b) return;
+  xFilter = b.dataset.f;
+  $('x-filter').querySelectorAll('button').forEach(x => x.classList.toggle('on', x === b));
+  xRender();
+});
+
+const X_SERVER_ERR = { BAD_TOPIC: 'الموضوع', BAD_QUESTION: 'السؤال', BAD_ANSWER: 'الجواب', BAD_POINTS: 'النقاط',
+  BAD_DECOYS: 'الخيارات', BAD_SECTION: 'القسم', DUPLICATE: 'سؤال مكرر' };
+
+$('x-upload').addEventListener('click', async ()=>{
+  if(xRows.some(r => r.errs.length) || !xRows.length) return;
+  const topicsIn = [...new Set(xRows.map(r => r.topic))];
+  if(!confirm('ترفع ' + xRows.length + ' سؤال لـ' + topicsIn.length + ' موضوع؟\nتطلع للاعبين خلال يوم.')) return;
+  const btn = $('x-upload'), msg = $('x-up-msg');
+  btn.disabled = true;
+  say(msg, 'جاري الرفع…', 'warn');
+  const payload = xRows.map(r => ({ topic: r.topic, section: r.section || null, points: r.points,
+    question: r.question, answer: r.answer, decoys: r.decoys }));
+  const { data, error } = await sb.rpc('import_bank_questions', { p_rows: payload });
+  if(error){
+    btn.disabled = false;
+    const m = /ROW (\d+) (\w+)/.exec(error.message || '');
+    const line = m ? xRows[+m[1] - 1] && xRows[+m[1] - 1].line : null;
+    say(msg, error.code === '42501' ? 'قاعدة البيانات رفضت — هذا الحساب مو مشرف ولا محرر.'
+      : m ? 'ما انرفع ولا سؤال — السيرفر رفض السطر ' + arNum(line) + ' (' + (X_SERVER_ERR[m[2]] || m[2]) + ')'
+      : 'ما انرفع ولا سؤال: ' + error.message, 'err');
+    return;
+  }
+  say(msg, '✓ انرفع ' + arNum(data.inserted) + ' سؤال لـ' + arNum(data.topics.length) + ' موضوع: ' + data.topics.join('، '), 'ok');
+  btn.textContent = '✓ انرفع';
+  xRows = [];
+  await loadSections();
+  await loadTopics($('topic-sel').value);
+});
+
+/* ═════════ المحررين (المشرف بس) ═════════ */
+async function loadEditors(){
+  const { data, error } = await sb.from('app_editors').select('user_id,email,note,created_at').order('created_at');
+  if(error){ $('x-ed-list').innerHTML = '<div class="msg err">' + esc(error.message) + '</div>'; return; }
+  $('x-ed-list').innerHTML = (data || []).length
+    ? '<table><thead><tr><th>الإيميل</th><th>ملاحظة</th><th>من</th><th></th></tr></thead><tbody>'
+      + data.map(r => `<tr><td dir="ltr" style="text-align:right">${esc(r.email)}</td><td>${esc(r.note || '')}</td>
+          <td class="tiny">${esc(new Date(r.created_at).toLocaleDateString('ar-IQ'))}</td>
+          <td><button class="del" data-u="${esc(r.user_id)}" title="شيل صلاحية المحرر">✕</button></td></tr>`).join('')
+      + '</tbody></table>'
+    : '<div class="tiny">ماكو محررين بعد</div>';
+  $('x-ed-list').querySelectorAll('.del').forEach(b => b.addEventListener('click', async ()=>{
+    if(!confirm('تشيل صلاحية هذا المحرر؟ أسئلته تبقى.')) return;
+    const { error } = await sb.from('app_editors').delete().eq('user_id', b.dataset.u);
+    if(error) say($('x-ed-msg'), 'تعذّر: ' + error.message, 'err'); else { say($('x-ed-msg'), '✓ انشالت الصلاحية', 'ok'); loadEditors(); }
+  }));
+}
+
+$('x-ed-add').addEventListener('click', async ()=>{
+  const email = $('x-ed-email').value.trim(), msg = $('x-ed-msg');
+  if(!email) return say(msg, 'اكتب الإيميل', 'err');
+  const { data, error } = await sb.rpc('add_content_editor', { p_email: email, p_note: $('x-ed-note').value.trim() || null });
+  if(error) return say(msg, /NO_SUCH_USER/.test(error.message)
+    ? 'ماكو حساب بهذا الإيميل — خلّيه يسوي حساب بالتطبيق أول، وبعدين أضفه.' : 'تعذّر: ' + error.message, 'err');
+  say(msg, '✓ صار ' + data.email + ' محرر. يدخل من نفس الصفحة بحساب التطبيق مالته.', 'ok');
+  $('x-ed-email').value = ''; $('x-ed-note').value = '';
+  loadEditors();
 });
 
 boot();
