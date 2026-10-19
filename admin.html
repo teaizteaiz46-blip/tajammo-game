@@ -262,7 +262,7 @@
               <option value="">الكل</option><option value="100">١٠٠</option><option value="200">٢٠٠</option>
               <option value="400">٤٠٠</option><option value="600">٦٠٠</option>
             </select></div>
-          <div><label>بحث بالسؤال أو الجواب</label><input type="text" id="e-q" placeholder="كلمة…"></div>
+          <div><label>بحث بالسؤال أو الجواب أو الكود</label><input type="text" id="e-q" placeholder="كلمة… أو كود مثل #7327"></div>
           <div><label>عرض</label>
             <select id="e-show">
               <option value="">كل الأسئلة</option>
@@ -1138,8 +1138,34 @@ async function loadEditRows(){
   renderEditRows();
 }
 
+/* «#7327» أو «7327» أو «٧٣٢٧» ← 7327 — وإلا null (يعني بحث بالكلمات) */
+function eCodeOf(s){
+  const m = /^\s*#?\s*([0-9٠-٩]+)\s*$/.exec(s || '');
+  return m ? Number(m[1].replace(/[٠-٩]/g, d => '٠١٢٣٤٥٦٧٨٩'.indexOf(d))) : null;
+}
+
+/* البحث بالكود يدوّر بكل البنك مو بس بالفئة المختارة: نلكه فئته، نفتحها،
+   ونطلّعه لحاله بالجدول */
+async function eFindByCode(id){
+  const msg = $('e-msg');
+  const { data, error } = await sb.from('category_questions').select('id,topic').eq('id', id).maybeSingle();
+  if(error) return say(msg, 'تعذّر البحث: ' + error.message, 'err');
+  if(!data) return say(msg, 'ماكو سؤال بالكود #' + id + ' — يمكن انحذف.', 'err');
+  if(!$('e-topic').querySelector(`option[value="${CSS.escape(data.topic)}"]`)) fillEditTopics();
+  $('e-pts').value = ''; $('e-show').value = '';
+  if($('e-topic').value !== data.topic || !eRows.some(r => r.id === id)){
+    $('e-topic').value = data.topic;
+    eLastTopic = data.topic;
+    await loadEditRows();
+  } else renderEditRows();
+  say(msg, 'السؤال #' + id + ' بفئة «' + data.topic + '»', 'ok');
+}
+
 function eVisibleRows(){
-  const pts = $('e-pts').value, q = normalizeArabic($('e-q').value), show = $('e-show').value;
+  const pts = $('e-pts').value, show = $('e-show').value;
+  const code = eCodeOf($('e-q').value);
+  if(code !== null) return eRows.filter(r => r.id === code);
+  const q = normalizeArabic($('e-q').value);
   return eRows.filter(r =>
     (!pts || String(r.points) === pts) &&
     (!q || normalizeArabic(r.question + ' ' + r.answer).indexOf(q) !== -1) &&
@@ -1175,7 +1201,8 @@ function renderEditRows(){
   const rows = eVisibleRows();
   $('e-count').textContent = arNum(rows.length) + ' من ' + arNum(eRows.length) + ' سؤال'
     + ' · بلا خيارات: ' + arNum(eRows.filter(r => !choicesOf(r)).length);
-  if(!rows.length){ $('e-table').innerHTML = '<div class="tiny">ماكو أسئلة تطابق الفلتر</div>'; return; }
+  if(!rows.length){ $('e-table').innerHTML = '<div class="tiny">'
+    + (eCodeOf($('e-q').value) !== null ? 'اضغط Enter حتى ندوّر على هذا الكود بكل الفئات' : 'ماكو أسئلة تطابق الفلتر') + '</div>'; return; }
 
   $('e-table').innerHTML = '<table class="e-tbl"><thead><tr>'
     + '<th style="width:70px;">النقاط</th><th style="width:28%;">السؤال</th><th style="width:18%;">الجواب</th>'
@@ -1196,6 +1223,7 @@ function eRowHtml(r){
           <td><div class="e-actions">
             <button class="btn btn-gold btn-sm" data-act="save" disabled>حفظ</button>
             <button class="btn btn-ghost btn-sm" data-act="undo" disabled>تراجع</button>
+            ${role === 'admin' ? '<button class="btn btn-ghost btn-sm" data-act="delete" style="color:#ffb2b2; border-color:rgba(198,80,80,.45);">🗑 احذف</button>' : ''}
           </div></td>
         </tr>`;
 }
@@ -1329,13 +1357,37 @@ $('e-topic').addEventListener('change', ()=>{
 });
 ['e-pts', 'e-show'].forEach(id => $(id).addEventListener('change', ()=>{ if(eKeepEdits()) renderEditRows(); }));
 $('e-q').addEventListener('input', ()=>{ if(!document.querySelector('.e-tbl tr.dirty')) renderEditRows(); });
-$('e-q').addEventListener('change', ()=>{ if(eKeepEdits()) renderEditRows(); });
+$('e-q').addEventListener('change', ()=>{
+  if(!eKeepEdits()) return;
+  const code = eCodeOf($('e-q').value);
+  if(code !== null) eFindByCode(code); else renderEditRows();
+});
+
+/* حذف سؤال من الجدول (المشرف بس — قاعدة البيانات ترفض غيره). نشيل السطر بس
+   مو نعيد رسم الجدول، حتى ما تضيع تعديلات بأسطر ثانية ما انحفظت */
+async function eDelete(tr){
+  const r = eRowOf(tr), msg = $('e-msg');
+  if(role !== 'admin') return;
+  if(!confirm('تحذف السؤال #' + r.id + '؟\n\n«' + r.question + '»\nالجواب: ' + r.answer
+      + '\n\nنسخته تبقى بسجل التعديلات، ونقاط الفرق ما تتأثر.')) return;
+  tr.querySelectorAll('button').forEach(b => b.disabled = true);
+  const { error } = await sb.from('category_questions').delete().eq('id', r.id);
+  if(error){ eMark(tr); tr.querySelector('[data-act=delete]').disabled = false;
+    return say(msg, 'ما انحذف: ' + (error.code === '42501' ? 'الحذف للمشرف بس' : error.message), 'err'); }
+  eRows = eRows.filter(x => x.id !== r.id);
+  tr.remove();
+  say(msg, '✓ انحذف السؤال #' + r.id, 'ok');
+  $('e-count').textContent = arNum(eVisibleRows().length) + ' من ' + arNum(eRows.length) + ' سؤال'
+    + ' · بلا خيارات: ' + arNum(eRows.filter(x => !choicesOf(x)).length);
+  loadTopics($('topic-sel').value);   // تحدّث العدد بقوائم الفئات
+}
 $('e-table').addEventListener('input', e => { const tr = e.target.closest('tr[data-id]'); if(tr) eMark(tr); });
 $('e-table').addEventListener('change', e => { const tr = e.target.closest('tr[data-id]'); if(tr) eMark(tr); });
 $('e-table').addEventListener('click', e => {
   const b = e.target.closest('[data-act]'); if(!b) return;
   const tr = b.closest('tr[data-id]');
   if(b.dataset.act === 'save') eSave(tr);
+  if(b.dataset.act === 'delete') eDelete(tr);
   if(b.dataset.act === 'play') ePlay(tr);
   if(b.dataset.act === 'stop') stopEditAudio();
   if(b.dataset.act === 'undo') tr.outerHTML = eRowHtml(eRowOf(tr));   // السطر هذا بس — باقي التعديلات تبقى
