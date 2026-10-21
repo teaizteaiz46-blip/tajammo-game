@@ -222,55 +222,133 @@ function shuffled(arr){
   for(let i=a.length-1;i>0;i--){ const j=Math.floor(Math.random()*(i+1)); [a[i],a[j]]=[a[j],a[i]]; }
   return a;
 }
-/* ذاكرة الأسئلة اللي طلعت: تنحفظ بالجهاز فتبقى بين الكيمات حتى لو
-   انسدّ التطبيق. كل سؤال ينحفظ بوقت ظهوره، ويرجع يصير متاح بعد
-   USED_QUESTIONS_TTL — يعني تجمّع وحد ما تتكرر بيه الأسئلة، وباچر تنفتح من جديد.
-   المفتاح مبني على نص السؤال مو ترتيبه، فتحديث البنك ما يخربط الحساب. */
-const USED_QUESTIONS_KEY = 'tajammo.usedQuestions.v1';
-const USED_QUESTIONS_TTL = 12 * 60 * 60 * 1000;
-let usedQuestions = null;   // { مفتاح: وقت الظهور }
+/* دورة الأسئلة (قرار صاحب التطبيق 2026-10-20): كل جهاز يلف على أسئلة
+   كل فئة وكل مستوى نقاط لحاله. السؤال اللي طلع ما يرجع يطلع لحد ما تطلع
+   كل أسئلة نفس الفئة ونفس المستوى (٢٠ سؤال بالـ٢٠٠ وسؤالين بكل كيم ←
+   ١٠ كيمات بلا تكرار)، وبعدها الدورة تبدي من جديد. بلا وقت انتهاء.
+   - السحب عشوائي ١٠٠٪ بكل مرة، وما اكو ترتيب ثابت: كل جهاز إله دورته،
+     فأول كيم بجهازين يطلع بيه أسئلة مختلفة. كل ما تطلع أسئلة، الباقية
+     تصير فرصتها أكبر (١/٢٠ ← ١/١٨ ← …). بداية الدورة الجديدة عشوائية
+     هم، فممكن آخر سؤال بالدورة القديمة يطلع أول الجديدة — مقبول.
+   - «طلع» = انفتح على الشاشة (markQuestionSeen)، مو بس انسحب للوح:
+     سؤال بقى باللوح وما أحد فتحه (اللعبة انقطعت) يرجع للسحب.
+   - لمن يبقى من الدورة أقل من المطلوب (مثلاً سؤال وحد والكيم يريد اثنين)،
+     نكمّل بسؤال من اللي طلعت («مكمّل»). المكمّل ينحسب أول الدورة الجاية،
+     وإلا يرجع «جديد» ويتكرر بسرعة.
+   - تنحفظ بالجهاز بس: { "فئة|نقاط": { s: [اللي طلعت بالدورة الحالية],
+     n: [المكمّلات — محسوبة على الدورة الجاية] } }. */
+const SEEN_CYCLES_KEY = 'tajammo.seenCycles.v1';
+const OLD_USED_QUESTIONS_KEY = 'tajammo.usedQuestions.v1';   // النظام القديم (١٢ ساعة) — ينمسح
+let seenCycles = null;
 
+/* المفتاح رقم السؤال بالبنك: تصليح نص السؤال ما يرجّعه «جديد». السؤال
+   اللي ما إله رقم (نسخ قديمة من الكاش) ينعرف من نصه. */
 function questionKey(topicName, pts, q){
+  if(q.bankId !== undefined && q.bankId !== null) return '#' + q.bankId;
   const s = topicName + '|' + pts + '|' + (q.text || '') + '|' + (q.answer || '') + '|' + (q.image || '');
   let h = 5381;
   for(let i = 0; i < s.length; i++) h = ((h << 5) + h + s.charCodeAt(i)) | 0;
   return (h >>> 0).toString(36) + s.length.toString(36);
 }
 
-function loadUsedQuestions(){
-  if(usedQuestions) return usedQuestions;
-  usedQuestions = {};
+function cycleId(topicName, pts){ return topicName + '|' + pts; }
+
+const strList = v => Array.isArray(v) ? v.filter(x => typeof x === 'string') : [];
+
+function loadSeenCycles(){
+  if(seenCycles) return seenCycles;
+  seenCycles = {};
   try{
-    const raw = JSON.parse(localStorage.getItem(USED_QUESTIONS_KEY) || '{}');
-    const now = Date.now();
-    Object.keys(raw).forEach(k=>{ if(now - raw[k] < USED_QUESTIONS_TTL) usedQuestions[k] = raw[k]; });
+    const raw = JSON.parse(localStorage.getItem(SEEN_CYCLES_KEY) || '{}');
+    if(raw && typeof raw === 'object'){
+      Object.keys(raw).forEach(k=>{
+        const v = raw[k];
+        if(Array.isArray(v)) seenCycles[k] = { s: strList(v), n: [] };
+        else if(v && typeof v === 'object') seenCycles[k] = { s: strList(v.s), n: strList(v.n) };
+      });
+    }
+    localStorage.removeItem(OLD_USED_QUESTIONS_KEY);
   }catch(e){ /* ذاكرة تالفة أو ممنوعة — نبدي من الصفر */ }
-  return usedQuestions;
+  return seenCycles;
 }
 
-function saveUsedQuestions(){
-  try{ localStorage.setItem(USED_QUESTIONS_KEY, JSON.stringify(usedQuestions || {})); }
+function saveSeenCycles(){
+  try{ localStorage.setItem(SEEN_CYCLES_KEY, JSON.stringify(seenCycles || {})); }
   catch(e){ /* الذاكرة ممتلئة — نكمل بالذاكرة المؤقتة بس */ }
 }
 
-function pickFromTier(tier, topicName, pts, n){
-  tier = tier || [];
-  const used = loadUsedQuestions();
-  const now = Date.now();
-  const keys = tier.map(q=> questionKey(topicName, pts, q));
-  const isFresh = i => !used[keys[i]] || now - used[keys[i]] >= USED_QUESTIONS_TTL;
+/* اسم الفئة تغيّر من لوحة الإدارة ← الدورة القديمة تنتقل للاسم الجديد
+   (نعرفها من أرقام أسئلتها: أغلبها بالفئة الجديدة، والاسم القديم ما
+   موجود بالبنك). بلاها كل الأجهزة تبدي الفئة من الصفر. */
+function adoptRenamedCycle(all, id, pts, keys){
+  const suffix = '|' + pts;
+  const mine = keys.filter(k => k.charAt(0) === '#');
+  if(!mine.length) return null;
+  const oldId = Object.keys(all).find(k=>{
+    if(k === id || k.slice(-suffix.length) !== suffix) return false;
+    if(CATEGORY_DATA[k.slice(0, -suffix.length)]) return false;   // الفئة القديمة بعدها موجودة
+    const theirs = all[k].s.concat(all[k].n);
+    const shared = theirs.filter(x => mine.indexOf(x) >= 0).length;
+    return theirs.length > 0 && shared * 2 > theirs.length;
+  });
+  if(!oldId) return null;
+  all[id] = all[oldId];
+  delete all[oldId];
+  return all[id];
+}
 
-  let chosen = shuffled(tier.map((_,i)=>i).filter(isFresh)).slice(0, n);
-  if(chosen.length < n){
-    /* الفئة خلصت أسئلتها الجديدة — نكمّل بالأقدم ظهوراً حتى يبقى التكرار أبعد ما يمكن */
-    const oldest = tier.map((_,i)=>i)
-      .filter(i=> chosen.indexOf(i) < 0)
-      .sort((a,b)=> (used[keys[a]]||0) - (used[keys[b]]||0));
-    chosen = chosen.concat(oldest.slice(0, n - chosen.length));
+/* السؤال انفتح على الشاشة ← ينحسب «طلع» بدورة فئته ومستواه.
+   carry = السؤال انسحب «مكمّل» (طالع أصلاً بهالدورة) ← ينحسب على الجاية.
+   ينادى بكل رسمة للنافذة، فلازم ما يحسب نفس الظهور مرتين. */
+function markQuestionSeen(topicName, pts, key, carry){
+  if(!topicName || !key) return;
+  const all = loadSeenCycles();
+  const id = cycleId(topicName, pts);
+  const c = all[id] || (all[id] = { s: [], n: [] });
+  if(c.s.indexOf(key) < 0) c.s.push(key);
+  else if(carry && c.n.indexOf(key) < 0) c.n.push(key);
+  else return;
+  saveSeenCycles();
+}
+
+/* يسحب n أسئلة من مستوى وحد. حالة الدورة تنحسب على المستوى كله (tier)؛
+   opts.allow يحدد منو يصلح هالمرة (مثلاً بلا صور)، وopts.exclude مفاتيح
+   أسئلة ما تنسحب (اللي باللوح هسه) — حتى البديل ما يطلع نفس سؤال باللوح.
+   كل سؤال يرجع وياه seenKey، وseenCarry إذا انسحب «مكمّل». */
+function pickFromTier(tier, topicName, pts, n, opts){
+  tier = tier || [];
+  opts = opts || {};
+  const all = loadSeenCycles();
+  const id = cycleId(topicName, pts);
+  const keys = tier.map(q=> questionKey(topicName, pts, q));
+  const inTier = k => keys.indexOf(k) >= 0;
+
+  const c = all[id] || adoptRenamedCycle(all, id, pts, keys) || { s: [], n: [] };
+  /* أسئلة انحذفت من البنك تطلع من الدورة، والسؤال الجديد يدخل «ما طالع» */
+  let seen = c.s.filter(inTier), next = c.n.filter(inTier);
+  /* كل أسئلة المستوى طلعت ← الدورة خلصت. الجديدة تبدي بالمكمّلات (طلعت
+     بآخر الدورة القديمة)؛ ولو المكمّلات هي كل المستوى، تبدي فاضية */
+  if(keys.length && keys.every(k => seen.indexOf(k) >= 0)){
+    seen = next; next = [];
+    if(keys.every(k => seen.indexOf(k) >= 0)) seen = [];
   }
-  chosen.forEach(i=>{ used[keys[i]] = now; });
-  saveUsedQuestions();
-  return chosen.map(i=>tier[i]);
+  if(all[id] !== c || seen.length !== c.s.length || next.length !== c.n.length){
+    all[id] = { s: seen, n: next };
+    saveSeenCycles();
+  }
+
+  const exclude = opts.exclude || [];
+  const usable = tier.map((_,i)=>i).filter(i =>
+    exclude.indexOf(keys[i]) < 0 && (!opts.allow || opts.allow(tier[i])));
+  const fresh = shuffled(usable.filter(i => seen.indexOf(keys[i]) < 0)).slice(0, n);
+  /* الباقي من الدورة أقل من المطلوب (أو محجوز باللوح) — نكمّل من اللي
+     طلعت: الأقدم ظهوراً أول (seen مرتّبة بوقت الظهور)، واللي انحسبت على
+     الدورة الجاية بالآخر — حتى التكرار يكون أبعد ما يمكن */
+  const rest = usable.filter(i => fresh.indexOf(i) < 0);
+  const age = i => next.indexOf(keys[i]) >= 0 ? keys.length + next.indexOf(keys[i]) : seen.indexOf(keys[i]);
+  const fillers = shuffled(rest).sort((x, y) => age(x) - age(y)).slice(0, n - fresh.length);
+  return fresh.map(i=> Object.assign({}, tier[i], { seenKey: keys[i] }))
+    .concat(fillers.map(i=> Object.assign({}, tier[i], { seenKey: keys[i], seenCarry: true })));
 }
 /* أسئلة الأغاني تشغّل مقطع ٣٠ ثانية من متجر آبل (iTunes Search API)
    على أندرويد والآيفون — قرار صاحب التطبيق (2026-10-15)، وهو عارف
@@ -311,7 +389,7 @@ function pickQuestionsForBankTopic(topicName){
     const picked = pickFromTier(bank[pts], topicName, pts, counts[pts]);
     picked.forEach(raw=>{
       const q = noSongClips ? songQuestionToText(raw) : raw;
-      result.push({ id:nextId(), bankId:q.bankId, text:q.text, answer:q.answer, points:pts, image:q.image, mediaType:q.mediaType, credit:q.credit, clipStart:q.clipStart, clipSeconds:q.clipSeconds, decoys:q.decoys || null });
+      result.push({ id:nextId(), bankId:q.bankId, seenKey:raw.seenKey, seenCarry:!!raw.seenCarry, text:q.text, answer:q.answer, points:pts, image:q.image, mediaType:q.mediaType, credit:q.credit, clipStart:q.clipStart, clipSeconds:q.clipSeconds, decoys:q.decoys || null });
     });
   });
   return result;

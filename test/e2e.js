@@ -940,12 +940,13 @@ const CANNED_BANK = (() => {
   await step('ما تنسحب أسئلة أي فئة قبل ما تبدي اللعبة', async () => {
     await freshSetup();
     const r = await page.evaluate(() => {
-      const before = Object.keys(loadUsedQuestions()).length;
+      const seenCount = () => Object.values(loadSeenCycles()).reduce((s, l) => s + l.s.length + l.n.length, 0);
+      const before = seenCount();
       render();   // فتح الشاشة ورسمها
       const cards = document.querySelectorAll('#setup-list .setup-card');
       cards[0].click();
       return {
-        before, after: Object.keys(loadUsedQuestions()).length,
+        before, after: seenCount(),
         poolBank: state.pool.filter(t => t.bankKey).length,
         q: state.pool.filter(t => t.bankKey).map(t => t.questions)
       };
@@ -1063,6 +1064,37 @@ const CANNED_BANK = (() => {
     if (r.screen !== 'setup') throw new Error('ما رجع لشاشة التجهيز: ' + r.screen);
     if (r.after.join() !== r.before.join()) throw new Error('الفئات أو الفرق تغيّرت: ' + r.after.join(','));
     if (!r.ready) throw new Error('زر البدء مو جاهز بعد «نفس الأسئلة»');
+  });
+
+  /* قرار صاحب التطبيق: «إعادة نفس الأسئلة» = كأنه لعب كيم واحد، مو كيمين —
+     دورة الأسئلة ما تتغير بالإعادة */
+  await step('«إعادة نفس الأسئلة» ما تغيّر دورة الأسئلة (تنحسب كيم واحد)', async () => {
+    await freshSetup();
+    const r = await page.evaluate(() => {
+      const pick = i => document.querySelectorAll('#setup-list .setup-card')[i].click();
+      [0,1,2,3,4,5].forEach(pick);
+      startCategoryGame();
+      const bankTopics = () => state.selectedTopicIds.map(id => state.pool.find(x => x.id === id)).filter(t => t && t.bankKey);
+      const openAll = () => bankTopics().forEach(t => t.questions.forEach(q => {
+        state.activeCell = { topicId: t.id, qId: q.id };
+        renderQuestionOverlay();
+      }));
+      const snap = () => JSON.stringify(bankTopics().map(t => [100, 200, 400, 600].map(p => loadSeenCycles()[t.bankKey + '|' + p] || null)));
+      const keys = () => bankTopics().map(t => t.questions.map(q => q.seenKey).join(',')).join('|');
+      openAll();
+      const afterFirst = snap(), firstKeys = keys();
+      state.activeCell = null;
+      state.screen = 'end'; render();
+      document.querySelector('#replay').click();
+      startCategoryGame();
+      const sameQuestions = keys() === firstKeys;
+      openAll();
+      state.activeCell = null;
+      return { sameQuestions, changed: snap() !== afterFirst, topics: bankTopics().length };
+    });
+    if (!r.topics) throw new Error('ماكو فئات بنك باللعبة');
+    if (!r.sameQuestions) throw new Error('الإعادة ما رجّعت نفس الأسئلة');
+    if (r.changed) throw new Error('الإعادة غيّرت دورة الأسئلة — انحسبت كيم ثاني');
   });
 
   await step('«جولة جديدة» ترجّع شاشة فاضية', async () => {
@@ -2609,6 +2641,287 @@ const CANNED_BANK = (() => {
     });
     if (r !== 0) throw new Error('أعاد طلب الإذن مع إن اللاعب قرر قبل');
   });
+
+  console.log('\nدورة الأسئلة (ما يتكرر سؤال لحد ما تخلص أسئلة المستوى)');
+  /* فئة وهمية بأرقام أسئلة (bankId) مثل البنك الحقيقي: ٢٠/٢٠/١٠/١٠.
+     playGame = كيم كامل: سحب الأسئلة الست وفتح كل وحدة على الشاشة. */
+  await page.evaluate(() => {
+    window.__cycle = {
+      T: 'دورة تجريبية',
+      reset(sizes) {
+        sizes = sizes || { 100: 20, 200: 20, 400: 10, 600: 10 };
+        const tiers = {}; let id = 50000;
+        [100, 200, 400, 600].forEach(p => {
+          tiers[p] = [];
+          for (let i = 0; i < sizes[p]; i++) {
+            id++;
+            tiers[p].push({ bankId: id, text: 'سؤال دورة ' + id, answer: 'جواب ' + id, image: null,
+                            mediaType: null, decoys: ['أ', 'ب', 'ج'] });
+          }
+        });
+        CATEGORY_DATA[this.T] = tiers;
+        try { localStorage.removeItem('tajammo.seenCycles.v1'); } catch (e) {}
+        seenCycles = null;
+      },
+      seen(p) { return (loadSeenCycles()[this.T + '|' + p] || { s: [] }).s; },
+      next(p) { return (loadSeenCycles()[this.T + '|' + p] || { n: [] }).n; },
+      open(topic, q) {
+        const savedPool = state.pool, savedCell = state.activeCell;
+        state.pool = [topic]; state.activeCell = { topicId: topic.id, qId: q.id };
+        try { renderQuestionOverlay(); } finally { state.pool = savedPool; state.activeCell = savedCell; }
+      },
+      playGame(openFilter) {
+        const topic = { id: 7700 + Math.floor(Math.random() * 1000), name: this.T, bankKey: this.T,
+                        questions: pickQuestionsForBankTopic(this.T) };
+        topic.questions.forEach(q => { if (!openFilter || openFilter(q)) this.open(topic, q); });
+        return topic;
+      }
+    };
+  });
+
+  await step('١٠ كيمات بنفس الفئة: ولا سؤال يتكرر، وكل الأسئلة تطلع', async () => {
+    const r = await page.evaluate(() => {
+      const c = window.__cycle; c.reset();
+      const seen = { 100: [], 200: [], 400: [], 600: [] };
+      for (let g = 0; g < 10; g++) c.playGame().questions.forEach(q => seen[q.points].push(q.bankId));
+      const out = {};
+      [100, 200, 400, 600].forEach(p => { out[p] = { n: seen[p].length, uniq: new Set(seen[p]).size }; });
+      return out;
+    });
+    [[100, 20], [200, 20], [400, 10], [600, 10]].forEach(([p, n]) => {
+      if (r[p].n !== n || r[p].uniq !== n) throw new Error(`مستوى ${p}: طلع ${r[p].n} وبيها ${r[p].uniq} مختلف (المفروض ${n}/${n})`);
+    });
+  });
+
+  await step('الكيم ١١: الدورة تبدي من جديد بأسئلة صالحة، والسحب يكمل', async () => {
+    const r = await page.evaluate(() => {
+      const c = window.__cycle;   // يكمل من التست اللي قبله (١٠ كيمات طلعت)
+      const g = c.playGame();
+      return { n: g.questions.length, pts: g.questions.map(q => q.points).join(','),
+               dupInGame: new Set(g.questions.map(q => q.bankId)).size,
+               seen200: c.seen(200).length };
+    });
+    if (r.n !== 6 || r.pts !== '100,100,200,200,400,600') throw new Error('الكيم ١١ سحب غلط: ' + r.pts);
+    if (r.dupInGame !== 6) throw new Error('نفس السؤال انسحب مرتين بنفس الكيم');
+    if (r.seen200 !== 2) throw new Error('الدورة الجديدة المفروض بيها سؤالين بس من الـ٢٠٠: ' + r.seen200);
+  });
+
+  await step('السحب عشوائي لكل جهاز — مو ترتيب ثابت يطلع للكل', async () => {
+    const r = await page.evaluate(() => {
+      const c = window.__cycle, firsts = [];
+      for (let d = 0; d < 40; d++) {        // ٤٠ «جهاز» جديد، كل واحد أول كيم إله
+        c.reset();
+        firsts.push(pickQuestionsForBankTopic(c.T).filter(q => q.points === 200).map(q => q.bankId).sort().join('+'));
+      }
+      return new Set(firsts).size;
+    });
+    if (r < 20) throw new Error('أول كيم يتشابه بين الأجهزة كلش: ' + r + ' سحبة مختلفة من ٤٠');
+  });
+
+  await step('كل سؤال إله نفس الفرصة، وتكبر كل ما تطلع أسئلة', async () => {
+    const r = await page.evaluate(() => {
+      const c = window.__cycle, counts = {};
+      for (let d = 0; d < 2000; d++) {
+        c.reset();
+        pickQuestionsForBankTopic(c.T).filter(q => q.points === 400).forEach(q => { counts[q.bankId] = (counts[q.bankId] || 0) + 1; });
+      }
+      const v = Object.values(counts);
+      return { kinds: v.length, min: Math.min.apply(null, v), max: Math.max.apply(null, v) };
+    });
+    // ١٠ أسئلة × ٢٠٠٠ سحبة ← كل سؤال حوالي ٢٠٠ (١٠٪)
+    if (r.kinds !== 10) throw new Error('بعض الأسئلة ما طلعت أبد: ' + r.kinds);
+    if (r.min < 130 || r.max > 270) throw new Error('الفرص مو متساوية: ' + r.min + '–' + r.max);
+  });
+
+  await step('سؤال انسحب للوح وما انفتح: يرجع للسحب، مو محسوب «طلع»', async () => {
+    const r = await page.evaluate(() => {
+      const c = window.__cycle; c.reset();
+      const g = c.playGame(q => q.points !== 600);       // الـ٦٠٠ بقى باللوح وما انفتح
+      const q600 = g.questions.find(q => q.points === 600);
+      return { seen600: c.seen(600).length,
+               seen100: c.seen(100).length,
+               key: q600.seenKey };
+    });
+    if (r.seen600 !== 0) throw new Error('سؤال ما انفتح انحسب «طلع»');
+    if (r.seen100 !== 2) throw new Error('الأسئلة اللي انفتحت ما انحسبت: ' + r.seen100);
+  });
+
+  await step('أسئلة جديدة تنضاف بنص الدورة: تدخلها كـ«ما طالعة» واللي طلع يبقى محجوز', async () => {
+    const r = await page.evaluate(() => {
+      const c = window.__cycle; c.reset();
+      for (let g = 0; g < 5; g++) c.playGame();        // ١٠ من ٢٠ بالـ٢٠٠ طلعت
+      const seenBefore = c.seen(200).slice();
+      for (let i = 0; i < 4; i++) {
+        CATEGORY_DATA[c.T][200].push({ bankId: 59000 + i, text: 'جديد ' + i, answer: 'ج', image: null, mediaType: null, decoys: null });
+      }
+      const picked = [];
+      for (let g = 0; g < 7; g++) c.playGame().questions.filter(q => q.points === 200).forEach(q => picked.push(q.seenKey));
+      return { repeat: picked.filter(k => seenBefore.indexOf(k) >= 0).length,
+               uniq: new Set(picked).size, n: picked.length,
+               newOnes: picked.filter(k => /^#590/.test(k)).length };
+    });
+    // ١٤ ما طالعة (١٠ قديمة + ٤ جديدة) = ٧ كيمات بالضبط بلا تكرار
+    if (r.repeat) throw new Error('رجع طلع سؤال من نفس الدورة: ' + r.repeat);
+    if (r.n !== 14 || r.uniq !== 14) throw new Error('الـ١٤ الباقية ما طلعت كلها مرة وحدة: ' + JSON.stringify(r));
+    if (r.newOnes !== 4) throw new Error('الأسئلة الجديدة ما دخلت الدورة: ' + r.newOnes);
+  });
+
+  await step('سؤال انحذف من البنك: يطلع من الدورة وما يعطّلها', async () => {
+    const r = await page.evaluate(() => {
+      const c = window.__cycle; c.reset({ 100: 4, 200: 4, 400: 2, 600: 2 });
+      c.playGame();                                     // ٢ من ٤ بالـ١٠٠ طلعت
+      const t = CATEGORY_DATA[c.T][100];
+      const seenKeys = c.seen(100);
+      // نحذف سؤال من اللي ما طلعت
+      const idx = t.findIndex(q => seenKeys.indexOf('#' + q.bankId) < 0);
+      t.splice(idx, 1);
+      const g2q = c.playGame().questions.filter(q => q.points === 100);
+      return { g2: g2q.map(q => q.seenKey), carried: g2q.filter(q => q.seenCarry).map(q => q.seenKey),
+               seenAfter: c.seen(100).slice(), nextAfter: c.next(100).slice(), tierLen: t.length };
+    });
+    // باقي سؤال وحد ما طالع + مكمّل من اللي طلعت؛ وبعدها الثلاثة طلعت ← الدورة كملت
+    if (r.g2.length !== 2 || new Set(r.g2).size !== 2) throw new Error('السحب بعد الحذف غلط: ' + r.g2.join(','));
+    if (r.seenAfter.length !== 3) throw new Error('الدورة لازم تحسب ٣ (البنك صار ٣): ' + r.seenAfter.length);
+    if (r.carried.length !== 1 || r.nextAfter.join() !== r.carried.join())
+      throw new Error('المكمّل ما انحسب على الدورة الجاية: ' + JSON.stringify(r));
+    const next = await page.evaluate(() => {
+      const c = window.__cycle;
+      pickQuestionsForBankTopic(c.T);
+      return { s: c.seen(100).slice(), n: c.next(100).length };
+    });
+    // الدورة الجديدة تبدي والمكمّل محسوب بيها (طلع بآخر القديمة)
+    if (next.s.length !== 1 || next.s[0] !== r.carried[0] || next.n !== 0)
+      throw new Error('الدورة الجديدة لازم تبدي بالمكمّل بس: ' + JSON.stringify(next));
+  });
+
+  await step('بعد «بدّل»: المكمّل ما يرجع يطلع قبل ما تطلع باقي الأسئلة (٢٠ كيم × ٤٠ جهاز)', async () => {
+    const r = await page.evaluate(() => {
+      const c = window.__cycle, bad = [];
+      for (let run = 0; run < 40; run++) {
+        c.reset();
+        const shown = [];
+        for (let g = 0; g < 20; g++) {
+          const topic = c.playGame(q => q.points !== 100);
+          topic.questions.filter(q => q.points === 100).forEach((q, i) => {
+            c.open(topic, q); shown.push(q.seenKey);
+            if (g === 0 && i === 0) {                   // «بدّل» بأول كيم ← ٢١ ظهور بالدورة الأولى
+              const fresh = pickFromTier(CATEGORY_DATA[c.T][100], c.T, 100, 1, { exclude: boardSeenKeys(topic, 100) })[0];
+              q.seenKey = fresh.seenKey; q.seenCarry = !!fresh.seenCarry; q.bankId = fresh.bankId;
+              c.open(topic, q); shown.push(q.seenKey);
+            }
+          });
+        }
+        /* القاعدة: سؤال ما يطلع ٣ مرات إلا وكل باقي أسئلة المستوى طلعت بين
+           أول وثالث مرة (آخر الدورة ← أول الجاية مسموح، أكثر من هيچ لا) */
+        const all = Array.from(new Set(CATEGORY_DATA[c.T][100].map(q => '#' + q.bankId)));
+        all.forEach(k => {
+          const at = shown.map((x, i) => x === k ? i : -1).filter(i => i >= 0);
+          for (let t = 0; t + 2 < at.length; t++) {
+            const between = new Set(shown.slice(at[t] + 1, at[t + 2]));
+            const missing = all.filter(o => o !== k && !between.has(o)).length;
+            if (missing) bad.push(run + ':' + k + ' ناقص ' + missing);
+          }
+        });
+      }
+      return bad;
+    });
+    if (r.length) throw new Error('سؤال رجع قبل ما تطلع باقي الأسئلة: ' + r.slice(0, 5).join(', '));
+  });
+
+  await step('تغيير اسم الفئة من لوحة الإدارة ما يصفّر الدورة', async () => {
+    const r = await page.evaluate(() => {
+      const c = window.__cycle; c.reset();
+      for (let g = 0; g < 3; g++) c.playGame();          // ٦ من ٢٠ بالـ٢٠٠ طلعت
+      const before = c.seen(200).slice();
+      const NEW = 'دورة تجريبية (اسم جديد)';
+      CATEGORY_DATA[NEW] = CATEGORY_DATA[c.T]; delete CATEGORY_DATA[c.T];
+      const picked = pickQuestionsForBankTopic(NEW).filter(q => q.points === 200).map(q => q.seenKey);
+      const all = loadSeenCycles();
+      const out = { before: before.length, after: ((all[NEW + '|200'] || {}).s || []).length,
+                    oldLeft: !!all[c.T + '|200'], repeat: picked.filter(k => before.indexOf(k) >= 0).length };
+      CATEGORY_DATA[c.T] = CATEGORY_DATA[NEW]; delete CATEGORY_DATA[NEW];
+      return out;
+    });
+    if (r.after !== r.before || r.before !== 6) throw new Error('الدورة ما انتقلت للاسم الجديد: ' + JSON.stringify(r));
+    if (r.oldLeft) throw new Error('الدورة بالاسم القديم بقت بالذاكرة');
+    if (r.repeat) throw new Error('بعد تغيير الاسم رجعت أسئلة طالعة');
+  });
+
+  await step('«بدّل»: البديل مو من أسئلة اللوح، والقديم والبديل ينحسبون «طلع»', async () => {
+    const r = await page.evaluate(() => {
+      const c = window.__cycle; c.reset({ 100: 3, 200: 3, 400: 3, 600: 3 });
+      const topic = { id: 7801, name: c.T, bankKey: c.T, takenBy: 0, questions: pickQuestionsForBankTopic(c.T) };
+      const q = topic.questions.find(x => x.points === 100);
+      const other = topic.questions.find(x => x.points === 100 && x !== q);
+      const savedPool = state.pool, savedCell = state.activeCell, savedHelps = state.teams[0].usedHelps;
+      state.teams[0].usedHelps = {};
+      state.pool = [topic]; state.activeCell = { topicId: topic.id, qId: q.id };
+      const oldKey = q.seenKey;
+      const realRender = window.render;
+      window.render = () => {};          // الزر يرسم الشاشة كلها — هنا نرسم النافذة بس
+      try {
+        const ov = renderQuestionOverlay();
+        document.body.appendChild(ov);
+        const btn = ov.querySelector('.help-btn[data-type="swap"][data-team="0"]');
+        if (!btn) return { noBtn: true };
+        btn.click();
+        // render() يرسم من جديد ← البديل انحسب «طلع» هم
+        renderQuestionOverlay();
+        ov.remove();
+      } finally {
+        window.render = realRender;
+        state.helpHints = { 0: null, 1: null };
+        document.querySelectorAll('body > .overlay').forEach(o => o.remove());
+        state.pool = savedPool; state.activeCell = savedCell; state.teams[0].usedHelps = savedHelps;
+      }
+      return { newKey: q.seenKey, oldKey, otherKey: other.seenKey,
+               seen: c.seen(100) };
+    });
+    if (r.noBtn) throw new Error('ماكو زر «بدّل» بالنافذة');
+    if (r.newKey === r.oldKey) throw new Error('السؤال ما تبدّل');
+    if (r.newKey === r.otherKey) throw new Error('البديل طلع نفس سؤال ثاني باللوح');
+    if (r.seen.indexOf(r.oldKey) < 0 || r.seen.indexOf(r.newKey) < 0)
+      throw new Error('القديم أو البديل ما انحسب «طلع»: ' + r.seen.join(','));
+  });
+
+  await step('السؤال اللي انبدّل ما يرجع بنفس الكيم (حتى لو الدورة خلصت بنصه)', async () => {
+    const r = await page.evaluate(() => {
+      const c = window.__cycle, back = [];
+      for (let run = 0; run < 60; run++) {
+        c.reset({ 100: 2, 200: 2, 400: 10, 600: 1 });
+        for (let g = 0; g < 9; g++) c.playGame();          // ٩ من ١٠ بالـ٤٠٠ طلعت
+        const topic = { id: 7900, name: c.T, bankKey: c.T, questions: pickQuestionsForBankTopic(c.T) };
+        const q = topic.questions.find(x => x.points === 400);
+        const firstKey = q.seenKey;
+        c.open(topic, q);                                  // آخر سؤال بالدورة
+        const shown = [q.seenKey];
+        for (let s = 0; s < 3; s++) {                      // تبديلات ورا بعض (بدّل / صورة ما تحمّلت)
+          if (!replaceBrokenPhotoQuestion(topic, q)) break;
+          c.open(topic, q); shown.push(q.seenKey);
+        }
+        if (new Set(shown).size !== shown.length) back.push(run + ':' + shown.join('>'));
+      }
+      return back;
+    });
+    if (r.length) throw new Error('سؤال انبدّل رجع بنفس الكيم: ' + r.slice(0, 3).join(' | '));
+  });
+
+  await step('دورة الأسئلة تنحفظ بالجهاز، والنظام القديم (١٢ ساعة) ينمسح', async () => {
+    const r = await page.evaluate(() => {
+      const c = window.__cycle; c.reset();
+      localStorage.setItem('tajammo.usedQuestions.v1', '{"x":1}');
+      seenCycles = null;
+      c.playGame();
+      const stored = JSON.parse(localStorage.getItem('tajammo.seenCycles.v1') || '{}');
+      seenCycles = null;                                 // كأن التطبيق انسد وانفتح
+      return { stored: ((stored[c.T + '|200'] || {}).s || []).length,
+               reloaded: c.seen(200).length,
+               old: localStorage.getItem('tajammo.usedQuestions.v1') };
+    });
+    if (r.stored !== 2 || r.reloaded !== 2) throw new Error('الدورة ما انحفظت: ' + JSON.stringify(r));
+    if (r.old !== null) throw new Error('مفتاح النظام القديم بقى بالذاكرة');
+  });
+  await page.evaluate(() => { delete CATEGORY_DATA[window.__cycle.T]; try { localStorage.removeItem('tajammo.seenCycles.v1'); } catch (e) {} seenCycles = null; });
 
   console.log('\nأسئلة الصور');
   await step('الصورة وسطر النسبة يوصلون من البنك للسؤال', async () => {

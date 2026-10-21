@@ -318,17 +318,35 @@ function helpHintHtml(hint){
   return `<div class="help-result help-choices">${opts.map(choiceHtml).join('')}</div>`;
 }
 
+/* مفاتيح أسئلة نفس الفئة ونفس النقاط اللي باللوح هسه، واللي طلعت بهاللعبة
+   وانبدلت («بدّل» أو صورة ما تحمّلت). البديل ما ينسحب منها، وإلا نفس
+   السؤال يطلع مرتين بنفس اللعبة. */
+function boardSeenKeys(topic, pts){
+  return (topic.questions || []).filter(x => x.points === pts && x.seenKey).map(x => x.seenKey)
+    .concat(topic.shownKeys || []);
+}
+
+/* السؤال صار على الشاشة ← طلع بدورة الأسئلة، وينحفظ إنه طلع بهاللعبة.
+   «إعادة نفس الأسئلة» تبقي نفس الفئة، فتنحسب نفس اللعبة. */
+function noteQuestionShown(topic, q){
+  if(!topic.bankKey || !q.seenKey) return;
+  markQuestionSeen(topic.bankKey, q.points, q.seenKey, q.seenCarry);
+  if(!topic.shownKeys) topic.shownKeys = [];
+  if(topic.shownKeys.indexOf(q.seenKey) < 0) topic.shownKeys.push(q.seenKey);
+}
+
 /* صورة السؤال ما تحمّلت مرتين ← سؤال بلا صورة من نفس الفئة والمستوى.
    مو مساعدة، فما تنحسب على الفريق. يرجّع false إذا ماكو بديل. */
 function replaceBrokenPhotoQuestion(topic, q){
   if(!topic || !topic.bankKey) return false;
-  const tier = ((CATEGORY_DATA[topic.bankKey] || {})[q.points] || [])
-    .filter(x => x.mediaType !== 'photo' && x.bankId !== q.bankId);
-  let fresh = pickFromTier(tier, topic.bankKey, q.points, 1)[0];
+  const tier = (CATEGORY_DATA[topic.bankKey] || {})[q.points] || [];
+  let fresh = pickFromTier(tier, topic.bankKey, q.points, 1, {
+    allow: x => x.mediaType !== 'photo', exclude: boardSeenKeys(topic, q.points)
+  })[0];
   if(fresh && !songClipsAllowed()) fresh = songQuestionToText(fresh);
   if(!fresh) return false;
   Object.assign(q, {
-    bankId: fresh.bankId, text: fresh.text, answer: fresh.answer, image: fresh.image,
+    bankId: fresh.bankId, seenKey: fresh.seenKey, seenCarry: !!fresh.seenCarry, text: fresh.text, answer: fresh.answer, image: fresh.image,
     mediaType: fresh.mediaType, credit: fresh.credit, clipStart: fresh.clipStart,
     clipSeconds: fresh.clipSeconds, decoys: fresh.decoys || null, photoSwapped: true
   });
@@ -347,12 +365,17 @@ function wireHelpButtons(modal, topic, q){
 
       if(type==='swap'){
         if(topic.bankKey){
-          let fresh = pickFromTier((CATEGORY_DATA[topic.bankKey]||{})[q.points]||[], topic.bankKey, q.points, 1)[0];
+          let fresh = pickFromTier((CATEGORY_DATA[topic.bankKey]||{})[q.points]||[], topic.bankKey, q.points, 1,
+                                   { exclude: boardSeenKeys(topic, q.points) })[0];
           /* البديل يمر بنفس تحويل الأغاني — وإلا سؤال أغنية ينبدل ويشغّل مقطع */
           if(fresh && !songClipsAllowed()) fresh = songQuestionToText(fresh);
-          /* bankId لازم يتبدل وياه، وإلا النتيجة تنحسب على السؤال القديم */
-          if(fresh){ q.bankId = fresh.bankId; q.text = fresh.text; q.answer = fresh.answer;
-                     q.image = fresh.image; q.mediaType = fresh.mediaType; q.credit = fresh.credit; }
+          /* bankId لازم يتبدل وياه، وإلا النتيجة تنحسب على السؤال القديم.
+             وseenKey وياه: البديل ينحسب «طلع» لمن ينرسم، والقديم انحسب قبل */
+          if(fresh){ q.bankId = fresh.bankId; q.seenKey = fresh.seenKey; q.seenCarry = !!fresh.seenCarry;
+                     q.text = fresh.text; q.answer = fresh.answer;
+                     q.image = fresh.image; q.mediaType = fresh.mediaType; q.credit = fresh.credit;
+                     /* بديل أغنية يشغّل مقطعه هو، مو توقيت مقطع السؤال القديم */
+                     q.clipStart = fresh.clipStart; q.clipSeconds = fresh.clipSeconds; q.photoSwapped = false; }
           /* وخياراته وياه — وإلا «خيارات» تعرض خيارات السؤال القديم */
           if(fresh) q.decoys = fresh.decoys || null;
           /* ماكو سؤال بديل بنفس المستوى — ما نحرق المساعدة على لا شي */
@@ -557,6 +580,10 @@ function renderQuestionOverlay(){
     overlay.appendChild(modal);
     return overlay;
   }
+
+  /* السؤال صار على الشاشة ← طلع بدورة الأسئلة، ما يرجع لحد ما تطلع
+     باقي أسئلة الفئة بنفس المستوى. (البديل بعد «بدّل» ينحسب هنا هم) */
+  noteQuestionShown(topic, q);
 
   const modal = el(`<div class="q-modal">
     <button class="q-close" id="q-close" title="رجوع للوح" aria-label="رجوع للوح">✕</button>
