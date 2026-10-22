@@ -272,9 +272,22 @@ function loadSeenCycles(){
   return seenCycles;
 }
 
+/* البنك راح يكبر (١٠٠ سؤال وأكثر بكل فئة)، ونسخته بالجهاز تكبر وياه.
+   لو الذاكرة امتلأت، الدورة أهم من الكاش: الكاش ينجاب من النت مرة ثانية،
+   بس الدورة لو ما انحفظت تضيع لمن ينسد التطبيق. فنمسح الكاش ونعيد. */
 function saveSeenCycles(){
-  try{ localStorage.setItem(SEEN_CYCLES_KEY, JSON.stringify(seenCycles || {})); }
-  catch(e){ /* الذاكرة ممتلئة — نكمل بالذاكرة المؤقتة بس */ }
+  const raw = JSON.stringify(seenCycles || {});
+  try{ localStorage.setItem(SEEN_CYCLES_KEY, raw); return; }
+  catch(e){ /* الذاكرة ممتلئة — نفضّي مكان تحت */ }
+  try{
+    const caches = [];
+    for(let i = 0; i < localStorage.length; i++){
+      const k = localStorage.key(i);
+      if(k && k.indexOf('tajammo.bank.') === 0) caches.push(k);
+    }
+    caches.forEach(k => localStorage.removeItem(k));
+    localStorage.setItem(SEEN_CYCLES_KEY, raw);
+  }catch(e){ /* ذاكرة ممنوعة — نكمل بالذاكرة المؤقتة بس */ }
 }
 
 /* اسم الفئة تغيّر من لوحة الإدارة ← الدورة القديمة تنتقل للاسم الجديد

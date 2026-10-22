@@ -2884,6 +2884,48 @@ const CANNED_BANK = (() => {
       throw new Error('القديم أو البديل ما انحسب «طلع»: ' + r.seen.join(','));
   });
 
+  /* صاحب التطبيق ناوي يكبّر الفئات لـ١٠٠ سؤال — الدورة تطول لحالها بلا تعديل */
+  await step('فئة بـ١٠٠ سؤال (٣٤/٣٤/١٦/١٦): الدورة تطول لحالها وما يتكرر شي', async () => {
+    const r = await page.evaluate(() => {
+      const c = window.__cycle; c.reset({ 100: 34, 200: 34, 400: 16, 600: 16 });
+      const seen = { 100: [], 200: [], 400: [], 600: [] };
+      for (let g = 0; g < 17; g++) c.playGame().questions.forEach(q => seen[q.points].push(q.seenKey));
+      const u = p => new Set(seen[p]).size;
+      return { u100: u(100), u200: u(200), first16_400: new Set(seen[400].slice(0, 16)).size,
+               first16_600: new Set(seen[600].slice(0, 16)).size, n400: seen[400].length };
+    });
+    // ١٧ كيم × سؤالين = ٣٤ بالـ١٠٠ والـ٢٠٠ (كلها مختلفة)؛ الـ٤٠٠ والـ٦٠٠ دورتها ١٦ كيم
+    if (r.u100 !== 34 || r.u200 !== 34) throw new Error('تكرار بالـ١٠٠/٢٠٠: ' + JSON.stringify(r));
+    if (r.first16_400 !== 16 || r.first16_600 !== 16) throw new Error('تكرار بالـ٤٠٠/٦٠٠ قبل ما تخلص: ' + JSON.stringify(r));
+  });
+
+  await step('الذاكرة امتلأت: الدورة تنحفظ وكاش البنك هو اللي ينمسح (ينجاب من النت)', async () => {
+    const r = await page.evaluate(() => {
+      const c = window.__cycle; c.reset();
+      const cacheKeys = [];
+      for (let i = 0; i < localStorage.length; i++) { const k = localStorage.key(i); if (k.indexOf('tajammo.bank.') === 0) cacheKeys.push(k); }
+      const savedCache = cacheKeys.map(k => [k, localStorage.getItem(k)]);
+      if (!cacheKeys.length) localStorage.setItem('tajammo.bank.test', 'x'.repeat(1000));
+      const realSet = Storage.prototype.setItem;
+      // نقلّد ذاكرة ممتلئة: حفظ الدورة يفشل طول ما اكو كاش بنك
+      Storage.prototype.setItem = function (k, v) {
+        if (k === 'tajammo.seenCycles.v1') {
+          for (let i = 0; i < this.length; i++) if (this.key(i).indexOf('tajammo.bank.') === 0) throw new DOMException('full', 'QuotaExceededError');
+        }
+        return realSet.call(this, k, v);
+      };
+      try { c.playGame(); } finally { Storage.prototype.setItem = realSet; }
+      const stored = JSON.parse(localStorage.getItem('tajammo.seenCycles.v1') || '{}');
+      let cacheLeft = 0;
+      for (let i = 0; i < localStorage.length; i++) if (localStorage.key(i).indexOf('tajammo.bank.') === 0) cacheLeft++;
+      savedCache.forEach(([k, v]) => { try { localStorage.setItem(k, v); } catch (e) {} });   // نرجّع الكاش لباقي التستات
+      localStorage.removeItem('tajammo.bank.test');
+      return { saved: ((stored[c.T + '|200'] || {}).s || []).length, cacheLeft };
+    });
+    if (r.saved !== 2) throw new Error('الدورة ما انحفظت لمن الذاكرة امتلأت: ' + r.saved);
+    if (r.cacheLeft) throw new Error('كاش البنك ما انمسح حتى يفضى مكان');
+  });
+
   await step('السؤال اللي انبدّل ما يرجع بنفس الكيم (حتى لو الدورة خلصت بنصه)', async () => {
     const r = await page.evaluate(() => {
       const c = window.__cycle, back = [];
