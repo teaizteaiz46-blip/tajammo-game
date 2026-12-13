@@ -851,7 +851,7 @@
   .bomb-rule strong{ color:var(--gold); }
   .bomb-rule.tight{ margin:14px auto 0; max-width:420px; padding:10px 14px; font-size:13px; }
 
-  /* ---------- مبارزة (١ ضد ١ أونلاين) ---------- */
+  /* ---------- مبارزة (أونلاين، لحد ١٠ لاعبين) ---------- */
   .gc-art-emoji{
     position:relative; display:grid; place-items:center;
     width:96px; height:96px; border-radius:50%; font-size:52px;
@@ -868,26 +868,47 @@
   .duel-dots::after{content:'...'; animation:duelDots 1.2s steps(4) infinite;}
   @keyframes duelDots{0%{content:''}25%{content:'.'}50%{content:'..'}75%{content:'...'}}
   .duel-count{font-size:84px; font-weight:800; color:var(--gold); margin:18px 0;}
-  .duel-scores{
-    display:flex; align-items:center; justify-content:space-between; gap:10px;
-    background:var(--panel); border:1px solid var(--line); border-radius:16px;
-    padding:10px 16px; margin-bottom:14px;
-  }
-  .duel-side{display:flex; flex-direction:column; align-items:center; gap:2px; min-width:90px; flex:1;}
-  .duel-side .duel-name{font-size:12.5px; color:var(--muted);}
-  .duel-side .user-title{font-size:11px; text-align:center;}
-  .duel-side b{font-size:26px; line-height:1.2;}
-  .duel-face{position:relative; display:inline-flex;}
-  .duel-crown{position:absolute; top:-14px; left:50%; transform:translateX(-50%); font-style:normal; font-size:18px;}
-  .duel-versus{display:flex; align-items:center; justify-content:center; gap:22px; margin:12px 0 4px;}
-  .duel-vs-side{display:flex; flex-direction:column; align-items:center; gap:4px; min-width:90px;}
-  .duel-vs-side .duel-name{font-size:13px; color:var(--muted);}
-  .duel-vs-side.waiting .avatar{color:var(--muted); border-style:dashed; animation:duelPulse 1.4s ease-in-out infinite;}
+  /* المقاعد بشاشة الانتظار */
+  .duel-lobby{display:flex; flex-wrap:wrap; justify-content:center; gap:10px; margin:6px 0 8px;}
+  .duel-seat{flex:0 0 82px; display:flex; flex-direction:column; align-items:center; gap:4px; padding:10px 4px; border-radius:14px;
+    border:1px solid var(--line); background:var(--bg-2);}
+  .duel-seat.me{border-color:var(--gold);}
+  .duel-seat.empty .avatar{color:var(--muted); border-style:dashed; animation:duelPulse 1.4s ease-in-out infinite;}
+  .duel-seat .duel-name{font-size:12.5px; color:var(--ivory);}
+  .duel-seat.empty .duel-name{color:var(--muted);}
+  .duel-seat .user-title, .duel-hosttag{font-size:10.5px; text-align:center;}
+  .duel-hosttag{color:var(--sage); font-weight:700;}
   @keyframes duelPulse{0%,100%{opacity:.5}50%{opacity:1}}
-  @media (prefers-reduced-motion: reduce){ .duel-vs-side.waiting .avatar{animation:none;} }
-  .duel-side.me b{color:var(--gold);}
-  .duel-side.peer b{color:var(--sage);}
-  .duel-vs{font-size:22px; opacity:.85;}
+  /* عدد اللاعبين بشاشة البداية */
+  .duel-cap{display:flex; align-items:center; justify-content:space-between; gap:10px; margin-top:12px; font-size:14px; color:var(--muted);}
+  .duel-cap-ctrl{display:flex; align-items:center; gap:10px;}
+  .duel-cap-ctrl b{font-size:24px; color:var(--gold); min-width:30px; text-align:center;}
+  /* شريط الترتيب فوق السؤال — يتمرر بالعرض إذا اللاعبين هواية */
+  .duel-rank{display:flex; gap:8px; overflow-x:auto; padding:2px 2px 8px; margin-bottom:8px; scrollbar-width:thin;}
+  .duel-chip{display:flex; align-items:center; gap:6px; flex:0 0 auto; padding:6px 10px 6px 8px; border-radius:999px;
+    background:var(--panel); border:1px solid var(--line);}
+  .duel-chip.me{position:sticky; left:0; right:0; z-index:1; border-color:var(--gold);
+    background:linear-gradient(rgba(212,168,87,.10), rgba(212,168,87,.10)), var(--panel);}
+  .duel-chip.gone{opacity:.45;}
+  .duel-chip-pos{font-size:11px; color:var(--muted); min-width:12px; text-align:center;}
+  .duel-chip-txt{display:flex; flex-direction:column; line-height:1.15;}
+  .duel-chip-txt .duel-name{font-size:11px; color:var(--muted); white-space:nowrap;}
+  .duel-chip-txt b{font-size:16px;}
+  .duel-chip.me .duel-chip-txt b{color:var(--gold);}
+  /* الترتيب النهائي */
+  .duel-ranklist{display:grid; gap:8px; margin:14px 0;}
+  .duel-rankrow{display:flex; align-items:center; gap:10px; padding:8px 12px; border-radius:14px;
+    border:1px solid var(--line); background:var(--bg-2); text-align:right;}
+  .duel-rankrow.me{border-color:var(--gold); background:rgba(212,168,87,0.10);}
+  .duel-rankrow.gone{opacity:.5;}
+  .duel-rankpos{min-width:26px; text-align:center; font-size:18px;}
+  .duel-rankname{flex:1; display:flex; flex-direction:column; min-width:0; font-size:14px;}
+  .duel-rankname .user-title{font-size:11px;}
+  .duel-rankrow b{font-size:20px;}
+  .duel-rankrow.me b{color:var(--gold);}
+  .duel-face{position:relative; display:inline-flex;}
+  .duel-crown{position:absolute; top:-13px; left:50%; transform:translateX(-50%); font-style:normal; font-size:16px;}
+  @media (prefers-reduced-motion: reduce){ .duel-seat.empty .avatar{animation:none;} }
   .duel-meta{display:flex; justify-content:space-between; align-items:center; gap:8px; font-size:12.5px; color:var(--muted);}
   .duel-meta #duel-secs{font-size:20px; color:var(--ivory); min-width:24px; text-align:left;}
   .duel-topic{flex:1; text-align:center; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;}
@@ -905,7 +926,8 @@
   .duel-opt.picked{border-color:var(--gold); background:rgba(212,168,87,0.14);}
   .duel-opt.correct{border-color:var(--sage); background:color-mix(in srgb, var(--sage) 30%, transparent);}
   .duel-opt.wrong{border-color:var(--rose); background:var(--rose-dim);}
-  .duel-tag{font-size:11px; font-weight:700; border-radius:999px; padding:2px 8px; white-space:nowrap;}
-  .duel-tag.me{background:var(--gold); color:#22190A;}
-  .duel-tag.peer{background:var(--sage); color:#0B211E; margin-inline-start:4px;}
+  /* وجوه اللي اختاروا كل خيار (بالكشف) */
+  .duel-pickers{display:flex; flex-wrap:wrap; gap:3px; justify-content:flex-end; max-width:55%;}
+  .duel-picker .avatar{border-color:var(--line);}
+  .duel-picker.me .avatar{border:2px solid var(--gold);}
   .duel-status{margin-top:14px; text-align:center; color:var(--muted); font-size:14px;}
