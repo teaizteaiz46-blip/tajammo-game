@@ -65,8 +65,42 @@ const duel = {
    بالخلفية، فلمن يرجع للتطبيق نعلن وجودنا من جديد. */
 document.addEventListener('visibilitychange', ()=>{
   if(document.visibilityState !== 'visible' || !duel.channel || !duel.role) return;
-  try{ duel.channel.track({ role: duel.role, at: duel.trackAt }); }catch(e){}
+  try{ duel.channel.track(duelPresenceMeta(duel.role)); }catch(e){}
 });
+
+/* ---------------- شكل اللاعب (صورة + إطار + لقب) ----------------
+   اللي ينبعث للخصم أرقام الأشكال بس (من متجر الكوينز: نفس اللي يطلع
+   جنب الفريق بترتيب الفرق) — مو الاسم، ولا صورة الحساب الحقيقية.
+   وكل جهاز يرسم الشكل من قائمته هو: رقم ما يعرفه = شكل افتراضي، فالخصم
+   ما يكدر يدز نص أو صورة من عنده. */
+function duelSafeLook(look){
+  const l = (look && typeof look === 'object') ? look : {};
+  return {
+    a: (typeof l.a === 'string' && avatarById(l.a)) ? l.a : null,
+    f: l.f === FRAME_GOLD.id ? FRAME_GOLD.id : null,
+    t: (typeof l.t === 'string' && titleName(l.t)) ? l.t : null
+  };
+}
+
+function duelMyLook(){
+  const u = state.user;
+  return u ? duelSafeLook({ a: u.avatar, f: u.frame, t: u.title }) : duelSafeLook(null);
+}
+
+function duelPresenceMeta(role){
+  return { role, at: duel.trackAt, look: duelMyLook() };
+}
+
+/* الوجه: الشكل المختار، أو 👤 للي مو مسجّل أو ما لابس شي */
+function duelFace(look, size){
+  const l = duelSafeLook(look);
+  return avatarHtml(l.a, l.f, size, { forcePlaceholder: true });
+}
+
+function duelTitleHtml(look){
+  const name = titleName(duelSafeLook(look).t);
+  return name ? `<small class="user-title">${escapeAttr(name)}</small>` : '';
+}
 
 function duelPeerRole(){ return duel.role === 'host' ? 'guest' : 'host'; }
 
@@ -166,7 +200,7 @@ function duelOthers(){
   Object.keys(st).forEach(k=>{
     if(k === duel.myKey) return;
     const meta = (st[k] && st[k][0]) || {};
-    out.push({ key: k, role: meta.role, at: meta.at || 0 });
+    out.push({ key: k, role: meta.role, at: meta.at || 0, look: duelSafeLook(meta.look) });
   });
   return out;
 }
@@ -186,6 +220,7 @@ function leaveDuel(){
   duel.phase = 'idle';
   duel.role = null;
   duel.peerKey = '';
+  duel.peerLook = null;
   duel.busy = false;
 }
 
@@ -215,11 +250,11 @@ function duelSubscribe(code, role){
     ch.subscribe(async status=>{
       if(status === 'SUBSCRIBED' && settled && duel.channel === ch){
         /* رجع الاتصال بعد انقطاع: نرجع نعلن وجودنا حتى الثاني يشوفنا */
-        try{ await ch.track({ role, at: duel.trackAt }); }catch(e){}
+        try{ await ch.track(duelPresenceMeta(role)); }catch(e){}
       } else if(status === 'SUBSCRIBED' && !settled){
         settled = true;
         duel.trackAt = Date.now();
-        try{ await ch.track({ role, at: duel.trackAt }); }catch(e){}
+        try{ await ch.track(duelPresenceMeta(role)); }catch(e){}
         resolve();
       } else if((status === 'CHANNEL_ERROR' || status === 'TIMED_OUT') && !settled){
         settled = true;
@@ -347,9 +382,19 @@ function duelOnPresence(){
     if(duel.peerKey) guests.filter(g => g.key !== duel.peerKey).forEach(g => duelSend('full', { to: g.key }));
   } else {
     const host = others.find(o => o.role === 'host');
-    if(host && !duel.peerKey){ duel.peerKey = host.key; render(); }
-    else if(!host && duel.peerKey){ duelPeerGone(); }
+    if(host && !duel.peerKey){ duel.peerKey = host.key; duelNotePeerLook(others); render(); return; }
+    else if(!host && duel.peerKey){ duelPeerGone(); return; }
   }
+  duelNotePeerLook(others);
+}
+
+/* شكل الخصم من الـpresence — يتحدّث إذا بدّله وهو بالغرفة */
+function duelNotePeerLook(others){
+  const peer = duel.peerKey && others.find(o => o.key === duel.peerKey);
+  if(!peer) return;
+  const before = JSON.stringify(duel.peerLook || null);
+  duel.peerLook = peer.look;
+  if(before !== JSON.stringify(peer.look) && duel.phase !== 'question') render();
 }
 
 function duelPeerGone(reason){
@@ -600,6 +645,7 @@ function renderDuelWait(){
   if(duel.role === 'guest'){
     const w = el(`<div class="panel" style="text-align:center;">
       <div class="section-title" style="justify-content:center;">${duel.peerKey ? 'دخلت الغرفة ✓' : '...جاري الدخول للغرفة'}</div>
+      ${duelVersus()}
       <div class="duel-code" dir="ltr">${escapeAttr(duel.code)}</div>
       <div class="section-sub">${duel.peerKey ? 'صاحبك راح يبدي هسه...' : 'لحظة...'}</div>
       <div class="btn-row" style="justify-content:center;"><button class="btn btn-ghost" id="duel-cancel">إلغاء</button></div>
@@ -618,6 +664,7 @@ function renderDuelWait(){
   const share = 'تعال نتبارز بتجمّع ⚔️ افتح «مبارزة» واكتب الكود: ' + duel.code;
   const wrap = el(`<div class="panel" style="text-align:center;">
     <div class="section-title" style="justify-content:center;">دزّ الكود لصاحبك</div>
+    ${duelVersus()}
     <div class="duel-code" dir="ltr">${escapeAttr(duel.code)}</div>
     <div class="section-sub">${duel.peerKey ? 'صاحبك دخل! نبدي...' : 'ننتظر صاحبك يدخل الكود <span class="duel-dots"></span>'}</div>
     <div class="btn-row" style="justify-content:center; margin-top:8px;">
@@ -631,11 +678,31 @@ function renderDuelWait(){
   return wrap;
 }
 
-function duelScoreBar(){
+/* شريط النقاط: لكل لاعب وجهه ولقبه ونقاطه. الفايز ينحطله تاج بالنهاية */
+function duelScoreBar(opts){
+  const crown = (opts && opts.crown) || '';
+  const side = (who, label, look, score) => `<div class="duel-side ${who}">
+      <span class="duel-face">${duelFace(look, 44)}${crown === who ? '<i class="duel-crown" aria-hidden="true">👑</i>' : ''}</span>
+      <span class="duel-name">${label}</span>
+      ${duelTitleHtml(look)}
+      <b class="display">${score}</b>
+    </div>`;
   return `<div class="duel-scores">
-    <div class="duel-side me"><span>أنت</span><b class="display">${duel.scores.me}</b></div>
+    ${side('me', 'أنت', duelMyLook(), duel.scores.me)}
     <div class="duel-vs display">⚔️</div>
-    <div class="duel-side peer"><span>صاحبك</span><b class="display">${duel.scores.peer}</b></div>
+    ${side('peer', 'صاحبك', duel.peerLook, duel.scores.peer)}
+  </div>`;
+}
+
+/* بشاشة الانتظار: وجهك مقابل وجه صاحبك (أو «؟» لحد ما يدخل) */
+function duelVersus(){
+  const peer = duel.peerKey
+    ? `<div class="duel-vs-side"><span class="duel-face">${duelFace(duel.peerLook, 60)}</span><span class="duel-name">صاحبك</span>${duelTitleHtml(duel.peerLook)}</div>`
+    : `<div class="duel-vs-side waiting"><span class="avatar" style="--s:60px" aria-hidden="true">؟</span><span class="duel-name">صاحبك</span></div>`;
+  return `<div class="duel-versus">
+    <div class="duel-vs-side"><span class="duel-face">${duelFace(duelMyLook(), 60)}</span><span class="duel-name">أنت</span>${duelTitleHtml(duelMyLook())}</div>
+    <div class="duel-vs display">⚔️</div>
+    ${peer}
   </div>`;
 }
 
@@ -719,7 +786,7 @@ function renderDuelEnd(){
     : duel.wantAgain.peer ? 'صاحبك يريد جولة ثانية — يلا!' : 'جولة ثانية';
   const wrap = el(`<div class="panel" style="text-align:center;">
     <div class="section-title" style="justify-content:center; font-size:24px;">${title}</div>
-    ${duelScoreBar()}
+    ${duelScoreBar({ crown: me > peer ? 'me' : me < peer ? 'peer' : '' })}
     <div class="btn-row" style="justify-content:center;">
       <button class="btn btn-gold" id="duel-again" ${duel.wantAgain.me || duel.peerGone ? 'disabled' : ''}>${againLabel}</button>
       <button class="btn btn-ghost" id="duel-quit">طلعة</button>

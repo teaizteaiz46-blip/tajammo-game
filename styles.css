@@ -873,9 +873,18 @@
     background:var(--panel); border:1px solid var(--line); border-radius:16px;
     padding:10px 16px; margin-bottom:14px;
   }
-  .duel-side{display:flex; flex-direction:column; align-items:center; min-width:80px;}
-  .duel-side span{font-size:12.5px; color:var(--muted);}
+  .duel-side{display:flex; flex-direction:column; align-items:center; gap:2px; min-width:90px; flex:1;}
+  .duel-side .duel-name{font-size:12.5px; color:var(--muted);}
+  .duel-side .user-title{font-size:11px; text-align:center;}
   .duel-side b{font-size:26px; line-height:1.2;}
+  .duel-face{position:relative; display:inline-flex;}
+  .duel-crown{position:absolute; top:-14px; left:50%; transform:translateX(-50%); font-style:normal; font-size:18px;}
+  .duel-versus{display:flex; align-items:center; justify-content:center; gap:22px; margin:12px 0 4px;}
+  .duel-vs-side{display:flex; flex-direction:column; align-items:center; gap:4px; min-width:90px;}
+  .duel-vs-side .duel-name{font-size:13px; color:var(--muted);}
+  .duel-vs-side.waiting .avatar{color:var(--muted); border-style:dashed; animation:duelPulse 1.4s ease-in-out infinite;}
+  @keyframes duelPulse{0%,100%{opacity:.5}50%{opacity:1}}
+  @media (prefers-reduced-motion: reduce){ .duel-vs-side.waiting .avatar{animation:none;} }
   .duel-side.me b{color:var(--gold);}
   .duel-side.peer b{color:var(--sage);}
   .duel-vs{font-size:22px; opacity:.85;}

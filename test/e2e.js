@@ -1407,6 +1407,37 @@ const CANNED_BANK = (() => {
     if (r.connected) throw new Error('حاول يتصل بكود ناقص');
   });
 
+  /* شكل اللاعب بالمبارزة: أرقام أشكال المتجر بس، والجهاز يرسمها من قائمته.
+     الاسم وصورة الحساب ما ينبعثون أبداً (قرار صاحب التطبيق — Apple 1.2) */
+  await step('مبارزة: الصورة والإطار واللقب تطلع، ولا نص غريب ولا صورة حساب', async () => {
+    const r = await page.evaluate(() => {
+      const savedUser = state.user, savedPeer = duel.peerLook, savedKey = duel.peerKey, savedScores = duel.scores;
+      try {
+        // الخصم يدز قيم مو من التطبيق: نص/HTML ورقم إطار وهمي ولقب ما موجود
+        const junk = duelSafeLook({ a: '<img src=x onerror=alert(1)>', f: 'frame_hack', t: 'كلمة مسيئة', photo: 'https://evil/x.png' });
+        const good = duelSafeLook({ a: 'avatar_lion', f: 'frame_gold', t: 'title_brain' });
+        state.user = { uid: 'u1', name: 'اسم سري', avatar: 'avatar_falcon', frame: 'frame_gold', title: 'title_legend', photo: 'https://example.test/me.png' };
+        const mine = duelMyLook();
+        duel.peerLook = good; duel.peerKey = 'host-x'; duel.scores = { me: 120, peer: 90 };
+        const bar = duelScoreBar({ crown: 'me' });
+        const waitingPeer = (duel.peerKey = '', duelVersus());
+        state.user = null;
+        const guestBar = duelScoreBar();
+        return { junk, good, mine, bar, waitingPeer, guestBar };
+      } finally {
+        state.user = savedUser; duel.peerLook = savedPeer; duel.peerKey = savedKey; duel.scores = savedScores;
+      }
+    });
+    if (r.junk.a || r.junk.f || r.junk.t || 'photo' in r.junk) throw new Error('قبل قيم غريبة من الخصم: ' + JSON.stringify(r.junk));
+    if (r.good.a !== 'avatar_lion' || r.good.f !== 'frame_gold' || r.good.t !== 'title_brain') throw new Error('رفض شكل صحيح: ' + JSON.stringify(r.good));
+    if ('photo' in r.mine || JSON.stringify(r.mine).indexOf('اسم سري') !== -1) throw new Error('شكلي بيه صورة حساب أو اسم: ' + JSON.stringify(r.mine));
+    for (const want of ['🦅', '🦁', 'frame-gold', 'أسطورة الجمعة', 'عقل التجمّع', 'duel-crown', '120', '90'])
+      if (r.bar.indexOf(want) === -1) throw new Error('شريط النقاط ناقصه: ' + want);
+    if (r.bar.indexOf('اسم سري') !== -1 || r.bar.indexOf('<img') !== -1) throw new Error('الشريط بيه اسم أو صورة حساب');
+    if (r.waitingPeer.indexOf('؟') === -1) throw new Error('قبل ما يدخل صاحبك لازم يطلع «؟»');
+    if (r.guestBar.split('👤').length - 1 !== 1) throw new Error('اللي مو مسجّل لازم يطلعله 👤 (والخصم بشكله)');
+  });
+
   await step('كل بطاقة تفتح شاشتها', async () => {
     const r = await page.evaluate(() => {
       const out = {};
