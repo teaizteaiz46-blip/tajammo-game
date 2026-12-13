@@ -881,6 +881,12 @@
   @keyframes duelPulse{0%,100%{opacity:.5}50%{opacity:1}}
   /* عدد اللاعبين بشاشة البداية */
   .duel-cap{display:flex; align-items:center; justify-content:space-between; gap:10px; margin-top:12px; font-size:14px; color:var(--muted);}
+  /* وقت كل سؤال: ٥ / ١٠ / ١٥ / ٢٠ ثانية */
+  .duel-time{margin-top:12px; font-size:14px; color:var(--muted);}
+  .duel-time b{color:var(--gold); font-weight:700;}
+  /* أربع خانات متساوية بسطر واحد — بلا تمرير، حتى «٢٠ ثانية» ما تنقص بالموبايل الصغير */
+  .duel-time .setup-chips{display:grid; grid-template-columns:repeat(4, 1fr); gap:6px; overflow:visible; padding:0; margin:8px 0 0;}
+  .duel-time .setup-chip{padding:7px 0; text-align:center; min-width:0;}
   .duel-cap-ctrl{display:flex; align-items:center; gap:10px;}
   .duel-cap-ctrl b{font-size:24px; color:var(--gold); min-width:30px; text-align:center;}
   /* شريط الترتيب فوق السؤال — يتمرر بالعرض إذا اللاعبين هواية */

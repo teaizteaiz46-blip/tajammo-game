@@ -1517,6 +1517,68 @@ const CANNED_BANK = (() => {
     if (r.clamp.join() !== '2,10,4') throw new Error('duelClampCapacity: ' + r.clamp.join());
   });
 
+  /* صاحب الغرفة يختار وقت كل سؤال: ٥ أو ١٠ أو ١٥ أو ٢٠ ثانية (الافتراضي ٢٠).
+     وأي رقم ثاني يوصل من برّا يرجع للافتراضي. */
+  await step('مبارزة: وقت السؤال ٥ أو ١٠ أو ١٥ أو ٢٠ ثانية بس', async () => {
+    const size = page.viewportSize();
+    await page.setViewportSize({ width: 360, height: 780 });
+    let r;
+    try { r = await page.evaluate(() => {
+      goto('hub'); document.querySelector('#card-duel').click();
+      const def = duel.seconds;
+      // الخيارات الأربعة لازم تبين كلها بشاشة موبايل صغير (بلا تمرير ولا قص)
+      const row = document.querySelector('#duel-times'), rr = row.getBoundingClientRect();
+      const fits = row.scrollWidth <= row.clientWidth && [...row.children].every(c => {
+        const b = c.getBoundingClientRect(); return b.left >= rr.left - 0.5 && b.right <= rr.right + 0.5; });
+      const chips = [...document.querySelectorAll('#duel-times .setup-chip')].map(b => b.textContent.trim());
+      document.querySelector('#duel-times .setup-chip[data-s="5"]').click();
+      const picked = { seconds: duel.seconds, label: document.querySelector('#duel-time-n').textContent.trim(),
+        on: [...document.querySelectorAll('#duel-times .setup-chip.on')].map(b => b.getAttribute('data-s')).join() };
+      const saved = duel.qSeconds;
+      duel.qSeconds = 5; const ms5 = duelQMs();
+      duel.qSeconds = 999; const msJunk = duelQMs();
+      duel.qSeconds = saved;
+      duel.seconds = 20; goto('hub');
+      return { def, chips, picked, ms5, msJunk, fits,
+               clamp: [duelClampSeconds(3), duelClampSeconds('15'), duelClampSeconds(null), duelClampSeconds(20)] };
+    }); } finally { await page.setViewportSize(size || { width: 1280, height: 720 }); }
+    if (!r.fits) throw new Error('خيارات الوقت ما تبين كلها بشاشة ٣٦٠');
+    if (r.def !== 20) throw new Error('الوقت الافتراضي لازم ٢٠: ' + r.def);
+    if (r.chips.join('|') !== '٥ ثواني|١٠ ثواني|١٥ ثانية|٢٠ ثانية') throw new Error('خيارات الوقت: ' + r.chips.join('|'));
+    if (r.picked.seconds !== 5 || r.picked.label !== '٥ ثواني' || r.picked.on !== '5') throw new Error('اختيار ٥ ثواني: ' + JSON.stringify(r.picked));
+    if (r.ms5 !== 5000 || r.msJunk !== 20000) throw new Error('وقت السؤال بالملي: ' + r.ms5 + ' / ' + r.msJunk);
+    if (r.clamp.join() !== '20,15,20,20') throw new Error('duelClampSeconds: ' + r.clamp.join());
+  });
+
+  /* العداد والشريط ونقاط السرعة ومهلة السكوت لازم تمشي على وقت الغرفة (qSeconds)
+     — مو على ١٠ القديمة ولا على اختيار الجهاز نفسه (seconds) */
+  await step('مبارزة: العداد والشريط ونقاط السرعة على وقت الغرفة', async () => {
+    const r = await page.evaluate(() => {
+      const saved = { role: duel.role, phase: duel.phase, qs: duel.qs, i: duel.i, qSeconds: duel.qSeconds, seconds: duel.seconds,
+                      qStartedAt: duel.qStartedAt, myPick: duel.myPick, myPts: duel.myPts, players: duel.players,
+                      myKey: duel.myKey, scores: duel.scores, gone: duel.gone };
+      try {
+        duel.role = null; duel.myKey = 'me-1'; duel.players = [{ key: 'me-1', slot: 1, look: null }]; duel.scores = {}; duel.gone = {};
+        duel.qs = [{ id: 1, t: 'س', o: ['أ', 'ب', 'ج'], c: 1, topic: '' }]; duel.i = 0;
+        duel.qSeconds = 5; duel.seconds = 20;          // وقت الغرفة ٥، واختيار الجهاز نفسه ٢٠
+        duel.phase = 'question'; duel.myPick = null; duel.myPts = 0; duel.qStartedAt = Date.now() - 2500;
+        state.screen = 'duel-play'; render();
+        const read = () => ({ secs: document.getElementById('duel-secs').textContent,
+                              w: Math.round(parseFloat(document.getElementById('duel-timebar').style.width)) });
+        const atRender = read();
+        duelTick();
+        const atTick = read();
+        duelPick(1);                                     // صح بعد نص الوقت
+        duel.qSeconds = 20; const silence20 = duelSilenceMs(), need20 = duelQMs() + DUEL_GRACE_MS + DUEL_REVEAL_MS;
+        return { atRender, atTick, pts: duel.myPts, silence20, need20 };
+      } finally { duelClearTimers(); Object.assign(duel, saved); goto('hub'); }
+    });
+    for (const [k, v] of [['بالرسم', r.atRender], ['بالعداد', r.atTick]])
+      if (v.secs !== '٣' || v.w < 45 || v.w > 55) throw new Error('الوقت ' + k + ' مو على ٥ ثواني: ' + JSON.stringify(v));
+    if (r.pts < 123 || r.pts > 127) throw new Error('نقاط السرعة مو على وقت الغرفة (متوقع ~١٢٥): ' + r.pts);
+    if (!(r.silence20 > r.need20)) throw new Error('مهلة سكوت صاحب الغرفة أقصر من سؤال ٢٠ ثانية: ' + r.silence20);
+  });
+
   /* الأسئلة توصل أرقام وكل جهاز يقراها من بنكه — أي نص يندس ينهمل. والتعادل
      نفس المركز، واللي طلع آخر القائمة بلا ميدالية. وجواب برقم سؤال غريب ينهمل. */
   await step('مبارزة: الأسئلة من البنك بس، والتعادل نفس المركز، والجواب الغريب ينهمل', async () => {
@@ -1594,7 +1656,7 @@ const CANNED_BANK = (() => {
       });
       await host.evaluate(() => {
         state.user = { uid: 'h', avatar: 'avatar_lion', frame: 'frame_gold', title: 'title_brain' };
-        openDuel(); duel.section = 'general'; duel.capacity = 3; duelHost();
+        openDuel(); duel.section = 'general'; duel.capacity = 3; duel.seconds = 5; duelHost();
       });
       await host.waitForFunction(() => duel.phase === 'waiting' && duel.code, null, { timeout: 8000 });
       // نسجّل شنو ينبعث بالبداية: لازم أرقام بس، بلا نص
@@ -1632,6 +1694,7 @@ const CANNED_BANK = (() => {
         hostLook: (duel.players.find(p => p.slot === 1) || {}).look }));
       if (!lobby.accepted || lobby.n !== 2) throw new Error('الضيف الأول ما انقبل: ' + JSON.stringify(lobby));
       if (!lobby.hostLook || lobby.hostLook.a !== 'avatar_lion') throw new Error('شكل صاحب الغرفة ما وصل');
+      if ((await g1.evaluate(() => document.body.innerText)).indexOf('٥ ثواني لكل سؤال') === -1) throw new Error('الضيف ما يشوف وقت السؤال بالغرفة');
       await join(g2, code);
       // تتعبى (٣) فتبدي لحالها
       await host.waitForFunction(() => ['countdown', 'question'].indexOf(duel.phase) !== -1, null, { timeout: 8000 });
@@ -1644,6 +1707,9 @@ const CANNED_BANK = (() => {
       const sent = JSON.parse(await host.evaluate(() => window.__startSent || 'null'));
       if (!sent || !Array.isArray(sent.qs) || sent.qs.length !== 7) throw new Error('رسالة البداية ما بيها ٧ أسئلة');
       if (sent.qs.some(q => Object.keys(q).sort().join() !== 'id,order')) throw new Error('البداية بيها نص مو أرقام: ' + JSON.stringify(sent.qs[0]));
+      // الوقت اللي اختاره صاحب الغرفة (٥) وصل للضيف
+      const g1Secs = await g1.evaluate(() => ({ q: duel.qSeconds, ms: duelQMs(), own: duel.seconds }));
+      if (sent.seconds !== 5 || g1Secs.q !== 5 || g1Secs.ms !== 5000) throw new Error('وقت السؤال ما وصل للضيف: ' + sent.seconds + ' / ' + JSON.stringify(g1Secs));
       const texts = await Promise.all([host, g1].map(p => p.evaluate(() => duel.qs.map(q => q.t + '|' + q.o.join('/') + '|' + q.c).join('\n'))));
       if (texts[0] !== texts[1]) throw new Error('الضيف قرا أسئلة غير اللي عند صاحب الغرفة');
 
@@ -1674,9 +1740,26 @@ const CANNED_BANK = (() => {
       if (Math.max.apply(null, Object.values(s)) < 700) throw new Error('اللي جاوب صح بكل الأسئلة نقاطه قليلة: ' + end[0].scores);
       const g1End = await host.evaluate(k => ({ gone: !!duel.gone[k], score: duel.scores[k] || 0 }), g1Key);
       if (g1End.gone || g1End.score < 600) throw new Error('اللي انقطع ثانية انحسب «طلع» أو ضاعت نقاطه: ' + JSON.stringify(g1End));
-      // جولة ثانية بنفس اللي بقوا
+      // جولة ثانية بنفس اللي بقوا — والأول هالمرة ما يجاوب، فالمؤقتات لازم تشتغل على ٥ ثواني
+      await g1.evaluate(() => clearInterval(window.__auto));
       await host.evaluate(() => document.querySelector('#duel-again').click());
       await g1.waitForFunction(() => ['countdown', 'question'].indexOf(duel.phase) !== -1 && duel.players.length === 2, null, { timeout: 8000 });
+      if (await g1.evaluate(() => duelQMs()) !== 5000) throw new Error('الجولة الثانية ضيّعت وقت السؤال');
+      // السؤال الأول: مؤقت الضيف نفسه يخلص بـ٥ ثواني فيكشف صاحب الغرفة
+      await host.waitForFunction(() => duel.phase === 'question' && duel.i === 0, null, { timeout: 8000 });
+      const t0 = await host.evaluate(() => duel.qStartedAt);
+      await host.waitForFunction(() => duel.phase === 'reveal' && duel.i === 0, null, { timeout: 15000 });
+      const dt0 = await host.evaluate(t0 => Date.now() - t0, t0);
+      await g1.waitForFunction(() => duel.phase === 'reveal' && duel.i === 0, null, { timeout: 4000 });
+      const g1Pick = await g1.evaluate(() => duel.last.picks[duel.myKey] && duel.last.picks[duel.myKey].pick);
+      if (dt0 < 4900 || dt0 > 6000 || g1Pick !== -1) throw new Error('وقت ٥ ثواني ما انطبق عند الضيف: ' + dt0 + 'ms / ' + g1Pick);
+      // السؤال الثاني: جواب الضيف ما يوصل، فصاحب الغرفة يكشف بعد ٥ + ١.٥ ثانية
+      await g1.evaluate(() => { const ch = duel.channel, orig = ch.send.bind(ch); ch.send = m => m.event === 'ans' ? Promise.resolve('ok') : orig(m); });
+      await host.waitForFunction(() => duel.phase === 'question' && duel.i === 1, null, { timeout: 8000 });
+      const t1 = await host.evaluate(() => duel.qStartedAt);
+      await host.waitForFunction(() => duel.phase === 'reveal' && duel.i === 1, null, { timeout: 15000 });
+      const dt1 = await host.evaluate(t1 => Date.now() - t1, t1);
+      if (dt1 < 6400 || dt1 > 7600) throw new Error('مهلة صاحب الغرفة مو على ٥ ثواني: ' + dt1 + 'ms');
       await Promise.all([host, g1].map(p => p.evaluate(() => { clearInterval(window.__auto); duelHome(); })));
     } finally {
       await ctx.close();

@@ -3,8 +3,9 @@
  * كل لاعب بموبايله. صاحب الغرفة يختار نوع الأسئلة وعدد اللاعبين (٢–١٠)،
  * ويطلعله كود من ٤ أرقام يدزه لأصدقائه. اللعبة تبدي لحالها لمن تتعبى
  * الغرفة، أو صاحب الغرفة يبديها بنفسه إذا دخل لاعب واحد على الأقل.
- * الكل ياخذون نفس ٧ أسئلة، لكل سؤال ١٠ ثواني و٣ خيارات. الجواب الصح
- * ياخذ ١٠٠ نقطة + لحد ٥٠ للسرعة.
+ * الكل ياخذون نفس ٧ أسئلة، كل سؤال بـ٣ خيارات ووقته يختاره صاحب الغرفة
+ * (٥ أو ١٠ أو ١٥ أو ٢٠ ثانية). الجواب الصح ياخذ ١٠٠ نقطة + لحد ٥٠ للسرعة
+ * (حسب الوقت اللي بقى من وقت السؤال).
  *
  * الاتصال: Supabase Realtime (broadcast + presence) بالمفتاح العام نفسه.
  * ماكو جدول ولا شي ينحفظ بقاعدة البيانات — الرسائل تمر بين الأجهزة بس.
@@ -24,12 +25,15 @@
  * يختفي ما نعدّه «طلع» إلا بعد مهلة، واللي يرجع يكمل. واللي يطلع بقصد
  * (رجوع، طلعة) يدز «bye» فالباقين يعرفون فوراً.
  *
- * الوقت: كل جهاز يحسب العشر ثواني بساعته (Date.now). التأخير بين
+ * الوقت: كل جهاز يحسب وقت السؤال (اللي اختاره صاحب الغرفة: ٥/١٠/١٥/٢٠) بساعته (Date.now). التأخير بين
  * الأجهزة أجزاء من الثانية، فما يفرق.
  */
 
 const DUEL_Q_COUNT = 7;
-const DUEL_Q_SECONDS = 10;
+/* وقت كل سؤال: صاحب الغرفة يختار واحد من هذني، والضيف ياخذه من رسالة
+   البداية (أي رقم غيرهن = الافتراضي) */
+const DUEL_TIME_CHOICES = [5, 10, 15, 20];
+const DUEL_DEFAULT_SECONDS = 20;
 const DUEL_GRACE_MS = 1500;        // نطي أجوبة اللاعبين فرصة توصل بعد ما يخلص وقت صاحب الغرفة
 const DUEL_REVEAL_MS = 2600;       // شكد يبقى الكشف قبل السؤال الجاي
 const DUEL_COUNTDOWN = 3;
@@ -45,7 +49,7 @@ const DUEL_HOST_GRACE_MS = 8000;
 const DUEL_HOST_AWAY_LOBBY_MS = 3 * 60 * 1000;
 /* الضيف: إذا صاحب الغرفة سكت أكثر من سؤال كامل + كشف (فاتتنا رسالة
    النهاية مثلاً) ننهيها له بدل ما يبقى ينتظر للأبد */
-const DUEL_SILENCE_MS = DUEL_Q_SECONDS * 1000 + DUEL_GRACE_MS + DUEL_REVEAL_MS + 5000;
+function duelSilenceMs(){ return duelQMs() + DUEL_GRACE_MS + DUEL_REVEAL_MS + 5000; }
 /* مفتاح اللاعب بالـpresence: «guest-xxxx». أي شي غيره ينهمل — حتى
    ما يصير مفتاح مثل __proto__ بقوائمنا */
 const DUEL_KEY_RE = /^[a-z]{1,8}-[a-z0-9]{1,24}$/;
@@ -68,6 +72,8 @@ const duel = {
   phase: 'idle',       // idle | connecting | waiting | countdown | question | reveal | end | left
   section: 'general',
   capacity: 4,         // عدد اللاعبين اللي يختاره صاحب الغرفة (معاه)
+  seconds: DUEL_DEFAULT_SECONDS,  // وقت السؤال المختار بشاشة البداية (لما أفتح غرفة)
+  qSeconds: DUEL_DEFAULT_SECONDS, // وقت السؤال بالغرفة الحالية (من صاحب الغرفة)
   round: 0,            // كل جولة إلها رقم — الرسائل القديمة من جولة سابقة تنهمل
   players: [],         // اللاعبين بالغرفة (صاحب الغرفة يقررهم): [{key, slot, look}]
   gone: {},            // key ← true: طلع بنص اللعبة
@@ -143,6 +149,15 @@ function duelTitleHtml(look){
 function duelNum(n){
   return String(n).replace(/[0-9]/g, d => '٠١٢٣٤٥٦٧٨٩'[d]);
 }
+
+function duelClampSeconds(n){
+  n = parseInt(n, 10);
+  return DUEL_TIME_CHOICES.indexOf(n) !== -1 ? n : DUEL_DEFAULT_SECONDS;
+}
+/* وقت السؤال بالملي ثانية بالغرفة الحالية */
+function duelQMs(){ return duelClampSeconds(duel.qSeconds) * 1000; }
+/* «٥ ثواني»، «٢٠ ثانية» */
+function duelSecsText(n){ return duelNum(n) + (n <= 10 ? ' ثواني' : ' ثانية'); }
 
 function duelClampCapacity(n){
   n = parseInt(n, 10);
@@ -447,6 +462,7 @@ function duelEnterWait(role, code){
   duel.round = 0;
   duel.scores = {};
   duel.endReason = '';
+  duel.qSeconds = DUEL_DEFAULT_SECONDS;
   if(state.history[state.history.length - 1] !== 'duel-home') state.history.push('duel-home');
   duelScreen('duel-wait');
 }
@@ -487,6 +503,7 @@ async function duelHost(){
      يسد الاتصال (duelCleanupIfLeft)، فلازم نكون برّاها من هسه */
   duelEnterWait('host', '');
   duel.capacity = capacity;
+  duel.qSeconds = duelClampSeconds(duel.seconds);
   /* كود عشوائي؛ إذا صادف غرفة مفتوحة بنفس الكود نبدّله ونعيد */
   for(let attempt = 0; attempt < 3; attempt++){
     duelDropChannel();
@@ -509,7 +526,7 @@ async function duelHost(){
 }
 
 function duelHostBroadcastRoster(){
-  duelSend('roster', { players: duel.players, capacity: duel.capacity, gone: Object.keys(duel.gone) });
+  duelSend('roster', { players: duel.players, capacity: duel.capacity, seconds: duel.qSeconds, gone: Object.keys(duel.gone) });
 }
 
 function duelNextSlot(){
@@ -680,7 +697,7 @@ function duelGuestHostGone(reason){
 /* الضيف: إذا صاحب الغرفة سكت هواية ننهيها (كل رسالة منه تصفّر العداد) */
 function duelGuestWatchdog(){
   if(duel.role !== 'guest') return;
-  duelLater(DUEL_SILENCE_MS, ()=> duelGuestHostGone('انقطع الاتصال بصاحب الغرفة — انتهت المبارزة'));
+  duelLater(duelSilenceMs(), ()=> duelGuestHostGone('انقطع الاتصال بصاحب الغرفة — انتهت المبارزة'));
 }
 
 function duelOnRoster(p){
@@ -689,6 +706,7 @@ function duelOnRoster(p){
   if(!players.length) return;
   duel.players = players;
   duel.capacity = duelClampCapacity(p.capacity);
+  duel.qSeconds = duelClampSeconds(p.seconds);
   duel.gone = duelSafeGone(p.gone);
   /* قبل البداية: مقبولين إذا أسمائنا بالقائمة — ولو انشلنا (انقطعنا لحظة) نرجع ننتظر */
   if(duel.phase === 'connecting' || duel.phase === 'waiting'){
@@ -743,7 +761,7 @@ function duelStartRound(){
   duel.players.forEach(p => { duel.scores[p.key] = 0; });
   /* الأسئلة تروح أرقام بس — كل ضيف يقرا النص من بنكه */
   duelSend('start', { qs: duel.qs.map(q => ({ id: q.id, order: q.order })), section: duel.section,
-                      players: duel.players, capacity: duel.capacity });
+                      players: duel.players, capacity: duel.capacity, seconds: duel.qSeconds });
   duelBeginCountdown();
   duelLater(DUEL_COUNTDOWN * 1000, ()=> duelHostAsk(0));
 }
@@ -779,6 +797,7 @@ function duelOnStart(p){
   duel.round = p.round;
   duel.players = players;
   duel.capacity = duelClampCapacity(p.capacity);
+  duel.qSeconds = duelClampSeconds(p.seconds);
   duel.gone = {};
   duel.scores = {};
   players.forEach(x => { duel.scores[x.key] = 0; });
@@ -794,7 +813,7 @@ function duelHostAsk(i){
   duelSend('q', { i });
   duelShowQuestion(i);
   /* اللي ما جاوب خلال الوقت + فرصة قصيرة، نكشف بلا جوابه */
-  duelLater(DUEL_Q_SECONDS * 1000 + DUEL_GRACE_MS, ()=> duelHostTryReveal(i, true));
+  duelLater(duelQMs() + DUEL_GRACE_MS, ()=> duelHostTryReveal(i, true));
 }
 
 function duelOnQuestion(p){
@@ -817,15 +836,15 @@ function duelShowQuestion(i){
   duel.qStartedAt = Date.now();
   if(state.screen !== 'duel-play') duelScreen('duel-play'); else render();
   duel.ticker = setInterval(duelTick, 100);
-  duelLater(DUEL_Q_SECONDS * 1000, ()=>{ if(duel.phase === 'question' && duel.myPick === null) duelPick(-1); });
+  duelLater(duelQMs(), ()=>{ if(duel.phase === 'question' && duel.myPick === null) duelPick(-1); });
   duelGuestWatchdog();
 }
 
 function duelTick(){
-  const left = Math.max(0, DUEL_Q_SECONDS * 1000 - (Date.now() - duel.qStartedAt));
+  const left = Math.max(0, duelQMs() - (Date.now() - duel.qStartedAt));
   const bar = document.getElementById('duel-timebar');
   const secs = document.getElementById('duel-secs');
-  if(bar) bar.style.width = (left / (DUEL_Q_SECONDS * 10)) + '%';
+  if(bar) bar.style.width = (left * 100 / duelQMs()) + '%';
   if(secs) secs.textContent = duelNum(Math.ceil(left / 1000));
   if(left <= 0 && duel.ticker){ clearInterval(duel.ticker); duel.ticker = null; }
 }
@@ -835,9 +854,9 @@ function duelPick(idx){
   const q = duel.qs[duel.i];
   /* سؤال ما وصلنا نصّه: ما نكدر نختار، بس لمن يخلص الوقت نكول «ما لحقت» */
   if(!q || (q.missing && idx !== -1)) return;
-  const left = Math.max(0, DUEL_Q_SECONDS * 1000 - (Date.now() - duel.qStartedAt));
+  const left = Math.max(0, duelQMs() - (Date.now() - duel.qStartedAt));
   duel.myPick = idx;
-  duel.myPts = (idx === q.c) ? 100 + Math.round(50 * left / (DUEL_Q_SECONDS * 1000)) : 0;
+  duel.myPts = (idx === q.c) ? 100 + Math.round(50 * left / duelQMs()) : 0;
   if(idx >= 0) playTick(idx === q.c ? 990 : 330);
   render();
   if(duel.role === 'host'){
@@ -948,17 +967,18 @@ function renderDuelHome(){
     .concat(sections.map(s => ({ key: s.name, label: (s.emoji ? s.emoji + ' ' : '') + s.name })));
   if(chips.every(c => c.key !== duel.section)) duel.section = 'general';
   duel.capacity = duelClampCapacity(duel.capacity);
+  duel.seconds = duelClampSeconds(duel.seconds);
 
   const wrap = el(`<div>
     <div class="panel">
       <div class="section-title">⚔️ مبارزة</div>
-      <div class="section-sub">انت وأصدقائك (لحد ${duelNum(DUEL_MAX_PLAYERS)})، كل واحد بموبايله. نفس ٧ أسئلة، لكل سؤال ١٠ ثواني و٣ خيارات.
+      <div class="section-sub">انت وأصدقائك (لحد ${duelNum(DUEL_MAX_PLAYERS)})، كل واحد بموبايله. نفس ${duelNum(DUEL_Q_COUNT)} أسئلة بـ٣ خيارات، ووقت كل سؤال (من ${duelNum(DUEL_TIME_CHOICES[0])} لـ${duelSecsText(DUEL_TIME_CHOICES[DUEL_TIME_CHOICES.length - 1])}) يختاره صاحب الغرفة.
         الجواب الصح ياخذ نقاط، والأسرع ياخذ زيادة. تحتاج إنترنت.</div>
     </div>
 
     <div class="panel">
       <div class="section-title" style="font-size:16px;">افتح غرفة</div>
-      <div class="section-sub" style="margin-bottom:6px;">اختار نوع الأسئلة وعدد اللاعبين، وراح يطلعلك كود تدزه لأصدقائك</div>
+      <div class="section-sub" style="margin-bottom:6px;">اختار نوع الأسئلة وعدد اللاعبين ووقت كل سؤال، وراح يطلعلك كود تدزه لأصدقائك</div>
       <div class="setup-chips" id="duel-sections">${chips.map(c =>
         `<button type="button" class="setup-chip ${duel.section === c.key ? 'on' : ''}" data-key="${escapeAttr(c.key)}">${escapeAttr(c.label)}</button>`
       ).join('')}</div>
@@ -969,6 +989,12 @@ function renderDuelHome(){
           <b class="display" id="duel-cap-n">${duelNum(duel.capacity)}</b>
           <button type="button" class="btn btn-ghost btn-sm" id="duel-cap-plus" aria-label="أكثر" ${duel.capacity >= DUEL_MAX_PLAYERS ? 'disabled' : ''}>+</button>
         </div>
+      </div>
+      <div class="duel-time">
+        <span>⏱️ وقت كل سؤال (<b id="duel-time-n">${duelSecsText(duel.seconds)}</b>)</span>
+        <div class="setup-chips" id="duel-times" role="radiogroup" aria-label="وقت كل سؤال">${DUEL_TIME_CHOICES.map(n =>
+          `<button type="button" class="setup-chip ${duel.seconds === n ? 'on' : ''}" data-s="${n}" role="radio" aria-checked="${duel.seconds === n}">${duelSecsText(n)}</button>`
+        ).join('')}</div>
       </div>
       <div class="btn-row" style="margin-top:12px;">
         <button class="btn btn-gold" id="duel-host" ${duel.busy ? 'disabled' : ''}>${duel.busy ? '...جاري تحميل الأسئلة' : 'افتح غرفة'}</button>
@@ -990,6 +1016,9 @@ function renderDuelHome(){
   }));
   wrap.querySelector('#duel-cap-minus').addEventListener('click', ()=>{ duel.capacity = duelClampCapacity(duel.capacity - 1); render(); });
   wrap.querySelector('#duel-cap-plus').addEventListener('click', ()=>{ duel.capacity = duelClampCapacity(duel.capacity + 1); render(); });
+  wrap.querySelectorAll('#duel-times .setup-chip').forEach(b => b.addEventListener('click', ()=>{
+    duel.seconds = duelClampSeconds(b.getAttribute('data-s')); render();
+  }));
   wrap.querySelector('#duel-host').addEventListener('click', ()=>{ partyAudio(); duelHost(); });
   const input = wrap.querySelector('#duel-code-in');
   input.addEventListener('input', e => { duel.joinInput = e.target.value; });
@@ -1012,7 +1041,7 @@ function duelLobbyHtml(){
     seats.push(`<div class="duel-seat empty"><span class="avatar" style="--s:48px" aria-hidden="true">؟</span><span class="duel-name">ننتظر</span></div>`);
   }
   return `<div class="duel-lobby">${seats.join('')}</div>
-    <div class="section-sub">${duelNum(duel.players.length)} من ${duelNum(duel.capacity)} لاعبين</div>`;
+    <div class="section-sub">${duelNum(duel.players.length)} من ${duelNum(duel.capacity)} لاعبين · ⏱️ ${duelSecsText(duelClampSeconds(duel.qSeconds))} لكل سؤال</div>`;
 }
 
 function renderDuelWait(){
@@ -1109,7 +1138,7 @@ function renderDuelPlay(){
     return el(`<div>
       ${duelRankStrip()}
       <div class="panel" style="text-align:center;">
-        <div class="section-sub">${duelNum(DUEL_Q_COUNT)} أسئلة · ${duelNum(DUEL_Q_SECONDS)} ثواني لكل سؤال · ${duelNum(duel.players.length)} لاعبين</div>
+        <div class="section-sub">${duelNum(DUEL_Q_COUNT)} أسئلة · ${duelSecsText(duelClampSeconds(duel.qSeconds))} لكل سؤال · ${duelNum(duel.players.length)} لاعبين</div>
         <div class="duel-count display" id="duel-count">${duel.countdownLeft > 0 ? duelNum(duel.countdownLeft) : 'يلا!'}</div>
         <div class="section-sub">جهّز نفسك...</div>
       </div>
@@ -1156,9 +1185,9 @@ function renderDuelPlay(){
       <div class="duel-meta">
         <span>سؤال ${duelNum(duel.i + 1)} من ${duelNum(duel.qs.length)}</span>
         <span class="duel-topic">${escapeAttr(q.topic || '')}</span>
-        <span class="display" id="duel-secs">${revealing ? '' : duelNum(Math.ceil(Math.max(0, DUEL_Q_SECONDS * 1000 - (Date.now() - duel.qStartedAt)) / 1000))}</span>
+        <span class="display" id="duel-secs">${revealing ? '' : duelNum(Math.ceil(Math.max(0, duelQMs() - (Date.now() - duel.qStartedAt)) / 1000))}</span>
       </div>
-      <div class="duel-timetrack"><div class="duel-timebar" id="duel-timebar" style="width:${revealing ? 0 : Math.max(0, 100 - (Date.now() - duel.qStartedAt) / (DUEL_Q_SECONDS * 10))}%"></div></div>
+      <div class="duel-timetrack"><div class="duel-timebar" id="duel-timebar" style="width:${revealing ? 0 : Math.max(0, 100 - (Date.now() - duel.qStartedAt) * 100 / duelQMs())}%"></div></div>
       <div class="duel-text">${escapeAttr(q.t)}</div>
       <div class="duel-opts">${optsHtml}</div>
       ${status}
