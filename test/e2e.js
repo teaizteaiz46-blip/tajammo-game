@@ -1357,28 +1357,54 @@ const CANNED_BANK = (() => {
     if (r.zwj) throw new Error('بقى حرف ZWJ بالاسم — ما عاد له داعي بعد إلغاء التقسيم');
   });
 
-  /* الشاشة الرئيسية صارت خمس بطاقات متساوية — ماكو بطاقة «مميزة» ولا
+  /* الشاشة الرئيسية صارت بطاقات متساوية — ماكو بطاقة «مميزة» ولا
      مربعات صغيرة. سبب التغيير: المربعات القديمة كانت أيقونات خطية بلا زر،
-     واللاعب يقراها كروابط إعدادات مو كألعاب. */
-  await step('خمس بطاقات ألعاب متساوية، كل وحدة بصورة وزر', async () => {
+     واللاعب يقراها كروابط إعدادات مو كألعاب. السادسة «مبارزة» (أونلاين)
+     رسمتها إيموجي لحد ما تجهز صورتها. */
+  await step('ست بطاقات ألعاب متساوية، كل وحدة برسمة وزر', async () => {
     const r = await page.evaluate(() => {
       const cards = [...document.querySelectorAll('.game-cards .game-card')];
       return {
         n: cards.length,
         ids: cards.map(c => c.id),
-        withArt: cards.filter(c => c.querySelector('.gc-art img')).length,
+        withArt: cards.filter(c => c.querySelector('.gc-art img, .gc-art .gc-art-emoji')).length,
         withCta: cards.filter(c => c.querySelector('.gc-cta')).length,
         withChip: cards.filter(c => c.querySelector('.gc-chip')).length,
         legacy: document.querySelectorAll('.feature-card, .game-tile, .game-grid').length
       };
     });
-    if (r.n !== 5) throw new Error('عدد البطاقات: ' + r.n);
-    for (const id of ['card-cat','card-whoami','card-shd','card-spy','card-bomb'])
+    if (r.n !== 6) throw new Error('عدد البطاقات: ' + r.n);
+    for (const id of ['card-cat','card-whoami','card-shd','card-spy','card-bomb','card-duel'])
       if (!r.ids.includes(id)) throw new Error('بطاقة ناقصة: ' + id);
-    if (r.withArt !== 5) throw new Error('بطاقات بلا صورة: ' + (5 - r.withArt));
-    if (r.withCta !== 5) throw new Error('بطاقات بلا زر «العب»: ' + (5 - r.withCta));
-    if (r.withChip !== 5) throw new Error('بطاقات بلا عدد لاعبين: ' + (5 - r.withChip));
+    if (r.withArt !== 6) throw new Error('بطاقات بلا رسمة: ' + (6 - r.withArt));
+    if (r.withCta !== 6) throw new Error('بطاقات بلا زر «العب»: ' + (6 - r.withCta));
+    if (r.withChip !== 6) throw new Error('بطاقات بلا عدد لاعبين: ' + (6 - r.withChip));
     if (r.legacy !== 0) throw new Error('بقايا التصميم القديم بالصفحة: ' + r.legacy);
+  });
+
+  /* المبارزة نفسها (الاتصال بين جهازين) تنختبر حيّة على Supabase، لأن
+     العميل المحاكى هنا ما بيه Realtime. هنا بس: الشاشة تفتح، والكود
+     الناقص ينرفض بلا ما يحاول يتصل. */
+  await step('مبارزة: الشاشة تفتح والكود الناقص ينرفض', async () => {
+    const r = await page.evaluate(() => {
+      goto('hub');
+      document.querySelector('#card-duel').click();
+      const screen = state.screen;
+      const hasHost = !!document.querySelector('#duel-host');
+      const hasChips = document.querySelectorAll('#duel-sections .setup-chip').length;
+      duel.joinInput = '12';
+      document.querySelector('#duel-join').click();
+      const err = (document.querySelector('.duel-error') || {}).textContent || '';
+      const connected = !!duel.channel;
+      duel.error = ''; duel.joinInput = '';
+      goto('hub');
+      return { screen, hasHost, hasChips, err, connected };
+    });
+    if (r.screen !== 'duel-home') throw new Error('الشاشة: ' + r.screen);
+    if (!r.hasHost) throw new Error('زر «افتح غرفة» مو موجود');
+    if (r.hasChips < 1) throw new Error('ماكو أقسام');
+    if (r.err.indexOf('٤ أرقام') === -1) throw new Error('رسالة الكود الناقص: ' + r.err);
+    if (r.connected) throw new Error('حاول يتصل بكود ناقص');
   });
 
   await step('كل بطاقة تفتح شاشتها', async () => {

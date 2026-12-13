@@ -850,3 +850,53 @@
   }
   .bomb-rule strong{ color:var(--gold); }
   .bomb-rule.tight{ margin:14px auto 0; max-width:420px; padding:10px 14px; font-size:13px; }
+
+  /* ---------- مبارزة (١ ضد ١ أونلاين) ---------- */
+  .gc-art-emoji{
+    position:relative; display:grid; place-items:center;
+    width:96px; height:96px; border-radius:50%; font-size:52px;
+    background:radial-gradient(circle, color-mix(in srgb, var(--acc) 28%, transparent), transparent 72%);
+  }
+  .duel-join{display:flex; gap:10px; align-items:center; margin-top:10px;}
+  .duel-join input{flex:1; text-align:center; font-family:'Changa'; font-size:24px; letter-spacing:6px;}
+  .duel-error{color:var(--rose); text-align:center;}
+  .duel-code{
+    font-family:'Changa'; font-size:46px; font-weight:800; color:var(--gold);
+    letter-spacing:12px; padding:14px; margin:14px auto 16px; max-width:260px;
+    border:1px dashed var(--gold-dim); border-radius:14px;
+  }
+  .duel-dots::after{content:'...'; animation:duelDots 1.2s steps(4) infinite;}
+  @keyframes duelDots{0%{content:''}25%{content:'.'}50%{content:'..'}75%{content:'...'}}
+  .duel-count{font-size:84px; font-weight:800; color:var(--gold); margin:18px 0;}
+  .duel-scores{
+    display:flex; align-items:center; justify-content:space-between; gap:10px;
+    background:var(--panel); border:1px solid var(--line); border-radius:16px;
+    padding:10px 16px; margin-bottom:14px;
+  }
+  .duel-side{display:flex; flex-direction:column; align-items:center; min-width:80px;}
+  .duel-side span{font-size:12.5px; color:var(--muted);}
+  .duel-side b{font-size:26px; line-height:1.2;}
+  .duel-side.me b{color:var(--gold);}
+  .duel-side.peer b{color:var(--sage);}
+  .duel-vs{font-size:22px; opacity:.85;}
+  .duel-meta{display:flex; justify-content:space-between; align-items:center; gap:8px; font-size:12.5px; color:var(--muted);}
+  .duel-meta #duel-secs{font-size:20px; color:var(--ivory); min-width:24px; text-align:left;}
+  .duel-topic{flex:1; text-align:center; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;}
+  .duel-timetrack{height:6px; border-radius:6px; background:var(--bg-2); overflow:hidden; margin:8px 0 16px;}
+  .duel-timebar{height:100%; background:var(--gold); border-radius:6px; transition:width .1s linear;}
+  .duel-text{font-family:'Changa'; font-size:20px; font-weight:700; line-height:1.6; margin-bottom:16px;}
+  .duel-opts{display:grid; gap:10px;}
+  .duel-opt{
+    display:flex; align-items:center; justify-content:space-between; gap:8px;
+    width:100%; text-align:right; padding:14px 16px; border-radius:14px; cursor:pointer;
+    border:1px solid var(--line); background:var(--bg-2); color:var(--ivory);
+    font-family:'Tajawal'; font-size:16px; font-weight:700;
+  }
+  .duel-opt:disabled{cursor:default;}
+  .duel-opt.picked{border-color:var(--gold); background:rgba(212,168,87,0.14);}
+  .duel-opt.correct{border-color:var(--sage); background:color-mix(in srgb, var(--sage) 30%, transparent);}
+  .duel-opt.wrong{border-color:var(--rose); background:var(--rose-dim);}
+  .duel-tag{font-size:11px; font-weight:700; border-radius:999px; padding:2px 8px; white-space:nowrap;}
+  .duel-tag.me{background:var(--gold); color:#22190A;}
+  .duel-tag.peer{background:var(--sage); color:#0B211E; margin-inline-start:4px;}
+  .duel-status{margin-top:14px; text-align:center; color:var(--muted); font-size:14px;}

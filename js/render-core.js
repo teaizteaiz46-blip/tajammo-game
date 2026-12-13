@@ -1,6 +1,8 @@
 /* ============================ RENDER ROOT ============================ */
 function render(){
   const app = document.getElementById('app');
+  /* المبارزة: إذا اللاعب طلع من شاشاتها بأي طريقة، نسد الاتصال */
+  if(typeof duelCleanupIfLeft === 'function') duelCleanupIfLeft();
   app.innerHTML = '';
   applyTheme();
   app.appendChild(renderTopbar());
@@ -84,6 +86,10 @@ function renderScreen(){
     case 'bomb-play':     return renderBombPlay();
     case 'bomb-out':      return renderBombOut();
     case 'bomb-end':      return renderBombEnd();
+    case 'duel-home':     return renderDuelHome();
+    case 'duel-wait':     return renderDuelWait();
+    case 'duel-play':     return renderDuelPlay();
+    case 'duel-end':      return renderDuelEnd();
     default:              return renderHub();
   }
 }
@@ -141,7 +147,11 @@ function renderTopbar(){
     'bomb-setup':'القنبلة الموقوتة · تجهيز',
     'bomb-play':'القنبلة الموقوتة · اللعب',
     'bomb-out':'القنبلة الموقوتة · انفجار',
-    'bomb-end':'القنبلة الموقوتة · النتيجة'
+    'bomb-end':'القنبلة الموقوتة · النتيجة',
+    'duel-home':'مبارزة · أونلاين',
+    'duel-wait':'مبارزة · الغرفة',
+    'duel-play':'مبارزة · اللعب',
+    'duel-end':'مبارزة · النتيجة'
   };
   if(crumbMap[state.screen]) bar.querySelector('.crumb').textContent = crumbMap[state.screen];
 
@@ -177,7 +187,7 @@ function renderTopbar(){
 }
 
 /* ============================ HUB ============================ */
-/* خمس بطاقات متساوية: كل لعبة بصورتها وزرها. قبل، كانت بطاقة وحدة كبيرة
+/* ست بطاقات متساوية: كل لعبة بصورتها وزرها. قبل، كانت بطاقة وحدة كبيرة
    بصورة وزر «العب الآن»، وأربعة مربعات بأيقونات خطية بلا زر — فالعين
    تقراهن كروابط إعدادات مو كألعاب تنلعب. */
 const HUB_GAMES = [
@@ -195,7 +205,12 @@ const HUB_GAMES = [
     players:'٤-١٢ لاعب', badge:'جديد' },
   { id:'card-bomb',   screen:'bomb-setup',   img:'img/game-bomb.webp',   accent:'rose',
     title:'القنبلة الموقوتة', desc:'ثواني معدودة لكل واحد — والي يتأخر يخرج',
-    players:'٣-١٢ لاعب', badge:'جديد' }
+    players:'٣-١٢ لاعب', badge:'جديد' },
+  /* الوحيدة اللي تنلعب على موبايلين وتحتاج إنترنت. بلا صورة بعد —
+     مكانها رسمة سيوف بالـCSS لحد ما تجهز صورتها. */
+  { id:'card-duel',   screen:null, open:'duel', art:'⚔️', accent:'gold',
+    title:'مبارزة', desc:'انت وصاحبك، كل واحد بموبايله — نفس الأسئلة، والأسرع يفوز',
+    players:'لاعبين · أونلاين', badge:'جديد' }
 ];
 
 function renderHub(){
@@ -255,7 +270,9 @@ function renderHub(){
   const list = wrap.querySelector('.game-cards');
   HUB_GAMES.forEach(g=>{
     const card = el(`<button class="game-card acc-${g.accent}" id="${g.id}">
-      <span class="gc-art"><img src="${g.img}" alt="" width="600" height="440" loading="eager" decoding="async"></span>
+      <span class="gc-art">${g.img
+        ? `<img src="${g.img}" alt="" width="600" height="440" loading="eager" decoding="async">`
+        : `<span class="gc-art-emoji" aria-hidden="true">${g.art || '🎲'}</span>`}</span>
       <span class="gc-body">
         ${g.badge ? `<span class="gc-badge">${g.badge}</span>` : ''}
         <span class="gc-title">${g.title}</span>
@@ -267,7 +284,7 @@ function renderHub(){
       </span>
     </button>`);
     /* لعبة الفئات تمرّ بتحميل البنك أول، فالها مسار خاص */
-    card.addEventListener('click', ()=> g.screen ? goto(g.screen) : openCategoryGame());
+    card.addEventListener('click', ()=> g.screen ? goto(g.screen) : g.open === 'duel' ? openDuel() : openCategoryGame());
     list.appendChild(card);
   });
 
