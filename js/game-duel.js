@@ -52,6 +52,48 @@
  *
  * الوقت: كل جهاز يحسب وقت السؤال (اللي اختاره صاحب الغرفة: ٥/١٠/١٥/٢٠) بساعته (Date.now). التأخير بين
  * الأجهزة أجزاء من الثانية، فما يفرق.
+ *
+ * لاعب عشوائي («🎲 العب ويّا لاعب عشوائي» — أي أحد، حتى بلا حساب): الجهاز
+ * يسوي تذكرة سرية جديدة (٣٢ hex من crypto) لكل بحث، ويسأل السيرفر بيها
+ * (tajammo_duel_match) هسه وبعدها كل ثانيتين — طلب واحد بالمرة — لحد ما
+ * يطابقه ويّا واحد ثاني بنفس نسخة البروتوكول (DUEL_PROTO_VER: إذا تغيّر شكل
+ * الرسائل بنسخة جاية نرفعه، فالجهاز القديم ما يلتقي ويّا الجديد). السيرفر
+ * يرجّع رقم غرفة (٣٢ hex) يسوّيه هو، ودور كل واحد (صاحب غرفة/ضيف)، والقناة
+ * 'tajammo-duel-r-' + الرقم. الرقم يوصل للاثنين بس، فاللي برّا ما يكدر
+ * يخمّنه ولا يدخل الغرفة (مو مثل كود الـ٤ أرقام). الغرفة ٢ بس، أسئلة عامة،
+ * ٢٠ ثانية، بلا كود، وبلا فحص «الكود محجوز» (الثاني ممكن يكون بالقناة قبل
+ * صاحب الغرفة — هذا المتوقع). والباقي مثل غرف الكود بالضبط: بلا أسماء،
+ * إثبات المكان، حفظ السكور للي عنده حساب، «سجّل حسابك»، جولة ثانية، وطلب
+ * الصداقة من بطاقة النهاية (بنفس الحمايات: فلتر الاسم، التبليغ، الحظر،
+ * و٣٠ طلب باليوم). إذا الثاني ما وصل للغرفة خلال ١٢ ثانية نرجع ندوّر بتذكرة
+ * جديدة — بس بنفس الـ٣٠ ثانية (ما تبدي من جديد)، وبعد غرفتين ما زبطن ورا
+ * بعض (DUEL_RANDOM_MAX_LOST) نعرض الكمبيوتر على طول. وإذا اتصالي أنا بالغرفة
+ * فشل (مو الثاني) = «تعذّر الاتصال»، مو «اللاعب الثاني ما وصل». وإذا ما
+ * انطابقنا خلال ٣٠ ثانية نطلع من الطابور (tajammo_duel_unmatch — إذا كال
+ * «انطابقت» بآخر لحظة نروح للغرفة) ونعرض الكمبيوتر. busy (الطابور مليان) مو
+ * خطأ: السيرفر رد، فنكمل نسأل بهدوء لحد الـ٣٠ ثانية وبعدها «ما لكينا أحد».
+ * وأي طلعة من البحث (إلغاء، رجوع، شاشة ثانية) = نطلع من الطابور (أفضل
+ * محاولة؛ التذكرة اللي سكتت ١٥ ثانية تبطل بالسيرفر، بس تنمسح ويّا أول طلب
+ * match/unmatch بعدها من أي أحد — ماكو تنظيف دوري). وإذا طلب «انطابقت؟» بعده
+ * بالطريق ننتظره يرجع وبعدين نطلع — السيرفر ما يتذكر التذكرة اللي طلعت،
+ * فلو وصله الطلب بعد الطلعة يرجّعها للطابور ويطابقها ويّا واحد ينتظر للا شي.
+ *
+ * الكمبيوتر (لمن ما لكينا أحد، وبشاشة «تعذّر الاتصال» هم — ما يحتاج نت): لعبة
+ * بالجهاز بس — بلا قناة، ولا رسالة تطلع (duelSend ما تسوي شي)، ولا وجود ولا
+ * انقطاع، فتكمل حتى لو راح النت. وما يبدي إلا إذا اللاعب اختاره. يطلع
+ * بكل مكان «كمبيوتر 🤖» بوجه روبوت — ما نخليه يبين إنسان أبداً، والعكس:
+ * العلامة محلية (duel.bot)، فلاعب حقيقي مفتاحه 'bot-1' يبقى «لاعب ٢». يجاوب
+ * بعد ٢٥٪–٨٥٪ من وقت السؤال، صح باحتمال ينختار لكل جولة (٥٠٪–٧٥٪)، ونقاطه
+ * بنفس الحساب. وما ينحفظ سكور، ولا صداقة، ولا «سجّل حسابك»، ولا إعلان قبله.
+ *
+ * الخطر اللي قبلناه ويّا العشوائي (زايد على اللي فوق):
+ *  - الغريب اللي ينطابق ويّاك يدز على قناتكم، فيكدر يخربط لعبتكم أنتم
+ *    الاثنين بس (رسائل مزيّفة، مثل «اللي يدز على القناة» فوق) — ونتيجته
+ *    نفس لو طلع بنص اللعبة. ما يكدر يحفظ بمكانك (ما يعرف رمزك).
+ *  - واحد يغرق الطابور بتذاكر (بلا حساب)، أو ينطابق ويّا الناس وما يدخل
+ *    الغرفة: أقصى شي الناس ما يلكون بعض ويلعبون ضد الكمبيوتر — busy يكمل
+ *    بهدوء لحد الـ٣٠ ثانية وبعدها «ما لكينا أحد»، والغرف اللي ما زبطت ما
+ *    تصفّر الـ٣٠ ثانية (وبعد غرفتين ورا بعض الكمبيوتر على طول).
  */
 
 const DUEL_Q_COUNT = 7;
@@ -114,6 +156,26 @@ const DUEL_NONCE_BYTES = 16;       // ٣٢ حرف hex
 const DUEL_TOO_SOON_RETRY_MS = 16000;
 /* آخر مرة حاولنا نطلّع إعلان دخول (على مستوى التطبيق، مو الغرفة) */
 let duelEntryAdAt = 0;
+/* ---- لاعب عشوائي (شوف فوق) ---- */
+const DUEL_PROTO_VER = 1;                // السيرفر يطابق بس النسخ المتساوية
+const DUEL_SEARCH_MS = 30 * 1000;        // ندوّر هالكثر، وبعدها نعرض الكمبيوتر
+const DUEL_SEARCH_POLL_MS = 2000;        // كل شكد نسأل السيرفر (وطلب واحد بالمرة)
+const DUEL_SEARCH_ERR_MS = 10 * 1000;    // بس أخطاء نت هالكثر = «تعذّر الاتصال» (busy مو خطأ — السيرفر رد)
+const DUEL_RANDOM_WAIT_MS = 12 * 1000;   // انطابقنا بس الثاني ما وصل للغرفة = نرجع ندوّر
+const DUEL_RANDOM_MAX_LOST = 2;          // غرف ما زبطت ورا بعض بنفس البحث — بعدها «ما لكينا أحد» بدل ما ندوّر للأبد
+const DUEL_RANDOM_CAPACITY = 2;
+const DUEL_ROOM_RE = /^[0-9a-f]{32}$/;   // رقم الغرفة من السيرفر — أي شكل ثاني ينهمل
+const DUEL_TICKET_BYTES = 16;            // التذكرة ٣٢ hex
+/* ---- الكمبيوتر ---- */
+const DUEL_BOT_KEY = 'bot-1';
+const DUEL_BOT_P = [0.5, 0.75];          // احتمال يجاوب صح — ينختار لكل جولة
+const DUEL_BOT_DELAY = [0.25, 0.85];     // يجاوب بعد هالنسبة من وقت السؤال
+/* الاختبارات تقصّر المهل (window.__duelSearchMs مثلاً)؛ بالتطبيق ما تنحط
+   أبداً فتبقى الافتراضية */
+function duelMsOf(key, def){
+  const v = window[key];
+  return (typeof v === 'number' && isFinite(v) && v > 0) ? v : def;
+}
 
 const duel = {
   role: null,          // 'host' | 'guest'
@@ -171,7 +233,17 @@ const duel = {
   frPoke: null,
   frFetching: '',      // gid اللي دا نسأل عنه هسه
   frAgain: false,      // وصل تنبيه وإحنا نسأل — نعيد بعد ما يرجع الجواب
-  frTimers: []         // مؤقتات الإعادة — منفصلة عن timers (تلك تنمسح ويّا كل حدث باللعب)
+  frTimers: [],        // مؤقتات الإعادة — منفصلة عن timers (تلك تنمسح ويّا كل حدث باللعب)
+  // ---- لاعب عشوائي والكمبيوتر ----
+  random: false,       // غرفة لاعب عشوائي (بلا كود — رقمها من السيرفر)
+  room: '',            // رقم الغرفة العشوائية (٣٢ hex)
+  bot: false,          // نلعب ضد الكمبيوتر — بالجهاز بس
+  botP: 0,             // احتمال الكمبيوتر يجاوب صح بهاي الجولة
+  search: null,        // البحث: {ticket, startedAt, lost, phase: ad|searching|ending|none|error, ...}
+  searchNote: '',      // سطر صغير فوق البحث (مثلاً «اللاعب الثاني ما وصل»)
+  randomBudget: null,  // الغرفة العشوائية قبل ما تبدي: {since, lost} من البحث — إذا ما زبطت نكمل بنفس الوقت
+  busyRandom: false,   // «العب ويّا لاعب عشوائي» دا يحمّل الأسئلة أو ينتظر الإعلان
+  homePick: null       // اختيارات شاشة البداية (القسم والعدد) — ترجع بعد العشوائي أو الكمبيوتر
 };
 
 /* اللاعب يطلع للواتساب يدز الكود ويرجع: الموبايل ممكن وقّف الاتصال
@@ -272,6 +344,16 @@ function duelFace(look, size, slot){
   return `<span class="avatar${gold}" style="--s:${size}px" aria-hidden="true">${emoji}</span>`;
 }
 
+/* الكمبيوتر: بس إذا هاي لعبة كمبيوتر (علامة محلية) — مفتاح 'bot-1' من
+   قناة حقيقية يبقى لاعب عادي */
+function duelIsBot(p){ return !!(duel.bot && p && p.key === DUEL_BOT_KEY); }
+
+/* وجه اللاعب بالقوائم: الكمبيوتر دايماً روبوت، والباقين مثل duelFace */
+function duelPFace(p, size){
+  if(duelIsBot(p)) return `<span class="avatar duel-bot-face" style="--s:${size}px" aria-hidden="true">🤖</span>`;
+  return duelFace(p.look, size, p.slot);
+}
+
 function duelTitleHtml(look){
   const name = titleName(duelSafeLook(look).t);
   return name ? `<small class="user-title">${escapeAttr(name)}</small>` : '';
@@ -301,7 +383,7 @@ function duelClampCapacity(n){
 
 function duelPlayer(key){ return duel.players.find(p => p.key === key) || null; }
 function duelActivePlayers(){ return duel.players.filter(p => !duel.gone[p.key]); }
-function duelLabel(p){ return p.key === duel.myKey ? 'أنت' : 'لاعب ' + duelNum(p.slot); }
+function duelLabel(p){ return p.key === duel.myKey ? 'أنت' : duelIsBot(p) ? 'كمبيوتر 🤖' : 'لاعب ' + duelNum(p.slot); }
 
 /* منو طالع حسب الشاشة: بالنهاية نثبّت القائمة لحظة ما خلصت الجولة، حتى
    اللي يطلع بعدها (أو يرجع) ما يخربط الترتيب النهائي */
@@ -385,19 +467,22 @@ function duelPreloadAd(){
   try{ if(typeof preloadInterstitialAd === 'function') preloadInterstitialAd(); }catch(e){}
 }
 
-async function duelEntryAd(){
+/* stillWanted: بعدنا نريد ندخل؟ (الافتراضي: بعده على شاشة البداية). «🎲 لاعب
+   جديد» من بطاقة النهاية يطلّعه على شاشة البحث — بنفس المهلة */
+async function duelEntryAd(stillWanted){
   if(typeof showInterstitialAndWait !== 'function') return;
   const native = typeof isNativeApp === 'function' && isNativeApp();
   if(!native) return;                                       // بالمتصفح ماكو إعلانات أصلاً
   if(duelEntryAdAt && Date.now() - duelEntryAdAt < DUEL_AD_COOLDOWN_MS) return;
+  const wanted = typeof stillWanted === 'function' ? stillWanted : () => state.screen === 'duel-home';
   duelEntryAdAt = Date.now();                               // ينحسب من المحاولة، طلع لو ما طلع
   duel.busyAd = true;
-  if(state.screen === 'duel-home') render();
+  if(wanted()) render();
   try{
     await showInterstitialAndWait({
       loadWaitMs: DUEL_AD_LOAD_WAIT_MS, capMs: DUEL_AD_CAP_MS,
       /* طلع من شاشة المبارزة وهو ينتظر الإعلان يتحمّل: ما نطلّعه */
-      stillWanted: () => state.screen === 'duel-home'
+      stillWanted: wanted
     });
   }catch(e){ /* ما يصير — بس احتياط: نكمل */ }
   duel.busyAd = false;
@@ -525,7 +610,7 @@ function duelRandomKey(){
 }
 
 function duelSend(event, payload){
-  if(!duel.channel) return;
+  if(duel.bot || !duel.channel) return;            // ضد الكمبيوتر: ولا شي يطلع من الجهاز
   duel.channel.send({ type: 'broadcast', event, payload: Object.assign({ round: duel.round }, payload || {}) })
     .catch(e => console.warn('مبارزة: فشل الإرسال', event, e));
 }
@@ -552,6 +637,7 @@ function duelDropChannel(){
 }
 
 function leaveDuel(){
+  duelSearchCancel();        // بحث عن لاعب شغّال: نوقفه ونطلع من الطابور
   duelClearTimers();
   /* طالع بقصد: نخبّر الباقين فوراً بدل ما ينتظرون مهلة الانقطاع */
   if(duel.channel && ['waiting', 'countdown', 'question', 'reveal', 'end'].indexOf(duel.phase) !== -1){
@@ -580,8 +666,28 @@ function leaveDuel(){
      فما يغيّر شي بالشاشة. duel.pending يبقى — إذا سجّل دخول ينحفظ */
   duel.gid = '';
   duelResetRoundEnd();
+  /* العشوائي والكمبيوتر إلهم هاي الغرفة بس — واختيارات شاشة البداية ترجع */
+  duel.random = false;
+  duel.room = '';
+  duel.randomBudget = null;  // duelRandomLost تقراه قبل ما تنادي هاي
+  duel.bot = false;
+  duel.botP = 0;
+  duel.busyRandom = false;
+  duelRestoreHomePick();
   /* ما نرسم من هنا (ممكن انطلبت من داخل render) — بس نسد النوافذ */
   duelCloseEndModals();
+}
+
+/* العشوائي والكمبيوتر: أسئلة عامة ولاعبين اثنين — بلا ما نضيّع اللي
+   اختاره بشاشة البداية لغرفة الكود */
+function duelStashHomePick(){
+  if(!duel.homePick) duel.homePick = { section: duel.section, capacity: duel.capacity };
+}
+function duelRestoreHomePick(){
+  if(!duel.homePick) return;
+  duel.section = duel.homePick.section;
+  duel.capacity = duel.homePick.capacity;
+  duel.homePick = null;
 }
 
 /* نوافذ انفتحت من بطاقة النهاية: الدخول («سجّل حسابك») واسم الأصدقاء.
@@ -598,10 +704,24 @@ function duelCloseDuelAuth(){
 /* يُنادى من render(): إذا اللاعب طلع من شاشات المبارزة (رجوع، الشعار،
    زر الرجوع بالأندرويد...) نسد الاتصال، فالباقين يعرفون إنه طلع. */
 function duelCleanupIfLeft(){
-  if(!duel.channel) return;
-  if(['duel-wait', 'duel-play', 'duel-end'].indexOf(state.screen) === -1) leaveDuel();
+  /* البحث عن لاعب: طلع من شاشته = نوقف ونطلع من الطابور */
+  if(duel.search && state.screen !== 'duel-search') duelSearchCancel();
+  /* رجع بالتاريخ (زر الرجوع) لشاشة مبارزة انتهت — البحث انلغى أو الغرفة
+     انسدت لمن طلع منها: ماكو شي حي وراها، فبدل «ندوّرلك» أو «جاري فتح الغرفة»
+     الواكفة للأبد (أو سؤال قديم) نوديه لشاشة البداية، بلا ما تتكرر بالتاريخ */
+  if((state.screen === 'duel-search' && !duel.search) ||
+     (['duel-wait', 'duel-play', 'duel-end'].indexOf(state.screen) !== -1 && duel.phase === 'idle')){
+    if(state.history[state.history.length - 1] === 'duel-home') state.history.pop();
+    state.screen = 'duel-home';
+  }
+  if(['duel-wait', 'duel-play', 'duel-end'].indexOf(state.screen) !== -1) return;
+  /* ضد الكمبيوتر ماكو اتصال، بس مؤقتاته لازم توقف — وإلا السؤال الجاي
+     يرجّعه للعب. والعشوائي حتى لو انسدت قناته (الثاني طلع): اختيارات شاشة
+     البداية ترجع */
+  if(duel.channel || duel.bot || duel.random) leaveDuel();
 }
 
+/* code: كود الـ٤ أرقام، أو 'r-' + رقم الغرفة العشوائية ('tajammo-duel-r-...') */
 function duelSubscribe(code, role){
   return new Promise((resolve, reject)=>{
     duel.myKey = role + '-' + duelRandomKey();
@@ -656,6 +776,10 @@ function duelEnterWait(role, code){
 }
 
 function duelFail(msg){
+  /* الغرفة العشوائية ما زبطت بسبب الثاني (طلع، سدّ الغرفة، بدت بلانا...): بدل
+     ما نرجعه للبداية برسالة، نكمل ندوّرله على غيره (بنفس وقت البحث — شوف
+     duelRandomLost). فشل قناتي أنا ما يمر من هنا */
+  if(duel.random){ duelRandomLost(false); return; }
   leaveDuel();
   duel.error = msg;
   duelHome();
@@ -914,8 +1038,9 @@ function duelGuestOnPresence(others){
   /* ممكن رسالة صاحب الغرفة (قائمة اللاعبين) توصل قبل إشارة وجوده — فما
      نكول «طلع» إلا إذا جان شفناه قبل وهسه اختفى */
   if(!duel.hostSeen || duel.phase === 'connecting' || duel.phase === 'left') return;
-  /* اختفى بس ما كال «bye»: يمكن طلع للواتساب أو انقطع النت — ننتظره */
-  const wait = duel.phase === 'waiting' ? DUEL_HOST_AWAY_LOBBY_MS : DUEL_HOST_GRACE_MS;
+  /* اختفى بس ما كال «bye»: يمكن طلع للواتساب أو انقطع النت — ننتظره.
+     بالعشوائي ماكو كود يدزه، فما ننتظره بالانتظار أكثر من بنص اللعبة */
+  const wait = (duel.phase === 'waiting' && !duel.random) ? DUEL_HOST_AWAY_LOBBY_MS : DUEL_HOST_GRACE_MS;
   if(!duel.hostMissingSince){
     duel.hostMissingSince = Date.now();
     setTimeout(duelOnPresence, wait + 50);
@@ -1016,6 +1141,8 @@ function duelStartRound(){
   duel.answers = {};
   duel.scores = {};
   duel.players.forEach(p => { duel.scores[p.key] = 0; });
+  /* ضد الكمبيوتر: شكد شاطر بهاي الجولة (كل جولة جديدة تنختار من جديد) */
+  if(duel.bot) duel.botP = DUEL_BOT_P[0] + Math.random() * (DUEL_BOT_P[1] - DUEL_BOT_P[0]);
   /* الأسئلة تروح أرقام بس — كل ضيف يقرا النص من بنكه */
   duelSend('start', { qs: duel.qs.map(q => ({ id: q.id, order: q.order })), section: duel.section,
                       players: duel.players, capacity: duel.capacity, seconds: duel.qSeconds, gid: duel.gid });
@@ -1030,6 +1157,8 @@ function duelBeginCountdown(){
   duel.i = 0;
   duel.last = null;
   duel.endReason = '';
+  /* العشوائي: اللعبة بدت، فالبحث خلص — أي بحث بعدين يبدي بـ٣٠ ثانية جديدة */
+  duel.randomBudget = null;
   duel.phase = 'countdown';
   duel.countdownLeft = DUEL_COUNTDOWN;
   partyAudio();
@@ -1077,6 +1206,7 @@ function duelHostAsk(i){
   duelShowQuestion(i);
   /* اللي ما جاوب خلال الوقت + فرصة قصيرة، نكشف بلا جوابه */
   duelLater(duelQMs() + DUEL_GRACE_MS, ()=> duelHostTryReveal(i, true));
+  if(duel.bot) duelBotPlan(i);                 // بعد duelShowQuestion (هي تمسح المؤقتات)
 }
 
 function duelOnQuestion(p){
@@ -1218,7 +1348,7 @@ function duelShowEnd(){
   duel.phase = 'end';
   duel.endGone = Object.assign({}, duel.gone);
   duelResetRoundEnd();
-  duelStartRecord();
+  if(!duel.bot) duelStartRecord();             // ضد الكمبيوتر ما ينحسب بالإحصائيات
   duelScreen('duel-end');
   if(duelPlace(duelPlayer(duel.myKey)) === 1) playTick(1180);
 }
@@ -1290,6 +1420,7 @@ function duelMyResult(){
 }
 
 function duelStartRecord(){
+  if(duel.bot) return;                         // احتياط: الكمبيوتر ما ينحفظ أبداً
   const res = duelMyResult();
   if(!res) return;
   if(!res.proof){
@@ -1606,6 +1737,336 @@ function duelRecHtml(){
       <button type="button" class="btn btn-ghost btn-sm" id="duel-rec-retry">حاول مرة ثانية</button></div>` : ''}</div>`;
 }
 
+/* ============================ لاعب عشوائي ============================
+ * (الشرح كله فوق بأول الملف.) البحث يعيش بـduel.search، وكل دالة تتأكد إن
+ * البحث اللي بيدها هو نفسه الحالي — الأجوبة اللي توصل متأخرة (بعد إلغاء
+ * أو بحث جديد) تنهمل. والطلعة من الطابور ما تنبعث وطلب «انطابقت؟» بالطريق:
+ * الإلغاء أو خلصة الوقت يأجّلوها لحد ما يرجع (duelSearchPoll يدزها) — حتى
+ * السيرفر يوصله الطلب قبل الطلعة، مو بعدها.
+ * مراحل البحث: ad (ينتظر إعلان الدخول) ← searching (يسأل كل ثانيتين) ←
+ * ending (خلصت الـ٣٠ ثانية، دا نطلع من الطابور) ← none («ما لكينا أحد»)؛
+ * أو error (بس أخطاء نت ١٠ ثواني، أو اتصالي بالغرفة فشل). أي وحدة منهن
+ * «انطابقت» = نروح للغرفة. startedAt بداية البحث كله — البحث التلقائي بعد
+ * غرفة ما زبطت ياخذها من اللي قبله (و lost = كم غرفة ما زبطت).
+ */
+
+/* «🎲 العب ويّا لاعب عشوائي» من شاشة البداية: البنك، بعدين إعلان الدخول
+   (نفس المهلة والفحص)، بعدين البحث */
+async function duelRandom(){
+  if(duel.busy) return;                          // ضغطتين ورا بعض = بحث واحد
+  if(!sb){ duel.error = 'المبارزة تحتاج إنترنت'; render(); return; }
+  duel.busy = true; duel.busyRandom = true; duel.error = ''; render();
+  try{
+    await ensureCategoryDatabase();
+  }catch(e){
+    duel.busy = false; duel.busyRandom = false;
+    duel.error = 'تعذّر تحميل الأسئلة — تأكد من الإنترنت';
+    render(); return;
+  }
+  /* صاحب الغرفة والكمبيوتر ياخذون الأسئلة من بنكي — لازم بيه كفاية */
+  if(duelBuildQuestionsDryRun('general') < DUEL_Q_COUNT){
+    duel.busy = false; duel.busyRandom = false;
+    duel.error = 'ما بيه أسئلة كافية هسه — جرّب بعدين';
+    render(); return;
+  }
+  if(state.screen === 'duel-home') await duelEntryAd();
+  duel.busy = false; duel.busyRandom = false;
+  if(state.screen !== 'duel-home') return;       // طلع من الشاشة وهو ينتظر
+  duelSearchStart('', false);
+}
+
+function duelNewTicket(){
+  const bytes = new Uint8Array(DUEL_TICKET_BYTES);
+  try{ crypto.getRandomValues(bytes); }
+  catch(e){ for(let n = 0; n < bytes.length; n++) bytes[n] = Math.floor(Math.random() * 256); }
+  return duelHex(bytes);
+}
+
+/* شاشة البحث ويّا بحث جديد بمرحلة phase: searching/ad (تذكرة جديدة وندوّر)،
+   أو none/error (بلا طابور أصلاً — غرفة ما زبطت). carry: {since, lost} من البحث
+   اللي قبله (الثاني ما وصل) — نكمل بنفس الوقت بدل ٣٠ ثانية جديدة. ترجع البحث،
+   أو null إذا ماكو اتصال */
+function duelSearchOpen(phase, note, carry){
+  leaveDuel();                                   // غرفة قديمة («bye») أو بحث قديم (نطلع من الطابور)
+  if(!sb){ duel.error = 'المبارزة تحتاج إنترنت'; duelHome(); return null; }
+  const s = { ticket: duelNewTicket(), startedAt: carry ? carry.since : Date.now(), lost: carry ? carry.lost : 0,
+              phase, inflight: false, errSince: 0, poll: null, deadline: null, tick: null };
+  duel.search = s;
+  duel.searchNote = note || '';
+  duel.error = '';
+  if(state.history[state.history.length - 1] !== 'duel-home') state.history.push('duel-home');
+  duelScreen('duel-search');
+  return s;
+}
+
+/* بحث جديد بتذكرة جديدة (أول مرة، «كمّل دوّر»، «حاول مرة ثانية»، «🎲 لاعب
+   جديد»، أو الثاني ما وصل للغرفة). note: سطر صغير فوق. withAd: إعلان
+   الدخول على شاشة البحث (من بطاقة النهاية — بنفس المهلة). carry: شوف فوق */
+function duelSearchStart(note, withAd, carry){
+  const s = duelSearchOpen(withAd ? 'ad' : 'searching', note, withAd ? null : carry);
+  if(!s) return;
+  if(withAd) duelSearchAfterAd(s); else duelSearchRun(s);
+}
+
+async function duelSearchAfterAd(s){
+  await duelEntryAd(() => duel.search === s && state.screen === 'duel-search');
+  if(duel.search !== s || s.phase !== 'ad') return;    // لغى وهو ينتظر
+  s.phase = 'searching';
+  s.startedAt = Date.now();
+  render();
+  duelSearchRun(s);
+}
+
+function duelSearchRun(s){
+  const total = duelMsOf('__duelSearchMs', DUEL_SEARCH_MS);
+  s.deadline = setTimeout(() => duelSearchEnd(s), Math.max(0, total - (Date.now() - s.startedAt)));
+  /* العداد: نغيّر الرقم بس، بلا ما نرسم الشاشة كلها */
+  s.tick = setInterval(() => {
+    const n = document.getElementById('duel-search-secs');
+    if(n && duel.search === s) n.textContent = duelNum(Math.floor((Date.now() - s.startedAt) / 1000));
+  }, 500);
+  duelSearchPoll(s);
+}
+
+function duelSearchClear(s){
+  if(!s) return;
+  if(s.poll){ clearTimeout(s.poll); s.poll = null; }
+  if(s.deadline){ clearTimeout(s.deadline); s.deadline = null; }
+  if(s.tick){ clearInterval(s.tick); s.tick = null; }
+}
+
+/* رد السيرفر «انطابقت»: رقم غرفة بالشكل الصحيح ودور معروف — أي شي ثاني = null */
+function duelMatchOf(data){
+  if(!data || typeof data !== 'object' || data.status !== 'matched') return null;
+  if(typeof data.room !== 'string' || !DUEL_ROOM_RE.test(data.room)) return null;
+  if(data.role !== 'host' && data.role !== 'guest') return null;
+  return { room: data.room, role: data.role };
+}
+
+/* نطلع من الطابور — أفضل محاولة: الخطأ يرجع null */
+function duelUnmatch(s){
+  return tajammoRpc('tajammo_duel_unmatch', { p_ticket: s.ticket }).catch(() => null);
+}
+
+/* «انطابقت» وبعدنا على هذا البحث (يدوّر، يطلع من الطابور، أو على «ما لكينا
+   أحد» أو الخطأ): نروح للغرفة. ترجع true إذا رحنا */
+function duelSearchTake(s, data){
+  const m = duelMatchOf(data);
+  if(!m || duel.search !== s || state.screen !== 'duel-search') return false;
+  if(['searching', 'ending', 'none', 'error'].indexOf(s.phase) === -1) return false;
+  duelSearchClear(s);
+  s.phase = 'matched';
+  duel.search = null;                            // قبل ما تتبدّل الشاشة — وإلا duelCleanupIfLeft يطلّعنا من الطابور
+  /* وقت البحث يمشي ويّانا للغرفة: إذا ما زبطت نكمل بيه (duelRandomLost) */
+  const budget = { since: s.startedAt, lost: s.lost || 0 };
+  if(m.role === 'host') duelRandomHost(m.room, budget); else duelRandomJoin(m.room, budget);
+  return true;
+}
+
+/* طلب «انطابقت؟» — واحد بالمرة، والجاي بعد ما يرجع هذا بثانيتين */
+async function duelSearchPoll(s){
+  s.poll = null;
+  if(duel.search !== s || s.phase !== 'searching' || s.inflight) return;
+  s.inflight = true;
+  let data = null, failed = false;
+  try{ data = await tajammoRpc('tajammo_duel_match', { p_ticket: s.ticket, p_ver: DUEL_PROTO_VER }); }
+  catch(e){ failed = true; }
+  s.inflight = false;
+  if(duelSearchTake(s, data)) return;
+  /* خلص الوقت والطلب بالطريق: duelSearchEnd أجّل الطلعة من الطابور لهنا */
+  if(duel.search === s && s.phase === 'ending'){ duelSearchFinish(s); return; }
+  if(s.phase === 'cancelled'){
+    /* لغى والطلب بالطريق: الإلغاء أجّل الطلعة لهنا — هسه السيرفر وصله الطلب،
+       فالطلعة توصل بعده ومحد يبقى ينتظرنا. أي رد غير «انطابقت» (حتى busy أو
+       خطأ نت — ما ندري وصل لو لا). «انطابقت» بعد الإلغاء ما نكدر نسوي بيه شي:
+       الثاني ينتظر ١٢ ثانية ويرجع يدوّر */
+    if(!duelMatchOf(data)) duelUnmatch(s);
+    return;
+  }
+  if(duel.search !== s || s.phase !== 'searching') return;
+  const status = (!failed && data && typeof data === 'object') ? data.status : '';
+  if(status === 'waiting' || status === 'busy'){
+    /* السيرفر رد — النت شغّال. busy = الطابور مليان (ما انحطينا بيه): مو خطأ،
+       نكمل نسأل بهدوء لحد ما تخلص الـ٣٠ ثانية وبعدها «ما لكينا أحد» ويّا
+       الكمبيوتر — مو «تعذّر الاتصال — تأكد من الإنترنت» والنت زين */
+    s.errSince = 0;
+  } else {
+    /* نت أو رد غريب: نكمل نحاول بهدوء — وإذا بس أخطاء ١٠ ثواني نكول «تعذّر الاتصال» */
+    if(status === 'bad_input') s.ticket = duelNewTicket();   // ما يصير — احتياط
+    if(!s.errSince) s.errSince = Date.now();
+    else if(Date.now() - s.errSince >= duelMsOf('__duelSearchErrMs', DUEL_SEARCH_ERR_MS)){ duelSearchError(s); return; }
+  }
+  s.poll = setTimeout(() => duelSearchPoll(s), duelMsOf('__duelPollMs', DUEL_SEARCH_POLL_MS));
+}
+
+/* خلصت الـ٣٠ ثانية: نطلع من الطابور. إذا طلب «انطابقت؟» بالطريق ننتظره يرجع
+   أول (duelSearchPoll ينادي duelSearchFinish) */
+function duelSearchEnd(s){
+  if(duel.search !== s || s.phase !== 'searching') return;
+  s.phase = 'ending';
+  duelSearchClear(s);
+  if(!s.inflight) duelSearchFinish(s);
+}
+
+/* الطلعة من الطابور بنهاية الوقت: إذا السيرفر كال «انطابقت» بآخر لحظة نروح
+   للغرفة، وإلا «ما لكينا أحد» */
+async function duelSearchFinish(s){
+  const data = await duelUnmatch(s);
+  if(duelSearchTake(s, data)) return;
+  if(duel.search !== s || s.phase !== 'ending') return;
+  s.phase = 'none';
+  /* «ندوّرلك على غيره» ما يصير فوق «ما لكينا أحد» */
+  duel.searchNote = s.lost ? 'اللاعب الثاني ما وصل' : '';
+  render();
+}
+
+function duelSearchError(s){
+  s.phase = 'error';
+  duelSearchClear(s);
+  duelUnmatch(s).then(d => duelSearchTake(s, d));     // يمكن انحطينا بالطابور قبل ما يخرب النت
+  render();
+}
+
+/* طلعة من البحث بأي طريقة (إلغاء، رجوع، شاشة ثانية، بحث جديد): نوقف،
+   وإذا جنا بالطابور نطلع منه. ما نرسم (ممكن انطلبت من داخل render) */
+function duelSearchCancel(){
+  const s = duel.search;
+  if(!s) return;
+  duel.search = null;
+  duelSearchClear(s);
+  const was = s.phase;
+  s.phase = 'cancelled';
+  /* ending/none/error: طلعنا من الطابور أصلاً (أو الطلعة بالطريق)؛ ad: بعد ما
+     دخلناه. وإذا طلب «انطابقت؟» بالطريق: الطلعة بعد ما يرجع (duelSearchPoll) */
+  if(was === 'searching' && !s.inflight) duelUnmatch(s);
+}
+
+/* الغرفة اللي انطابقنا بيها: ٢ لاعبين، أسئلة عامة، الوقت الافتراضي */
+function duelRandomRoom(room, budget){
+  duel.random = true;
+  duel.room = room;
+  duel.randomBudget = budget || null;
+  duelStashHomePick();
+  duel.section = 'general';
+  duel.capacity = DUEL_RANDOM_CAPACITY;
+  duel.qSeconds = DUEL_DEFAULT_SECONDS;
+}
+
+function duelRandomStill(room, role){
+  return duel.random && duel.room === room && duel.role === role;
+}
+
+/* الغرفة العشوائية ما زبطت قبل ما تبدي — بلا إعلان:
+   - self: اتصالي أنا بالغرفة فشل (القناة ما انفتحت) ← «تعذّر الاتصال» ويّا
+     الكمبيوتر، مو «اللاعب الثاني ما وصل» ونرجع ندوّر ونفشل من جديد.
+   - غيره (الثاني ما وصل، طلع، الغرفة بدت بلانا): نرجع ندوّر بتذكرة جديدة،
+     بس بنفس وقت البحث — وإذا خلص، أو هاي ثاني غرفة ما زبطت، «ما لكينا أحد»
+     ويّا الكمبيوتر على طول. وإلا واحد ينطابق ويّا الناس وما يدخل يخليهم
+     يدوّرون للأبد بلا ما يطلعلهم الكمبيوتر */
+function duelRandomLost(self){
+  const b = duel.randomBudget;                   // قبل leaveDuel (duelSearchOpen) — تصفّره
+  if(self){ duelSearchOpen('error', '', null); return; }
+  if(!b){ duelSearchStart('اللاعب الثاني ما وصل — ندوّرلك على غيره', false); return; }
+  const lost = b.lost + 1;
+  if(lost >= DUEL_RANDOM_MAX_LOST || Date.now() - b.since >= duelMsOf('__duelSearchMs', DUEL_SEARCH_MS)){
+    duelSearchOpen('none', 'اللاعب الثاني ما وصل', null);
+    return;
+  }
+  duelSearchStart('اللاعب الثاني ما وصل — ندوّرلك على غيره', false, { since: b.since, lost });
+}
+
+/* انطابقنا وأنا صاحب الغرفة: مثل duelHost، بس بلا كود وبلا فحص «الكود
+   محجوز» — الثاني ممكن يكون بالقناة قبلي، وهذا المتوقع */
+async function duelRandomHost(room, budget){
+  duelEnterWait('host', '');
+  duelRandomRoom(room, budget);
+  render();                                      // «لكينالك لاعب!» (مو «جاري فتح الغرفة»)
+  await duelMakeProof();                         // رمز هاي الغرفة — قبل ما نعلن وجودنا
+  if(!duelRandomStill(room, 'host') || state.screen !== 'duel-wait') return;    // لغى
+  try{
+    await duelSubscribe('r-' + room, 'host');
+  }catch(e){
+    if(duelRandomStill(room, 'host')) duelRandomLost(true);     // القناة ما انفتحت عندي
+    return;
+  }
+  if(!duelRandomStill(room, 'host') || state.screen !== 'duel-wait') return;
+  duel.players = [duelMyEntry(1)];
+  duel.phase = 'waiting';
+  /* الثاني ما وصل خلال ١٢ ثانية: نرجع ندوّر (البداية تمسح هذا المؤقت) */
+  duelLater(duelMsOf('__duelRandomWaitMs', DUEL_RANDOM_WAIT_MS), () => {
+    if(duelRandomStill(room, 'host') && duel.phase === 'waiting') duelRandomLost(false);
+  });
+  render();
+  duelOnPresence();                              // إذا موجود هسه: ينضاف والغرفة تتعبى وتبدي
+}
+
+/* انطابقنا وأنا ضيف: مثل duelJoin بلا كود، ومهلة لقاء صاحب الغرفة أطول */
+async function duelRandomJoin(room, budget){
+  duelEnterWait('guest', '');
+  duelRandomRoom(room, budget);
+  render();
+  await duelMakeProof();
+  if(!duelRandomStill(room, 'guest') || state.screen !== 'duel-wait') return;
+  let joined = false;
+  /* خلصت المهلة: إذا قناتي بعدها ما انفتحت فالعلة عندي (نت، Realtime)، مو بالثاني */
+  duelLater(duelMsOf('__duelRandomWaitMs', DUEL_RANDOM_WAIT_MS), () => {
+    if(duelRandomStill(room, 'guest') && (duel.phase === 'connecting' || duel.phase === 'waiting')) duelRandomLost(!joined);
+  });
+  try{
+    await duelSubscribe('r-' + room, 'guest');
+  }catch(e){
+    if(duelRandomStill(room, 'guest')) duelRandomLost(true);    // القناة ما انفتحت عندي
+    return;
+  }
+  joined = true;
+  if(!duelRandomStill(room, 'guest')) return;
+  duelOnPresence();
+}
+
+/* ============================ ضد الكمبيوتر ============================
+ * لعبة بالجهاز بس (شوف فوق): أنا صاحب الغرفة (١) والكمبيوتر (٢). نفس مجرى
+ * الجولة (duelStartRound، duelHostAsk، الكشف، النهاية) — duelSend ما يدز شي،
+ * وماكو قناة فماكو وجود ولا «طلع» ولا مهلة صاحب الغرفة.
+ */
+function duelBotStart(){
+  leaveDuel();
+  if(duelBuildQuestionsDryRun('general') < DUEL_Q_COUNT){
+    duel.error = 'ما بيه أسئلة كافية هسه — جرّب بعدين';
+    duelHome(); return;
+  }
+  duelStashHomePick();
+  duel.bot = true;
+  duel.role = 'host';
+  duel.myKey = 'host-' + duelRandomKey();
+  duel.section = 'general';
+  duel.capacity = DUEL_RANDOM_CAPACITY;
+  duel.qSeconds = DUEL_DEFAULT_SECONDS;
+  duel.round = 0;
+  duel.scores = {};
+  duel.endReason = '';
+  duel.error = '';
+  duel.players = [duelMyEntry(1), { key: DUEL_BOT_KEY, slot: 2, look: duelSafeLook(null), acct: false }];
+  if(state.history[state.history.length - 1] !== 'duel-home') state.history.push('duel-home');
+  duelStartRound();                              // بلا إعلان
+}
+
+/* الكمبيوتر يجاوب بعد وقت عشوائي، صح باحتمال هاي الجولة، ونقاطه بنفس
+   حساب اللاعب (١٠٠ + لحد ٥٠ حسب الوقت اللي بقى) */
+function duelBotPlan(i){
+  const qMs = duelQMs();
+  const r = DUEL_BOT_DELAY[0] + Math.random() * (DUEL_BOT_DELAY[1] - DUEL_BOT_DELAY[0]);
+  duelLater(duelMsOf('__duelBotMs', Math.round(qMs * r)), () => {
+    if(!duel.bot || duel.phase !== 'question' || duel.i !== i) return;
+    const q = duel.qs[i];
+    if(!q) return;
+    const right = Math.random() < duel.botP;
+    const wrong = [0, 1, 2].filter(k => k !== q.c);
+    const pick = right ? q.c : wrong[Math.floor(Math.random() * wrong.length)];
+    const left = Math.max(0, qMs - (Date.now() - duel.qStartedAt));
+    duelHostRecord(i, DUEL_BOT_KEY, pick, right ? 100 + Math.round(50 * left / qMs) : 0);
+  });
+}
+
 /* ============================ الشاشات ============================ */
 
 function renderDuelHome(){
@@ -1620,8 +2081,13 @@ function renderDuelHome(){
   const wrap = el(`<div>
     <div class="panel">
       <div class="section-title">⚔️ مبارزة</div>
-      <div class="section-sub">انت وأصدقائك (لحد ${duelNum(DUEL_MAX_PLAYERS)})، كل واحد بموبايله. نفس ${duelNum(DUEL_Q_COUNT)} أسئلة بـ٣ خيارات، ووقت كل سؤال (من ${duelNum(DUEL_TIME_CHOICES[0])} لـ${duelSecsText(DUEL_TIME_CHOICES[DUEL_TIME_CHOICES.length - 1])}) يختاره صاحب الغرفة.
+      <div class="section-sub">ويّا لاعب عشوائي، أو ويّا أصدقائك بغرفة (لحد ${duelNum(DUEL_MAX_PLAYERS)})، كل واحد بموبايله. نفس ${duelNum(DUEL_Q_COUNT)} أسئلة بـ٣ خيارات، ووقت كل سؤال (من ${duelNum(DUEL_TIME_CHOICES[0])} لـ${duelSecsText(DUEL_TIME_CHOICES[DUEL_TIME_CHOICES.length - 1])}) يختاره صاحب الغرفة.
         الجواب الصح ياخذ نقاط، والأسرع ياخذ زيادة. تحتاج إنترنت.</div>
+    </div>
+
+    <div class="panel duel-random">
+      <button class="btn btn-gold duel-random-btn" id="duel-random" ${duel.busy ? 'disabled' : ''}>${!duel.busyRandom ? '🎲 العب ويّا لاعب عشوائي' : duel.busyAd ? '...لحظة' : '...جاري تحميل الأسئلة'}</button>
+      <div class="section-sub duel-random-note">ما عندك أحد هسه؟ نلكيلك لاعب أونلاين · أسئلة عامة · ${duelSecsText(DUEL_DEFAULT_SECONDS)} لكل سؤال · ${duelNum(1)} ضد ${duelNum(1)}</div>
     </div>
 
     <div class="panel">
@@ -1645,7 +2111,7 @@ function renderDuelHome(){
         ).join('')}</div>
       </div>
       <div class="btn-row" style="margin-top:12px;">
-        <button class="btn btn-gold" id="duel-host" ${duel.busy ? 'disabled' : ''}>${!duel.busy ? 'افتح غرفة' : duel.busyAd ? '...لحظة' : '...جاري تحميل الأسئلة'}</button>
+        <button class="btn btn-gold" id="duel-host" ${duel.busy ? 'disabled' : ''}>${(!duel.busy || duel.busyRandom) ? 'افتح غرفة' : duel.busyAd ? '...لحظة' : '...جاري تحميل الأسئلة'}</button>
       </div>
     </div>
 
@@ -1653,7 +2119,7 @@ function renderDuelHome(){
       <div class="section-title" style="font-size:16px;">عندك كود؟</div>
       <div class="duel-join">
         <input type="text" id="duel-code-in" inputmode="numeric" maxlength="4" dir="ltr" placeholder="١٢٣٤" value="${escapeAttr(duel.joinInput)}"/>
-        <button class="btn btn-gold" id="duel-join" ${duel.busy ? 'disabled' : ''}>${duel.busy ? '...' : 'ادخل'}</button>
+        <button class="btn btn-gold" id="duel-join" ${duel.busy ? 'disabled' : ''}>${(duel.busy && !duel.busyRandom) ? '...' : 'ادخل'}</button>
       </div>
     </div>
     ${duel.error ? `<div class="section-sub duel-error">${escapeAttr(duel.error)}</div>` : ''}
@@ -1667,6 +2133,7 @@ function renderDuelHome(){
   wrap.querySelectorAll('#duel-times .setup-chip').forEach(b => b.addEventListener('click', ()=>{
     duel.seconds = duelClampSeconds(b.getAttribute('data-s')); render();
   }));
+  wrap.querySelector('#duel-random').addEventListener('click', ()=>{ partyAudio(); duelRandom(); });
   wrap.querySelector('#duel-host').addEventListener('click', ()=>{ partyAudio(); duelHost(); });
   const input = wrap.querySelector('#duel-code-in');
   input.addEventListener('input', e => { duel.joinInput = e.target.value; });
@@ -1675,12 +2142,71 @@ function renderDuelHome(){
   return wrap;
 }
 
+/* شاشة البحث عن لاعب عشوائي: يدوّر (ويّا عداد الثواني)، «ما لكينا أحد»
+   (الكمبيوتر أو نكمل)، أو «تعذّر الاتصال» (نعيد، أو الكمبيوتر — ما يحتاج نت) */
+function renderDuelSearch(){
+  const s = duel.search;
+  const info = `أسئلة عامة · ${duelSecsText(DUEL_DEFAULT_SECONDS)} لكل سؤال · ${duelNum(1)} ضد ${duelNum(1)}`;
+  const note = duel.searchNote ? `<div class="section-sub duel-search-note">${escapeAttr(duel.searchNote)}</div>` : '';
+  let wrap;
+  if(s && s.phase === 'none'){
+    wrap = el(`<div class="panel duel-search" style="text-align:center;">
+      <div class="duel-search-icon" aria-hidden="true">🤷</div>
+      <div class="section-title" style="justify-content:center;">ما لكينا أحد يلعب هسه</div>
+      ${note}
+      <div class="section-sub">تكدر تلعب ضد الكمبيوتر (النتيجة ما تنحسب بإحصائياتك)، أو نكمل ندوّر</div>
+      <div class="btn-row duel-search-btns" style="justify-content:center;">
+        <button class="btn btn-gold" id="duel-bot">🤖 العب ضد الكمبيوتر</button>
+        <button class="btn btn-ghost" id="duel-search-more">كمّل دوّر</button>
+        <button class="btn btn-ghost" id="duel-search-back">رجوع</button>
+      </div>
+    </div>`);
+    wrap.querySelector('#duel-bot').addEventListener('click', ()=>{ partyAudio(); duelBotStart(); });
+    wrap.querySelector('#duel-search-more').addEventListener('click', ()=> duelSearchStart('', false));
+  } else if(s && s.phase === 'error'){
+    wrap = el(`<div class="panel duel-search" style="text-align:center;">
+      <div class="duel-search-icon" aria-hidden="true">📡</div>
+      <div class="section-title" style="justify-content:center;">تعذّر الاتصال — تأكد من الإنترنت</div>
+      <div class="section-sub">أو العب ضد الكمبيوتر — ما يحتاج إنترنت (النتيجة ما تنحسب بإحصائياتك)</div>
+      <div class="btn-row duel-search-btns" style="justify-content:center;">
+        <button class="btn btn-gold" id="duel-search-retry">حاول مرة ثانية</button>
+        <button class="btn btn-ghost" id="duel-bot">🤖 العب ضد الكمبيوتر</button>
+        <button class="btn btn-ghost" id="duel-search-back">رجوع</button>
+      </div>
+    </div>`);
+    wrap.querySelector('#duel-search-retry').addEventListener('click', ()=> duelSearchStart('', false));
+    wrap.querySelector('#duel-bot').addEventListener('click', ()=>{ partyAudio(); duelBotStart(); });
+  } else if(s && s.phase === 'ad'){
+    wrap = el(`<div class="panel duel-search" style="text-align:center;">
+      <div class="duel-search-icon" aria-hidden="true">🎲</div>
+      <div class="section-title" style="justify-content:center;">...لحظة</div>
+      <div class="btn-row" style="justify-content:center;"><button class="btn btn-ghost" id="duel-search-back">إلغاء</button></div>
+    </div>`);
+  } else {
+    /* يدوّر (أو بآخر لحظة يطلع من الطابور). بلا بحث أصلاً ما توصل هنا:
+       duelCleanupIfLeft يوديه لشاشة البداية */
+    const secs = s ? Math.floor((Date.now() - s.startedAt) / 1000) : 0;
+    wrap = el(`<div class="panel duel-search" style="text-align:center;">
+      <div class="duel-search-icon roll" aria-hidden="true">🎲</div>
+      <div class="section-title" style="justify-content:center;">...ندوّرلك على لاعب</div>
+      <div class="duel-search-secs display" id="duel-search-secs">${duelNum(secs)}</div>
+      ${note}
+      <div class="section-sub">${info}</div>
+      <div class="btn-row" style="justify-content:center;"><button class="btn btn-ghost" id="duel-search-cancel">إلغاء</button></div>
+    </div>`);
+    wrap.querySelector('#duel-search-cancel').addEventListener('click', duelHome);
+  }
+  const back = wrap.querySelector('#duel-search-back');
+  if(back) back.addEventListener('click', duelHome);
+  return wrap;
+}
+
 /* مقاعد الغرفة: اللي دخلوا بأشكالهم، والفاضية «؟» لحد العدد */
 function duelLobbyHtml(){
   const seats = [];
   duel.players.slice().sort((a, b) => a.slot - b.slot).forEach(p=>{
     seats.push(`<div class="duel-seat${p.key === duel.myKey ? ' me' : ''}">
-      ${duelFace(p.look, 48, p.slot)}
+      ${duelPFace(p, 48)}
       <span class="duel-name">${duelLabel(p)}</span>
       ${p.slot === 1 ? '<small class="duel-hosttag">صاحب الغرفة</small>' : duelTitleHtml(p.look)}
     </div>`);
@@ -1693,6 +2219,17 @@ function duelLobbyHtml(){
 }
 
 function renderDuelWait(){
+  /* غرفة عشوائية: ماكو كود ولا «ابدأ هسه» — تبدي لحالها أول ما يوصل الثاني */
+  if(duel.random){
+    const w = el(`<div class="panel duel-search" style="text-align:center;">
+      <div class="duel-search-icon" aria-hidden="true">🎲</div>
+      <div class="section-title" style="justify-content:center;">لكينالك لاعب! 🎉</div>
+      <div class="section-sub">نجهّز المبارزة <span class="duel-dots"></span></div>
+      <div class="btn-row" style="justify-content:center;"><button class="btn btn-ghost" id="duel-cancel">إلغاء</button></div>
+    </div>`);
+    w.querySelector('#duel-cancel').addEventListener('click', duelHome);
+    return w;
+  }
   if(duel.role === 'guest'){
     const w = el(`<div class="panel" style="text-align:center;">
       <div class="section-title" style="justify-content:center;">${duel.accepted ? 'دخلت الغرفة ✓' : '...جاري الدخول للغرفة'}</div>
@@ -1740,7 +2277,7 @@ function duelRankStrip(){
   return `<div class="duel-rank" role="list">${duelRanking().map(p => { const pl = duelPlace(p); return `
     <div class="duel-chip${p.key === duel.myKey ? ' me' : ''}${out[p.key] ? ' gone' : ''}" role="listitem">
       <span class="duel-chip-pos">${pl ? duelNum(pl) : '–'}</span>
-      ${duelFace(p.look, 30, p.slot)}
+      ${duelPFace(p, 30)}
       <span class="duel-chip-txt"><span class="duel-name">${duelLabel(p)}${out[p.key] ? ' · طلع' : ''}</span>
         <b class="display">${duelNum(duel.scores[p.key] || 0)}</b></span>
     </div>`; }).join('')}</div>`;
@@ -1761,7 +2298,7 @@ function duelRankListHtml(withFr){
   return `<div class="duel-ranklist">${duelRanking().map(p => { const pl = duelPlace(p); return `
     <div class="duel-rankrow${p.key === duel.myKey ? ' me' : ''}${out[p.key] ? ' gone' : ''}">
       <span class="duel-rankpos">${pl ? (medals[pl - 1] || duelNum(pl)) : '–'}</span>
-      <span class="duel-face">${duelFace(p.look, 40, p.slot)}${pl === 1 ? '<i class="duel-crown" aria-hidden="true">👑</i>' : ''}</span>
+      <span class="duel-face">${duelPFace(p, 40)}${pl === 1 ? '<i class="duel-crown" aria-hidden="true">👑</i>' : ''}</span>
       <span class="duel-rankname"><span>${duelLabel(p)}${out[p.key] ? ' · طلع' : ''}</span>${duelTitleHtml(p.look)}${withFr ? duelFrHtml(p) : ''}</span>
       <b class="display">${duelNum(duel.scores[p.key] || 0)}</b>
     </div>`; }).join('')}</div>`;
@@ -1773,10 +2310,13 @@ function renderDuelPlay(){
       <div class="section-title" style="justify-content:center;">${escapeAttr(duel.endReason || 'انتهت المبارزة')}</div>
       ${duel.players.length ? duelRankListHtml() : ''}
       <div class="btn-row" style="justify-content:center;">
-        <button class="btn btn-gold" id="duel-new">مبارزة جديدة</button>
+        ${duel.random ? '<button class="btn btn-gold" id="duel-next">🎲 لاعب جديد</button>' : ''}
+        <button class="btn ${duel.random ? 'btn-ghost' : 'btn-gold'}" id="duel-new">مبارزة جديدة</button>
         <button class="btn btn-ghost" id="duel-hub">الرئيسية</button>
       </div>
     </div>`);
+    const next = wrap.querySelector('#duel-next');
+    if(next) next.addEventListener('click', ()=>{ partyAudio(); duelSearchStart('', true); });
     wrap.querySelector('#duel-new').addEventListener('click', duelHome);
     wrap.querySelector('#duel-hub').addEventListener('click', ()=>{ leaveDuel(); state.history = []; duelScreen('hub'); });
     return wrap;
@@ -1786,7 +2326,7 @@ function renderDuelPlay(){
     return el(`<div>
       ${duelRankStrip()}
       <div class="panel" style="text-align:center;">
-        <div class="section-sub">${duelNum(DUEL_Q_COUNT)} أسئلة · ${duelSecsText(duelClampSeconds(duel.qSeconds))} لكل سؤال · ${duelNum(duel.players.length)} لاعبين</div>
+        <div class="section-sub">${duelNum(DUEL_Q_COUNT)} أسئلة · ${duelSecsText(duelClampSeconds(duel.qSeconds))} لكل سؤال · ${duel.bot ? 'ضد الكمبيوتر 🤖' : duelNum(duel.players.length) + ' لاعبين'}</div>
         <div class="duel-count display" id="duel-count">${duel.countdownLeft > 0 ? duelNum(duel.countdownLeft) : 'يلا!'}</div>
         <div class="section-sub">جهّز نفسك...</div>
       </div>
@@ -1810,7 +2350,7 @@ function renderDuelPlay(){
     /* بالكشف: وجوه اللي اختاروا هذا الخيار */
     const who = revealing
       ? duel.players.filter(p => picks[p.key] && picks[p.key].pick === k)
-          .map(p => `<span class="duel-picker${p.key === duel.myKey ? ' me' : ''}" title="${duelLabel(p)}">${duelFace(p.look, 22, p.slot)}</span>`).join('')
+          .map(p => `<span class="duel-picker${p.key === duel.myKey ? ' me' : ''}" title="${duelLabel(p)}">${duelPFace(p, 22)}</span>`).join('')
       : '';
     return `<button type="button" class="${cls}" data-k="${k}" ${myPick !== null || revealing ? 'disabled' : ''}>
       <span>${escapeAttr(txt)}</span>${who ? `<span class="duel-pickers">${who}</span>` : ''}</button>`;
@@ -1823,8 +2363,8 @@ function renderDuelPlay(){
     const mine = m.pick === -1 ? 'ما لحقت ⏱️' : m.pts > 0 ? `صح ✓ +${duelNum(m.pts)}` : 'غلط ✗';
     status = `<div class="duel-status">${mine} · جاوبوا صح ${duelNum(correct)} من ${duelNum(Object.keys(picks).length)}</div>`;
   } else if(myPick !== null){
-    status = `<div class="duel-status">${myPick === -1 ? 'خلص الوقت ⏱️' : 'تم ✓'} — ننتظر الباقين...
-      ${duel.role === 'host' ? `<br><small id="duel-answered">${duelAnsweredText()}</small>` : ''}</div>`;
+    status = `<div class="duel-status">${myPick === -1 ? 'خلص الوقت ⏱️' : 'تم ✓'} — ${duel.bot ? 'ننتظر الكمبيوتر' : 'ننتظر الباقين'}...
+      ${duel.role === 'host' && !duel.bot ? `<br><small id="duel-answered">${duelAnsweredText()}</small>` : ''}</div>`;
   }
 
   const wrap = el(`<div>
@@ -1854,19 +2394,27 @@ function renderDuelEnd(){
   const canAgain = duel.role === 'host' && duelActivePlayers().length >= DUEL_MIN_PLAYERS;
   const againHtml = duel.role === 'host'
     ? `<button class="btn btn-gold" id="duel-again" ${canAgain ? '' : 'disabled'}>${canAgain ? 'جولة ثانية' : 'ما بقى لاعبين'}</button>`
-    : `<div class="section-sub" style="width:100%;">${duel.endReason ? escapeAttr(duel.endReason) : 'صاحب الغرفة يكدر يبدي جولة ثانية <span class="duel-dots"></span>'}</div>`;
+    : `<div class="section-sub" style="width:100%;">${duel.endReason ? escapeAttr(duel.endReason)
+        : (duel.random ? 'اللاعب الثاني يكدر يبدي جولة ثانية' : 'صاحب الغرفة يكدر يبدي جولة ثانية') + ' <span class="duel-dots"></span>'}</div>`;
+  /* ضد الكمبيوتر: بلا حفظ ولا صداقة ولا «سجّل حسابك» — سطر يوضّح ليش.
+     عشوائي: «🎲 لاعب جديد» (يطلع من الغرفة ويدوّر من جديد) */
+  const nextHtml = duel.bot ? '<button class="btn btn-ghost" id="duel-bot-search">🎲 دوّر على لاعب</button>'
+    : duel.random ? '<button class="btn btn-ghost" id="duel-next">🎲 لاعب جديد</button>' : '';
   const wrap = el(`<div class="panel" style="text-align:center;">
     <div class="section-title" style="justify-content:center; font-size:24px;">${title}</div>
-    ${duelRankListHtml(true)}
-    ${duelRecHtml()}
-    ${duel.frMsg ? `<div class="section-sub duel-error">${escapeAttr(duel.frMsg)}</div>` : ''}
+    ${duelRankListHtml(!duel.bot)}
+    ${duel.bot ? '<div class="reward-line muted duel-bot-note">لعبت ضد الكمبيوتر — النتيجة ما تنحسب بإحصائياتك</div>' : duelRecHtml()}
+    ${duel.frMsg && !duel.bot ? `<div class="section-sub duel-error">${escapeAttr(duel.frMsg)}</div>` : ''}
     <div class="btn-row" style="justify-content:center;">
       ${againHtml}
+      ${nextHtml}
       <button class="btn btn-ghost" id="duel-quit">طلعة</button>
     </div>
   </div>`);
   const again = wrap.querySelector('#duel-again');
-  if(again) again.addEventListener('click', ()=>{ if(canAgain) duelStartRound(); });
+  if(again) again.addEventListener('click', ()=>{ if(canAgain) duelStartRound(); });   // ضد الكمبيوتر: لعبة جديدة بلا إعلان
+  const next = wrap.querySelector('#duel-next') || wrap.querySelector('#duel-bot-search');
+  if(next) next.addEventListener('click', ()=>{ partyAudio(); duelSearchStart('', true); });
   wrap.querySelector('#duel-quit').addEventListener('click', duelHome);
   const num = (b, attr) => parseInt(b.getAttribute(attr), 10);
   wrap.querySelectorAll('[data-fr-add]').forEach(b => b.addEventListener('click', ()=> duelAddFriend(num(b, 'data-fr-add'))));

@@ -868,6 +868,20 @@
   .duel-dots::after{content:'...'; animation:duelDots 1.2s steps(4) infinite;}
   @keyframes duelDots{0%{content:''}25%{content:'.'}50%{content:'..'}75%{content:'...'}}
   .duel-count{font-size:84px; font-weight:800; color:var(--gold); margin:18px 0;}
+  /* لاعب عشوائي: الزر الأساسي بشاشة البداية، وشاشة البحث */
+  .duel-random{text-align:center; border-color:var(--gold-dim);
+    background:linear-gradient(180deg, color-mix(in srgb, var(--gold) 12%, transparent), transparent 70%), var(--panel);}
+  .duel-random-btn{width:100%; font-size:17px; padding:15px 22px;}
+  .duel-random-note{margin:10px 0 0;}
+  .duel-search-icon{font-size:56px; line-height:1; margin:6px 0 12px;}
+  .duel-search-icon.roll{display:inline-block; animation:duelRoll 1.6s ease-in-out infinite;}
+  @keyframes duelRoll{0%,100%{transform:rotate(0)}50%{transform:rotate(180deg) scale(1.08)}}
+  .duel-search-secs{font-size:44px; font-weight:800; color:var(--gold); margin:6px 0 10px;}
+  .duel-search-note{color:var(--ivory);}
+  .duel-search-btns{margin-top:12px;}
+  /* الكمبيوتر: وجه روبوت ثابت، وسطر «ما تنحسب» */
+  .avatar.duel-bot-face{background:var(--bg-2); border-color:var(--gold-dim);}
+  .duel-bot-note{margin:4px auto 10px;}
   /* المقاعد بشاشة الانتظار */
   .duel-lobby{display:flex; flex-wrap:wrap; justify-content:center; gap:10px; margin:6px 0 8px;}
   .duel-seat{flex:0 0 82px; display:flex; flex-direction:column; align-items:center; gap:4px; padding:10px 4px; border-radius:14px;
@@ -914,7 +928,7 @@
   .duel-rankrow.me b{color:var(--gold);}
   .duel-face{position:relative; display:inline-flex;}
   .duel-crown{position:absolute; top:-13px; left:50%; transform:translateX(-50%); font-style:normal; font-size:16px;}
-  @media (prefers-reduced-motion: reduce){ .duel-seat.empty .avatar{animation:none;} }
+  @media (prefers-reduced-motion: reduce){ .duel-seat.empty .avatar, .duel-search-icon.roll{animation:none;} }
   .duel-meta{display:flex; justify-content:space-between; align-items:center; gap:8px; font-size:12.5px; color:var(--muted);}
   .duel-meta #duel-secs{font-size:20px; color:var(--ivory); min-width:24px; text-align:left;}
   .duel-topic{flex:1; text-align:center; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;}

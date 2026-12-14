@@ -116,6 +116,7 @@ function renderScreen(){
     case 'bomb-out':      return renderBombOut();
     case 'bomb-end':      return renderBombEnd();
     case 'duel-home':     return renderDuelHome();
+    case 'duel-search':   return renderDuelSearch();
     case 'duel-wait':     return renderDuelWait();
     case 'duel-play':     return renderDuelPlay();
     case 'duel-end':      return renderDuelEnd();
@@ -179,6 +180,7 @@ function renderTopbar(){
     'bomb-out':'القنبلة الموقوتة · انفجار',
     'bomb-end':'القنبلة الموقوتة · النتيجة',
     'duel-home':'مبارزة · أونلاين',
+    'duel-search':'مبارزة · لاعب عشوائي',
     'duel-wait':'مبارزة · الغرفة',
     'duel-play':'مبارزة · اللعب',
     'duel-end':'مبارزة · النتيجة',
@@ -226,7 +228,7 @@ const HUB_GAMES = [
   /* الوحيدة اللي تنلعب على أكثر من موبايل وتحتاج إنترنت. بلا صورة بعد —
      مكانها رسمة سيوف بالـCSS لحد ما تجهز صورتها. */
   { id:'card-duel',   screen:null, open:'duel', art:'⚔️', accent:'gold',
-    title:'مبارزة', desc:'انت وأصدقائك، كل واحد بموبايله — نفس الأسئلة، والأسرع يفوز',
+    title:'مبارزة', desc:'ويّا لاعب عشوائي أو أصدقائك بكود، كل واحد بموبايله — والأسرع يفوز',
     players:'٢-١٠ · أونلاين', badge:'جديد' },
   { id:'card-cat',    screen:null,          img:'img/friends.webp',    accent:'gold',
     title:'لعبة الفئات', desc:'فريقين، كل فريق يختار ٣ فئات، وبكل فئة ٦ أسئلة',
