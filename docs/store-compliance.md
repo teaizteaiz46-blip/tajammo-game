@@ -975,6 +975,33 @@ friends, friend requests and blocks. The support page explains how to
 delete duel results and friends without deleting the account.
 ```
 
+
+⚠️ **خانة Notes بآبل حدها ٤٠٠٠ حرف** (انكشف 2026-12-14 — النص فوق ~٨٠٠٠). فبآبل: النص الكامل فوق
+ينرفع **ملف مرفق** (App Review Information ← Attachment)، وبخانة Notes هذا المختصر (~٣٥٠٠ حرف — يجمع
+الملاحظات القديمة: ATT، الحذف، الفئات والترتيب، الصور، الكوينز + الجديد). بدّل `<B_EMAIL> / <B_PASSWORD>`:
+
+```
+NEW IN 3.3: online duel, random match, saved duel scores, friends. Full step-by-step guide in the attachment.
+
+Playing never requires an account. All six games open from the home screen. Demo account A is in Sign-In Information; demo account B: <B_EMAIL> / <B_PASSWORD>.
+
+DUEL («مبارزة», first card, needs internet). Room: device 1 taps «مبارزة», sets players to 2 with «−» (twice), «افتح غرفة» shows a 4-digit code; device 2 types it under «عندك كود؟» and taps «ادخل». Players appear only as «أنت» and «لاعب ١/٢…» with a preset avatar: no names, no chat, no free text. Scores are saved only for signed-in players (stats only, no coins or prizes). A full-screen ad may appear before a room or a random search, at most once every 3 minutes.
+
+RANDOM MATCH (no account needed): «🎲 العب ويّا لاعب عشوائي» on the Duel screen; «⏱️ وقت كل سؤال» picks 5/10/15/20 s. One device: wait ~20 s, tap «🔍 وسّع البحث لكل الأوقات», wait 10 s, then «🤖 العب ضد الكمبيوتر». Two devices tapping at the same time with the same time are matched. The computer is always labelled «كمبيوتر 🤖», runs only on the device and is never saved («لعبت ضد الكمبيوتر — النتيجة ما تنحسب بإحصائياتك»). The search ticket is random per search, not linked to account or device, stored without IP and expires within seconds.
+
+FRIENDS (Guideline 1.2): after a duel, signed-in players can tap «➕ صداقة». The first time, the app asks to accept the Terms («أوافق وكمّل») and choose a friend name («احفظ الاسم»); account B shows both steps. The friend name is the only name others see; the server rejects offensive words (Arabic incl. Iraqi dialect, English, letter/number tricks), phone numbers, links and social handles. Friends screen: «👥» next to your name. Each request/friend has «قبول»/«رفض», «إزالة», «حظر» (block) and «بلاغ» (report: «اسم مسيء»/«إساءة»/«غير ذلك» + note, optional block). Blocked users: «إلغاء الحظر». Account A already has a friend, so report/block can be tested on one device. Requests only between players of the same duel within 24 h; no search by name, no chat or messaging anywhere. Reports reviewed within 48 h; we can lock a name (shown as «لاعب») or remove the account.
+
+App Tracking Transparency: the prompt appears about one second after launch, before the Google Mobile Ads SDK is initialized.
+
+Account deletion (5.1.1(v)): tap your name at the top > «حذف الحساب» > type حذف > «احذف حسابي». It deletes the account and all data, including duel results, friend name, friends, requests and blocks. Please test deletion with a new account, not the demo accounts.
+
+Other user-generated content (1.2): custom categories («لعبة الفئات» > «تجهيز اللعبة» > «وصلك كود فئة؟»; imported ones under «⭐ فئاتك» with «⚑ بلّغ» on the category and every question, with an option to block the author) and team names on «🏆 الترتيب» (⚑ report + block owner; hidden after multiple reports). All published text is filtered; blocked users can be unblocked from the account screen and the leaderboard.
+
+Photo questions (5.2): photos of well-known people come from Wikimedia Commons under free licenses, with photographer and license under each image. No club logos or trademarks.
+
+Coins (optional): earned by finishing category games or by opting in to a rewarded ad; never bought with money, no monetary value; spent only on cosmetics, 24-hour content packs and publishing categories. All games are free without coins or ads. No in-app purchases or subscriptions; the app is supported by AdMob ads.
+```
+
 بكوكل (App access): نفس فقرات «ONLINE DUEL» و«RANDOM MATCH» و«FRIENDS»، ويا حساب A وB.
 ✅ **(العشوائي) فقرة «RANDOM MATCH» انقارنت ويّا الكود النهائي 2026-12-14** (چانت
 مكتوبة من المواصفات): الزر «🎲 العب ويّا لاعب عشوائي» بشاشة «مبارزة» (أول زر بيها، تحت العنوان)،
