@@ -1564,10 +1564,11 @@ const CANNED_BANK = (() => {
     try { r = await page.evaluate(() => {
       goto('hub'); document.querySelector('#card-duel').click();
       const def = duel.seconds;
-      // الخيارات الأربعة لازم تبين كلها بشاشة موبايل صغير (بلا تمرير ولا قص)
-      const row = document.querySelector('#duel-times'), rr = row.getBoundingClientRect();
-      const fits = row.scrollWidth <= row.clientWidth && [...row.children].every(c => {
-        const b = c.getBoundingClientRect(); return b.left >= rr.left - 0.5 && b.right <= rr.right + 0.5; });
+      // الخيارات الأربعة لازم تبين كلها بشاشة موبايل صغير (بلا تمرير ولا قص) — لغرفة الكود وللعشوائي
+      const fitsRow = sel => { const row = document.querySelector(sel), rr = row.getBoundingClientRect();
+        return row.scrollWidth <= row.clientWidth && [...row.children].every(c => {
+          const b = c.getBoundingClientRect(); return b.left >= rr.left - 0.5 && b.right <= rr.right + 0.5; }); };
+      const fits = fitsRow('#duel-times') && fitsRow('#duel-random-times');
       const chips = [...document.querySelectorAll('#duel-times .setup-chip')].map(b => b.textContent.trim());
       document.querySelector('#duel-times .setup-chip[data-s="5"]').click();
       const picked = { seconds: duel.seconds, label: document.querySelector('#duel-time-n').textContent.trim(),
@@ -1580,7 +1581,7 @@ const CANNED_BANK = (() => {
       return { def, chips, picked, ms5, msJunk, fits,
                clamp: [duelClampSeconds(3), duelClampSeconds('15'), duelClampSeconds(null), duelClampSeconds(20)] };
     }); } finally { await page.setViewportSize(size || { width: 1280, height: 720 }); }
-    if (!r.fits) throw new Error('خيارات الوقت ما تبين كلها بشاشة ٣٦٠');
+    if (!r.fits) throw new Error('خيارات الوقت (غرفة الكود أو العشوائي) ما تبين كلها بشاشة ٣٦٠');
     if (r.def !== 20) throw new Error('الوقت الافتراضي لازم ٢٠: ' + r.def);
     if (r.chips.join('|') !== '٥ ثواني|١٠ ثواني|١٥ ثانية|٢٠ ثانية') throw new Error('خيارات الوقت: ' + r.chips.join('|'));
     if (r.picked.seconds !== 5 || r.picked.label !== '٥ ثواني' || r.picked.on !== '5') throw new Error('اختيار ٥ ثواني: ' + JSON.stringify(r.picked));
@@ -5652,7 +5653,7 @@ const CANNED_BANK = (() => {
     };
   });
 
-  await step('لاعب عشوائي: أول زر بشاشة المبارزة، يدوّر بلا حساب (طلب واحد بالمرة، نفس التذكرة)، والإلغاء أو تبديل الشاشة يطلّعه من الطابور ويوقف', async () => {
+  await step('لاعب عشوائي: أول زر بشاشة المبارزة ووقته تحته (٢٠ افتراضي، منفصل عن غرفة الكود، يبقى بالجلسة)، يدوّر بلا حساب (طلب واحد بالمرة، نفس التذكرة، p_secs = الاختيار، p_flex=false)، والإلغاء أو تبديل الشاشة يطلّعه من الطابور ويوقف', async () => {
     const p = await mkDuelPage();
     try {
       const r = await p.evaluate(async () => {
@@ -5670,10 +5671,14 @@ const CANNED_BANK = (() => {
         const btns = [...document.querySelectorAll('#app button')].filter(b => !b.closest('.topbar'));
         const panels = [...document.querySelectorAll('#app .panel')];
         const panelOf = id => panels.indexOf(document.querySelector(id).closest('.panel'));
+        const onOf = sel => [...document.querySelectorAll(sel + ' .setup-chip.on')].map(b => b.getAttribute('data-s')).join();
         out.home = { first: btns[0] && btns[0].id, label: txt(document.querySelector('#duel-random')),
                      gold: document.querySelector('#duel-random').classList.contains('btn-gold'),
                      note: txt(document.querySelector('.duel-random-note')),
-                     order: [panelOf('#duel-random'), panelOf('#duel-host'), panelOf('#duel-join')] };
+                     order: [panelOf('#duel-random'), panelOf('#duel-host'), panelOf('#duel-join')],
+                     chips: [...document.querySelectorAll('#duel-random-times .setup-chip')].map(b => txt(b)).join('|'),
+                     chipsPanel: panelOf('#duel-random-times'), on: onOf('#duel-random-times'), def: duel.randomSeconds,
+                     timeLabel: txt(document.querySelector('.duel-random-time > span')) };
         document.querySelector('#duel-random').click();
         await until(() => state.screen === 'duel-search' && calls('tajammo_duel_match').length >= 4, 4000, 'البحث يسأل السيرفر');
         out.search = { text: txt(document.querySelector('#app .panel')), secs: !!document.querySelector('#duel-search-secs'),
@@ -5681,6 +5686,8 @@ const CANNED_BANK = (() => {
         const m1 = calls('tajammo_duel_match');
         out.tickets = [...new Set(m1.map(c => c.p_ticket))];
         out.vers = [...new Set(m1.map(c => c.p_ver))];
+        out.secs1 = [...new Set(m1.map(c => c.p_secs))];
+        out.flex1 = [...new Set(m1.map(c => c.p_flex))];
         out.keys = Object.keys(m1[0]).join();
         out.maxInflight = maxInflight;
         document.querySelector('#duel-search-cancel').click();
@@ -5690,16 +5697,26 @@ const CANNED_BANK = (() => {
         const n1 = calls('tajammo_duel_match').length;
         await sleep(500);
         out.extraPolls = calls('tajammo_duel_match').length - n1;
+        /* وقت ١٠ للعشوائي: الملاحظة تتغير، وغرفة الكود تبقى على اختيارها */
+        document.querySelector('#duel-random-times .setup-chip[data-s="10"]').click();
+        out.pick10 = { rs: duel.randomSeconds, seconds: duel.seconds, on: onOf('#duel-random-times'), roomOn: onOf('#duel-times'),
+                       note: txt(document.querySelector('.duel-random-note')) };
         /* بحث ثاني: تذكرة جديدة؛ والطلعة لشاشة ثانية (الرئيسية) تطلّعه من الطابور هم */
         document.querySelector('#duel-random').click();
         await until(() => state.screen === 'duel-search' && calls('tajammo_duel_match').length > n1, 3000, 'البحث الثاني');
         out.t2 = calls('tajammo_duel_match').slice(-1)[0].p_ticket;
+        out.search2 = { secs: [...new Set(calls('tajammo_duel_match').slice(n1).map(c => c.p_secs))], flex: [...new Set(calls('tajammo_duel_match').slice(n1).map(c => c.p_flex))],
+                        info: txt(document.querySelector('.duel-search-info')) };
         goto('hub');
         await sleep(300);
         out.unmatch2 = calls('tajammo_duel_unmatch').filter(c => c.p_ticket === out.t2).length;
         const n2 = calls('tajammo_duel_match').length;
         await sleep(500);
         out.extraPolls2 = calls('tajammo_duel_match').length - n2;
+        /* الاختيار يبقى طول الجلسة (رجعة للمبارزة) */
+        openDuel(); render();
+        out.kept = { rs: duel.randomSeconds, on: onOf('#duel-random-times'), note: txt(document.querySelector('.duel-random-note')) };
+        goto('hub');
         out.user = state.user;
         out.maxInflight = maxInflight;
         return out;
@@ -5710,9 +5727,18 @@ const CANNED_BANK = (() => {
       if (!(h.order[0] >= 0 && h.order[0] < h.order[1] && h.order[1] < h.order[2])) throw new Error('ترتيب اللوحات (عشوائي، افتح غرفة، الكود): ' + h.order.join());
       for (const w of ['أسئلة عامة', '٢٠ ثانية', '١ ضد ١'])
         if (h.note.indexOf(w) === -1) throw new Error('ملاحظة العشوائي بلا «' + w + '»: ' + h.note);
+      if (h.chips !== '٥ ثواني|١٠ ثواني|١٥ ثانية|٢٠ ثانية' || h.on !== '20' || h.def !== 20 || h.chipsPanel !== h.order[0] || h.timeLabel !== '⏱️ وقت كل سؤال')
+        throw new Error('خانات وقت العشوائي: ' + JSON.stringify(h));
+      const p10 = r.pick10;
+      if (p10.rs !== 10 || p10.on !== '10' || p10.seconds !== 20 || p10.roomOn !== '20' || p10.note.indexOf('١٠ ثواني') === -1 || p10.note.indexOf('٢٠') !== -1)
+        throw new Error('اختيار ١٠ للعشوائي: ' + JSON.stringify(p10));
+      if (JSON.stringify(r.secs1) !== '[20]' || JSON.stringify(r.flex1) !== '[false]') throw new Error('p_secs/p_flex بالبحث الأول: ' + JSON.stringify([r.secs1, r.flex1]));
+      if (JSON.stringify(r.search2.secs) !== '[10]' || JSON.stringify(r.search2.flex) !== '[false]' || r.search2.info.indexOf('١٠ ثواني لكل سؤال') === -1)
+        throw new Error('البحث بوقت ١٠: ' + JSON.stringify(r.search2));
+      if (r.kept.rs !== 10 || r.kept.on !== '10' || r.kept.note.indexOf('١٠ ثواني') === -1) throw new Error('وقت العشوائي ما بقى بالجلسة: ' + JSON.stringify(r.kept));
       if (r.search.text.indexOf('...ندوّرلك على لاعب') === -1 || !r.search.secs || r.search.cancel !== 'إلغاء' || r.search.code) throw new Error('شاشة البحث: ' + JSON.stringify(r.search));
       if (r.tickets.length !== 1 || !/^[0-9a-f]{32}$/.test(r.tickets[0])) throw new Error('التذكرة: ' + JSON.stringify(r.tickets));
-      if (JSON.stringify(r.vers) !== '[1]' || r.keys !== 'p_ticket,p_ver') throw new Error('قيم tajammo_duel_match: ' + r.keys + ' / ' + JSON.stringify(r.vers));
+      if (JSON.stringify(r.vers) !== '[1]' || r.keys !== 'p_ticket,p_ver,p_secs,p_flex') throw new Error('قيم tajammo_duel_match: ' + r.keys + ' / ' + JSON.stringify(r.vers));
       if (r.maxInflight !== 1) throw new Error('أكثر من طلب بالمرة: ' + r.maxInflight);
       if (r.afterCancel.screen !== 'duel-home' || r.afterCancel.search) throw new Error('بعد الإلغاء: ' + JSON.stringify(r.afterCancel));
       if (r.unmatch1.length < 1 || r.unmatch1.length > 2 || r.unmatch1.some(c => c.p_ticket !== r.tickets[0] || Object.keys(c).join() !== 'p_ticket'))
@@ -5918,7 +5944,7 @@ const CANNED_BANK = (() => {
     }
   });
 
-  await step('لاعب عشوائي: «🎲 لاعب جديد» بالنهاية يدز bye ويدوّر من جديد — الإعلان بس إذا فاتت المهلة، والبحث يبدي بعد ما ينسد', async () => {
+  await step('لاعب عشوائي: «🎲 لاعب جديد» بالنهاية يدز bye ويدوّر من جديد — بالوقت اللي اختاره (مو وقت اللعبة) ومن «نفس الوقت»، الإعلان بس إذا فاتت المهلة، والبحث يبدي بعد ما ينسد', async () => {
     const p = await mkDuelPage();
     try {
       await stubNativeAd(p, 'manual');
@@ -5927,12 +5953,15 @@ const CANNED_BANK = (() => {
         state.user = null;
         window.__duelPollMs = 60;
         window.__rpcMock = { tajammo_duel_match: () => ok({ status: 'waiting' }), tajammo_duel_unmatch: () => ok({ status: 'cancelled' }) };
+        /* اختار ١٥ للعشوائي بس اللعبة چانت ٥ (وقت الثاني — هو وسّع): البحث الجديد لازم
+           يرجع لاختياره (١٥) ومن أول «نفس الوقت» (p_flex=false) — مو وقت اللعبة ولا التوسيع */
         const end = async () => {
           await __t.fakeEnd({ me: 'guest-me', gid: 'rrrrrrrrrrrrrrrrrrr1',
             players: [{ key: 'host-aa', slot: 1, look: null, acct: false }, { key: 'guest-me', slot: 2, look: null, acct: false }],
             scores: { 'host-aa': 100, 'guest-me': 300 } });
-          duel.random = true; duel.room = room; render();
+          duel.random = true; duel.room = room; duel.randomSeconds = 15; duel.qSeconds = 5; render();
         };
+        const after = n => calls('tajammo_duel_match').slice(n).map(c => c.p_secs + '/' + c.p_flex);
         const out = {};
         /* (١) آخر إعلان دخول قبل أكثر من ٣ دقايق: يطلع على شاشة البحث، والبحث يبدي بعد ما ينسد */
         duelEntryAdAt = Date.now() - DUEL_AD_COOLDOWN_MS - 1000;
@@ -5948,13 +5977,20 @@ const CANNED_BANK = (() => {
                        channel: !!duel.channel, random: duel.random };
         __ad.fire('interstitialAdDismissed');
         await until(() => calls('tajammo_duel_match').length >= 1, 3000, 'البحث بعد الإعلان');
-        out.after = { phase: duel.search && duel.search.phase, screen: state.screen };
+        out.after = { phase: duel.search && duel.search.phase, screen: state.screen, stage: duel.search && duel.search.stage,
+                      secs: duel.search && duel.search.secs, wideAt: duel.search && duel.search.wideAt,
+                      info: txt(document.querySelector('.duel-search-info')) };
+        await sleep(200);                                 // كم طلب بعد — كلهن نفس الشي
+        out.after.calls = after(0);
         /* (٢) خلال المهلة: بلا إعلان، يدوّر على طول */
         await end();
         const n0 = calls('tajammo_duel_match').length;
         document.querySelector('#duel-next').click();
         await until(() => calls('tajammo_duel_match').length > n0, 2000, 'البحث بلا إعلان');
-        out.cool = { show: __ad.show, phase: duel.search && duel.search.phase, bye: window.__sent.filter(m => m.event === 'bye').length };
+        out.cool = { show: __ad.show, phase: duel.search && duel.search.phase, bye: window.__sent.filter(m => m.event === 'bye').length,
+                     stage: duel.search && duel.search.stage, secs: duel.search && duel.search.secs };
+        await sleep(200);
+        out.cool.calls = after(n0);
         duelHome();
         window.Capacitor = undefined; admobReady = false; interstitialPreload = null;
         return out;
@@ -5965,10 +6001,16 @@ const CANNED_BANK = (() => {
       if (d.bye !== 1 || d.channel || d.random) throw new Error('ما طلع من الغرفة القديمة (bye): ' + JSON.stringify(d));
       if (r.after.phase !== 'searching' || r.after.screen !== 'duel-search') throw new Error('بعد الإعلان: ' + JSON.stringify(r.after));
       if (r.cool.show !== 1 || r.cool.phase !== 'searching' || r.cool.bye !== 1) throw new Error('خلال المهلة: ' + JSON.stringify(r.cool));
+      /* بعد لعبة بوقت الثاني (٥): البحث الجديد باختياري (١٥)، من «نفس الوقت»، بلا توسيع */
+      for (const [k, x] of [['بعد الإعلان', r.after], ['خلال المهلة', r.cool]]) {
+        if (x.stage !== 'strict' || x.secs !== 15 || x.calls.length < 2 || x.calls.some(c => c !== '15/false'))
+          throw new Error('«🎲 لاعب جديد» (' + k + ') لازم يدوّر باختياري (١٥) ونفس الوقت بس، مو وقت اللعبة (٥) أو التوسيع: ' + JSON.stringify(x));
+      }
+      if (r.after.wideAt || r.after.info.indexOf('١٥ ثانية لكل سؤال') === -1) throw new Error('شاشة البحث بعد «🎲 لاعب جديد»: ' + JSON.stringify(r.after));
     } finally { await p.close(); }
   });
 
-  await step('ضد الكمبيوتر: إعلان قبل البحث بس، لعبة كاملة بالجهاز بلا نت ولا قناة، «كمبيوتر 🤖» بكل مكان، بلا حفظ ولا صداقة ولا «سجّل حسابك»، جولة ثانية بلا إعلان، و«🎲 دوّر على لاعب»', async () => {
+  await step('ضد الكمبيوتر: إعلان قبل البحث بس، لعبة كاملة بالجهاز بلا نت ولا قناة بالوقت اللي اختاره، «كمبيوتر 🤖» بكل مكان، بلا حفظ ولا صداقة ولا «سجّل حسابك»، جولة ثانية بلا إعلان وبنفس الوقت، «🎲 دوّر على لاعب»، وشطارته (٦٥٪–٨٥٪) وسرعته (١٥٪–٦٠٪ من الوقت، ٠٫٨ ثانية لحد الوقت − ٠٫٣)', async () => {
     const p = await mkDuelPage();
     try {
       await stubNativeAd(p, 'auto');
@@ -5982,10 +6024,13 @@ const CANNED_BANK = (() => {
                              tajammo_record_duel: () => ok({ ok: true, dup: false }), tajammo_duel_members: () => ok([]) };
         const out = {};
         openDuel(); duel.capacity = 7; render();
+        document.querySelector('#duel-random-times .setup-chip[data-s="10"]').click();   // وقت العشوائي (والكمبيوتر)
         document.querySelector('#duel-random').click();
         await until(() => __ad.show === 1, 4000, 'إعلان الدخول قبل البحث');
         out.adDuring = { screen: state.screen, label: txt(document.querySelector('#duel-random')), polls: calls('tajammo_duel_match').length };
         await until(() => duel.search && duel.search.phase === 'none', 5000, '«ما لكينا أحد»');
+        out.noneText = txt(document.querySelector('#app .panel'));
+        out.searchSecs = [...new Set(calls('tajammo_duel_match').map(c => c.p_secs))];
 
         /* الكمبيوتر يبدي، وبعدها النت ينقطع: أي طلب للسيرفر ينحفظ ويفشل */
         const realRpc = sb.rpc;
@@ -5998,7 +6043,8 @@ const CANNED_BANK = (() => {
         document.querySelector('#duel-bot').click();
         sb.rpc = async n => { window.__offline.push(n); throw new Error('Failed to fetch'); };
         out.start = { screen: state.screen, bot: duel.bot, role: duel.role, players: duel.players.map(x => x.key + ':' + x.slot).join(), p: duel.botP,
-                      section: duel.section, q: duel.qSeconds, cap: duel.capacity, ads: __ad.show, adAt: duelEntryAdAt, search: !!duel.search };
+                      section: duel.section, q: duel.qSeconds, cap: duel.capacity, ads: __ad.show, adAt: duelEntryAdAt, search: !!duel.search,
+                      count: txt(document.querySelector('#app .panel')) };
         const recs = [];
         const origRec = duelHostRecord;
         window.duelHostRecord = (i, key, pick, pts) => {
@@ -6033,7 +6079,7 @@ const CANNED_BANK = (() => {
           const round1 = duel.round, gid1 = duel.gid;
           duelEntryAdAt = 0;                               // مهلة الإعلان فايتة هم (شوف فوق)
           document.querySelector('#duel-again').click();
-          out.re = { phase: duel.phase, newRound: duel.round === round1 + 1, newGid: duel.gid !== gid1, ads: __ad.show, adAt: duelEntryAdAt, bot: duel.bot, p: duel.botP };
+          out.re = { phase: duel.phase, newRound: duel.round === round1 + 1, newGid: duel.gid !== gid1, ads: __ad.show, adAt: duelEntryAdAt, bot: duel.bot, p: duel.botP, q: duel.qSeconds };
           await until(() => duel.phase === 'question', 5000, 'أول سؤال بالجولة الثانية');
           duel.qs = duel.qs.slice(0, 2);
           await until(() => state.screen === 'duel-end', 15000, 'نهاية الجولة الثانية');
@@ -6054,19 +6100,34 @@ const CANNED_BANK = (() => {
         document.querySelector('#duel-bot-search').click();
         await until(() => calls('tajammo_duel_match').length > n0, 3000, 'البحث من نهاية الكمبيوتر');
         out.again = { screen: state.screen, bot: duel.bot, phase: duel.search && duel.search.phase, ads: __ad.show,
-                      newTicket: calls('tajammo_duel_match').slice(-1)[0].p_ticket !== lastTicket };
+                      newTicket: calls('tajammo_duel_match').slice(-1)[0].p_ticket !== lastTicket,
+                      stage: duel.search && duel.search.stage, secs: duel.search && duel.search.secs, wideAt: duel.search && duel.search.wideAt };
+        await sleep(200);
+        out.again.calls = calls('tajammo_duel_match').slice(n0).map(c => c.p_secs + '/' + c.p_flex);
         duelHome();
         out.homeAfter = { cap: duel.capacity, bot: duel.bot };
 
         /* اللاعب الحقيقي اللي مفتاحه bot-1 (مو لعبة كمبيوتر) يبقى «لاعب ٢» بوجه عادي */
         out.fakeBot = { label: duelLabel({ key: 'bot-1', slot: 2, look: null }), face: duelPFace({ key: 'bot-1', slot: 2, look: null }, 30).indexOf('🤖') !== -1 };
-        /* تأخير الكمبيوتر الحقيقي (بلا اختصار الاختبار): ٢٥٪–٨٥٪ من وقت السؤال */
+        /* تأخير الكمبيوتر الحقيقي (بلا اختصار الاختبار): ١٥٪–٦٠٪ من وقت السؤال، بس
+           مو أبكر من ٠٫٨ ثانية ودايماً قبل الوقت بـ٠٫٣ — الحدود من الدالة نفسها (r = ٠ و١)،
+           وبعدها ٣٠٠ مرة عشوائي من duelBotPlan (المؤقت ينمسك، ما ننتظره) */
         delete window.__duelBotMs;
-        const delays = [];
+        out.bounds = {};
+        for (const s of [5, 10, 15, 20]) out.bounds[s] = [duelBotDelayMs(s * 1000, 0), duelBotDelayMs(s * 1000, 0.5), duelBotDelayMs(s * 1000, 1)];
+        out.consts = { p: DUEL_BOT_P.slice(), d: DUEL_BOT_DELAY.slice(), min: DUEL_BOT_MIN_MS, edge: DUEL_BOT_EDGE_MS };
+        out.delays = {};
         const origLater = duelLater;
-        window.duelLater = ms => { delays.push(ms); };
-        try { duel.qSeconds = 20; for (let k = 0; k < 300; k++) duelBotPlan(0); } finally { window.duelLater = origLater; }
-        out.delays = { min: Math.min.apply(null, delays), max: Math.max.apply(null, delays), n: delays.length };
+        try {
+          for (const s of [5, 20]) {
+            const delays = [];
+            window.duelLater = ms => { delays.push(ms); };
+            duel.qSeconds = s; for (let k = 0; k < 300; k++) duelBotPlan(0);
+            out.delays[s] = { min: Math.min.apply(null, delays), max: Math.max.apply(null, delays), n: delays.length };
+          }
+        } finally { window.duelLater = origLater; }
+        const ps = []; for (let k = 0; k < 500; k++) ps.push(duelBotRollP());
+        out.ps = { min: Math.min.apply(null, ps), max: Math.max.apply(null, ps) };
         window.Capacitor = undefined; admobReady = false; interstitialPreload = null;
         return out;
       });
@@ -6074,8 +6135,10 @@ const CANNED_BANK = (() => {
       const s = r.start;
       if (s.screen !== 'duel-play' || !s.bot || s.role !== 'host' || s.search) throw new Error('بداية الكمبيوتر: ' + JSON.stringify(s));
       if (!/^host-[a-z0-9]+:1,bot-1:2$/.test(s.players)) throw new Error('اللاعبين: ' + s.players);
-      if (!(s.p >= 0.5 && s.p <= 0.75)) throw new Error('احتمال الكمبيوتر: ' + s.p);
-      if (s.section !== 'general' || s.q !== 20 || s.cap !== 2) throw new Error('إعدادات لعبة الكمبيوتر: ' + JSON.stringify(s));
+      if (!(s.p >= 0.65 && s.p <= 0.85)) throw new Error('احتمال الكمبيوتر: ' + s.p);
+      if (s.section !== 'general' || s.q !== 10 || s.cap !== 2 || s.count.indexOf('١٠ ثواني لكل سؤال') === -1 || s.count.indexOf('ضد الكمبيوتر') === -1)
+        throw new Error('إعدادات لعبة الكمبيوتر (لازم بالوقت اللي اختاره): ' + JSON.stringify(s));
+      if (JSON.stringify(r.searchSecs) !== '[10]' || r.noneText.indexOf('١٠ ثواني لكل سؤال') === -1) throw new Error('البحث و«ما لكينا أحد» بوقت ١٠: ' + JSON.stringify([r.searchSecs, r.noneText]));
       if (s.ads !== 1 || s.adAt !== 0) throw new Error('إعلان قبل لعبة الكمبيوتر (والمهلة فايتة): ' + JSON.stringify([s.ads, s.adAt]));
       if (r.end.ads !== 1 || r.end.adAt !== 0) throw new Error('إعلان بلعبة الكمبيوتر: ' + JSON.stringify([r.end.ads, r.end.adAt]));
       if (r.q.strip.indexOf('كمبيوتر 🤖') === -1 || r.q.strip.indexOf('لاعب ٢') !== -1 || !r.q.botFace) throw new Error('شريط الترتيب: ' + r.q.strip);
@@ -6095,13 +6158,23 @@ const CANNED_BANK = (() => {
       if (e.scores['bot-1'] !== e.recs.reduce((a, x) => a + x.pts, 0)) throw new Error('مجموع الكمبيوتر: ' + JSON.stringify(e.scores));
       if (Object.keys(e.scores).length !== 2) throw new Error('النقاط: ' + JSON.stringify(e.scores));
       if (r.guestEnd.signin || r.guestEnd.rec || r.guestEnd.pending || !r.guestEnd.note) throw new Error('الكمبيوتر بلا حساب: ' + JSON.stringify(r.guestEnd));
-      if (!r.re.newRound || !r.re.newGid || r.re.ads !== 1 || r.re.adAt !== 0 || !r.re.bot || !(r.re.p >= 0.5 && r.re.p <= 0.75) || r.re.phase !== 'countdown') throw new Error('جولة ثانية ضد الكمبيوتر: ' + JSON.stringify(r.re));
+      if (!r.re.newRound || !r.re.newGid || r.re.ads !== 1 || r.re.adAt !== 0 || !r.re.bot || !(r.re.p >= 0.65 && r.re.p <= 0.85) || r.re.phase !== 'countdown' || r.re.q !== 10) throw new Error('جولة ثانية ضد الكمبيوتر: ' + JSON.stringify(r.re));
       if (r.re2.ads !== 1 || r.re2.adAt !== 0) throw new Error('إعلان بالجولة الثانية ضد الكمبيوتر: ' + JSON.stringify([r.re2.ads, r.re2.adAt]));
       if (r.re2.recCalls || r.re2.offline || r.re2.recs !== 2 || JSON.stringify(r.re2.rows.slice().sort()) !== JSON.stringify(['أنت', 'كمبيوتر 🤖'].sort())) throw new Error('نهاية الجولة الثانية: ' + JSON.stringify(r.re2));
       if (r.again.screen !== 'duel-search' || r.again.bot || r.again.phase !== 'searching' || r.again.ads !== 1 || !r.again.newTicket) throw new Error('«🎲 دوّر على لاعب»: ' + JSON.stringify(r.again));
+      if (r.again.stage !== 'strict' || r.again.secs !== 10 || r.again.wideAt || r.again.calls.length < 2 || r.again.calls.some(c => c !== '10/false'))
+        throw new Error('«🎲 دوّر على لاعب» لازم يدوّر بالوقت اللي اختاره (١٠) ونفس الوقت بس (p_flex=false): ' + JSON.stringify(r.again));
       if (r.homeAfter.cap !== 7 || r.homeAfter.bot) throw new Error('بعد الكمبيوتر: ' + JSON.stringify(r.homeAfter));
       if (r.fakeBot.label !== 'لاعب ٢' || r.fakeBot.face) throw new Error('لاعب حقيقي مفتاحه bot-1 طلع كمبيوتر: ' + JSON.stringify(r.fakeBot));
-      if (r.delays.n !== 300 || r.delays.min < 5000 || r.delays.max > 17000 || r.delays.max - r.delays.min < 8000) throw new Error('تأخير الكمبيوتر: ' + JSON.stringify(r.delays));
+      const c = r.consts;
+      if (JSON.stringify(c) !== JSON.stringify({ p: [0.65, 0.85], d: [0.15, 0.6], min: 800, edge: 300 })) throw new Error('ثوابت الكمبيوتر: ' + JSON.stringify(c));
+      const want = { 5: [800, 1875, 3000], 10: [1500, 3750, 6000], 15: [2250, 5625, 9000], 20: [3000, 7500, 12000] };
+      if (JSON.stringify(r.bounds) !== JSON.stringify(want)) throw new Error('حدود تأخير الكمبيوتر: ' + JSON.stringify(r.bounds));
+      for (const [sec, lo, hi] of [[5, 800, 3000], [20, 3000, 12000]]) {
+        const d = r.delays[sec];
+        if (d.n !== 300 || d.min < lo || d.max > hi || d.max > sec * 1000 - 300 || d.max - d.min < (hi - lo) / 2) throw new Error('تأخير الكمبيوتر (' + sec + ' ثانية): ' + JSON.stringify(d));
+      }
+      if (!(r.ps.min >= 0.65 && r.ps.max <= 0.85 && r.ps.max - r.ps.min > 0.1)) throw new Error('شطارة الكمبيوتر: ' + JSON.stringify(r.ps));
     } finally { await p.close(); }
   });
   /* busy والغرف اللي ما زبطت ما يمنعون الكمبيوتر (قرار صاحب التطبيق ٢): واحد
@@ -6280,6 +6353,389 @@ const CANNED_BANK = (() => {
       if (!e.inflight || e.unmatchNow !== 0) throw new Error('خلص الوقت: طلّعنا من الطابور والطلب بالطريق: ' + JSON.stringify(e));
       if (e.unmatch !== 1 || JSON.stringify(e.seq) !== JSON.stringify(['match', 'back', 'unmatch'])) throw new Error('خلص الوقت: الطلعة بعد الطلب، مرة وحدة: ' + JSON.stringify(e));
       if (r.late.room !== R_ROOM6 || r.late.unmatch !== 0) throw new Error('«انطابقت» متأخرة بعد خلصة الوقت: ' + JSON.stringify(r.late));
+    } finally { await p.close(); }
+  });
+
+  /* وسّع البحث (قرار صاحب التطبيق 2026-12-14): أول ٢٠ ثانية بس اللي اختاروا نفس
+     الوقت؛ بعدها نفس الشاشة ويّا «🔍 وسّع البحث لكل الأوقات» (والبحث بنفس الوقت
+     يكمل)؛ الضغط = ١٠ ثواني بكل الأوقات (p_flex) من لحظة الضغط؛ بلا ضغط «ما لكينا
+     أحد» بعد ١٠ ثواني (٣٠ كلها مثل قبل). المهل مقصّرة: نفس الوقت ٩٠٠، التوسيع ٢٠٠٠ */
+  await step('لاعب عشوائي: أول ٢٠ ثانية نفس الوقت بس (p_flex=false)، بعدها «🔍 وسّع البحث» والبحث بنفس الوقت يكمل؛ الضغط يدوّر بكل الأوقات (p_flex=true، على طول، طلب واحد بالمرة) ١٠ ثواني وبعدها «ما لكينا أحد»؛ بلا ضغط «ما لكينا أحد» بعد ١٠ ثواني؛ «كمّل دوّر» يرجع لنفس الوقت؛ الكمبيوتر والإلغاء من الخيار، والإلغاء وهو يدوّر بكل الأوقات', async () => {
+    const p = await mkDuelPage();
+    try {
+      const r = await p.evaluate(async () => {
+        const { until, sleep, ok, calls, txt } = __t;
+        state.user = null;
+        window.__duelPollMs = 300; window.__duelStrictMs = 900; window.__duelWideMs = 2000;
+        let inflight = 0, maxInflight = 0, slow = 0;
+        const log = [];
+        window.__rpcCalls = [];
+        window.__rpcMock = {
+          tajammo_duel_match: async q => {
+            inflight++; maxInflight = Math.max(maxInflight, inflight);
+            log.push({ ev: 'match', t: Date.now(), ticket: q.p_ticket, flex: q.p_flex, secs: q.p_secs });
+            if (slow) await sleep(slow);
+            inflight--;
+            log.push({ ev: 'back', t: Date.now(), ticket: q.p_ticket });
+            return ok({ status: 'waiting' });
+          },
+          tajammo_duel_unmatch: q => { log.push({ ev: 'unmatch', t: Date.now(), ticket: q.p_ticket }); return ok({ status: 'cancelled' }); }
+        };
+        const of = tk => log.filter(x => x.ticket === tk);
+        const matches = tk => of(tk).filter(x => x.ev === 'match');
+        const unmatches = tk => of(tk).filter(x => x.ev === 'unmatch').length;
+        const out = {};
+        openDuel(); render();
+        document.querySelector('#duel-random-times .setup-chip[data-s="15"]').click();
+        /* (١) نفس الوقت بس */
+        const t0 = Date.now();
+        document.querySelector('#duel-random').click();
+        await until(() => duel.search && duel.search.phase === 'searching' && calls('tajammo_duel_match').length >= 2, 3000, 'البحث');
+        const tk = duel.search.ticket;
+        out.strict = { stage: duel.search.stage, text: txt(document.querySelector('#app .panel')), widen: !!document.querySelector('#duel-widen'),
+                       bot: !!document.querySelector('#duel-bot'), cancel: txt(document.querySelector('#duel-search-cancel')) };
+        /* (٢) خلص وقت «نفس الوقت»: الخيار يطلع على نفس الشاشة، والبحث بنفس الوقت يكمل */
+        await until(() => duel.search && duel.search.stage === 'offer', 3000, 'خيار «وسّع»');
+        out.offerMs = Date.now() - t0;
+        const nOffer = matches(tk).length;
+        out.offer = { phase: duel.search.phase, text: txt(document.querySelector('#app .panel')), title: txt(document.querySelector('.duel-widen-title')),
+                      widen: txt(document.querySelector('#duel-widen')), widenGold: document.querySelector('#duel-widen').classList.contains('btn-gold'),
+                      bot: txt(document.querySelector('#duel-bot')), cancel: txt(document.querySelector('#duel-search-cancel')),
+                      secs: !!document.querySelector('#duel-search-secs'), unmatch: unmatches(tk) };
+        await sleep(500);
+        out.offer.more = matches(tk).length - nOffer;
+        out.offer.stage = duel.search && duel.search.stage;
+        /* (٣) «وسّع» وطلب بالطريق: ما ينبعث ثاني وياه؛ أول ما يرجع، الجاي بكل الأوقات على طول */
+        slow = 200;
+        await until(() => inflight === 1, 2000, 'طلب بالطريق');
+        const tClick = Date.now();
+        document.querySelector('#duel-widen').click();
+        out.strictFlex = [...new Set(matches(tk).filter(x => x.t <= tClick).map(x => x.flex))];
+        out.wide = { stage: duel.search.stage, wideAt: duel.search.wideAt >= tClick, text: txt(document.querySelector('#app .panel')),
+                     widen: !!document.querySelector('#duel-widen'), bot: !!document.querySelector('#duel-bot'),
+                     cancel: txt(document.querySelector('#duel-search-cancel')), counter: txt(document.querySelector('#duel-search-secs')),
+                     ticket: duel.search.ticket === tk, inflight };
+        await until(() => matches(tk).some(x => x.flex === true), 2000, 'طلب بكل الأوقات');
+        slow = 0;
+        const firstFlex = matches(tk).find(x => x.flex === true);
+        const backBefore = of(tk).filter(x => x.ev === 'back' && x.t <= firstFlex.t).slice(-1)[0];
+        out.wide.kickGap = firstFlex.t - backBefore.t;
+        /* (٤) بكل الأوقات ١٠ ثواني من الضغطة، وبعدها «ما لكينا أحد» (طلعة وحدة من الطابور) */
+        await until(() => duel.search && duel.search.phase === 'none', 4000, '«ما لكينا أحد» بعد التوسيع');
+        out.wideMs = Date.now() - tClick;
+        out.wideNone = { text: txt(document.querySelector('#app .panel')), bot: txt(document.querySelector('#duel-bot')), more: txt(document.querySelector('#duel-search-more')),
+                         back: txt(document.querySelector('#duel-search-back')), unmatch: unmatches(tk),
+                         flexAfter: [...new Set(matches(tk).filter(x => x.t > tClick).map(x => x.flex))], secs: [...new Set(matches(tk).map(x => x.secs))], maxInflight };
+        /* (٥) «كمّل دوّر»: تذكرة جديدة ونرجع لنفس الوقت. بلا ضغط: «ما لكينا أحد» بعد نفس الوقت + ١٠ */
+        const t1 = Date.now();
+        document.querySelector('#duel-search-more').click();
+        const tk2 = duel.search.ticket;
+        out.more = { stage: duel.search.stage, fresh: duel.search.startedAt >= t1, newTicket: tk2 !== tk, wideAt: duel.search.wideAt,
+                     widen: !!document.querySelector('#duel-widen') };
+        await until(() => duel.search && duel.search.stage === 'offer', 3000, 'الخيار بالبحث الثاني');
+        await until(() => duel.search && duel.search.phase === 'none', 4000, '«ما لكينا أحد» بلا توسيع');
+        out.noTap = { ms: Date.now() - t1, stage: duel.search.stage, flex: [...new Set(matches(tk2).map(x => x.flex))], secs: [...new Set(matches(tk2).map(x => x.secs))],
+                      unmatch: unmatches(tk2), text: txt(document.querySelector('#app .panel')) };
+        const n2 = calls('tajammo_duel_match').length;
+        await sleep(400);
+        out.noTap.extra = calls('tajammo_duel_match').length - n2;
+        /* (٦) من الخيار: «🤖 العب ضد الكمبيوتر» (بالوقت اللي اختاره) و«إلغاء» — الاثنين يطلّعونا من الطابور */
+        document.querySelector('#duel-search-more').click();
+        const tk3 = duel.search.ticket;
+        await until(() => duel.search && duel.search.stage === 'offer', 3000, 'الخيار');
+        document.querySelector('#duel-bot').click();
+        await sleep(150);
+        out.offerBot = { screen: state.screen, bot: duel.bot, q: duel.qSeconds, search: !!duel.search, unmatch: unmatches(tk3) };
+        duelHome();
+        document.querySelector('#duel-random').click();
+        await until(() => duel.search && duel.search.stage === 'offer', 3000, 'الخيار');
+        const tk4 = duel.search.ticket;
+        document.querySelector('#duel-search-cancel').click();
+        await sleep(150);
+        out.offerCancel = { screen: state.screen, search: !!duel.search, unmatch: unmatches(tk4) };
+        const n4 = calls('tajammo_duel_match').length;
+        await sleep(400);
+        out.offerCancel.extra = calls('tajammo_duel_match').length - n4;
+        /* (٧) «إلغاء» وهو يدوّر بكل الأوقات (بعد «وسّع»): طلعة وحدة من الطابور، وبعدها ولا طلب */
+        document.querySelector('#duel-random').click();
+        await until(() => duel.search && duel.search.stage === 'offer', 3000, 'الخيار');
+        const tk5 = duel.search.ticket;
+        document.querySelector('#duel-widen').click();
+        await until(() => matches(tk5).some(x => x.flex === true) && !inflight, 2000, 'يدوّر بكل الأوقات');
+        out.wideCancel = { stage: duel.search.stage, cancel: txt(document.querySelector('#duel-search-cancel')) };
+        document.querySelector('#duel-search-cancel').click();
+        await sleep(150);
+        Object.assign(out.wideCancel, { screen: state.screen, search: !!duel.search, unmatch: unmatches(tk5), home: !!document.querySelector('#duel-random') });
+        const n5 = calls('tajammo_duel_match').length;
+        await sleep(700);                                  // وقت أكثر من طلبين (كل ٣٠٠)
+        out.wideCancel.extra = calls('tajammo_duel_match').length - n5;
+        out.wideCancel.unmatchLater = unmatches(tk5);
+        out.wideCancel.screenLater = state.screen;
+        return out;
+      });
+      const st = r.strict;
+      if (st.stage !== 'strict' || st.text.indexOf('...ندوّرلك على لاعب') === -1 || st.text.indexOf('١٥ ثانية لكل سؤال') === -1 || st.widen || st.bot || st.cancel !== 'إلغاء')
+        throw new Error('أول البحث (نفس الوقت): ' + JSON.stringify(st));
+      if (!(r.offerMs >= 850 && r.offerMs < 1800)) throw new Error('الخيار طلع بوقت غلط (لازم بعد نفس الوقت ٩٠٠): ' + r.offerMs);
+      const o = r.offer;
+      if (o.phase !== 'searching' || o.stage !== 'offer' || o.title !== 'ما لكينا أحد اختار ١٥ ثانية هسه' || o.widen !== '🔍 وسّع البحث لكل الأوقات' || !o.widenGold ||
+          o.bot !== '🤖 العب ضد الكمبيوتر' || o.cancel !== 'إلغاء' || !o.secs || o.unmatch || o.text.indexOf('...ندوّرلك على لاعب') === -1)
+        throw new Error('شاشة «وسّع البحث»: ' + JSON.stringify(o));
+      if (o.more < 1) throw new Error('البحث بنفس الوقت وكف لمن طلع الخيار: ' + JSON.stringify(o));
+      if (JSON.stringify(r.strictFlex) !== '[false]') throw new Error('قبل «وسّع» لازم p_flex=false بس: ' + JSON.stringify(r.strictFlex));
+      const w = r.wide;
+      if (w.stage !== 'wide' || !w.wideAt || w.text.indexOf('...ندوّر بكل الأوقات') === -1 || w.text.indexOf('الوقت يتحدد لمن نلكى لاعب') === -1 ||
+          w.widen || w.bot || w.cancel !== 'إلغاء' || w.counter !== '٠' || !w.ticket || w.inflight !== 1)
+        throw new Error('بعد «وسّع»: ' + JSON.stringify(w));
+      if (!(w.kickGap >= 0 && w.kickGap < 150)) throw new Error('الطلب بكل الأوقات ما انبعث على طول بعد ما رجع اللي بالطريق: ' + w.kickGap);
+      if (!(r.wideMs >= 1900 && r.wideMs < 3200)) throw new Error('التوسيع لازم ١٠ ثواني (هنا ٢٠٠٠) من الضغطة: ' + r.wideMs);
+      const wn = r.wideNone;
+      if (wn.text.indexOf('ما لكينا أحد يلعب هسه') === -1 || wn.bot !== '🤖 العب ضد الكمبيوتر' || wn.more !== 'كمّل دوّر' || wn.back !== 'رجوع' || wn.unmatch !== 1 ||
+          JSON.stringify(wn.flexAfter) !== '[true]' || JSON.stringify(wn.secs) !== '[15]' || wn.maxInflight !== 1)
+        throw new Error('«ما لكينا أحد» بعد التوسيع: ' + JSON.stringify(wn));
+      if (r.more.stage !== 'strict' || !r.more.fresh || !r.more.newTicket || r.more.wideAt || r.more.widen) throw new Error('«كمّل دوّر» لازم يرجع لنفس الوقت: ' + JSON.stringify(r.more));
+      const nt = r.noTap;
+      if (!(nt.ms >= 2800 && nt.ms < 4200) || nt.stage !== 'offer' || JSON.stringify(nt.flex) !== '[false]' || JSON.stringify(nt.secs) !== '[15]' || nt.unmatch !== 1 ||
+          nt.text.indexOf('ما لكينا أحد يلعب هسه') === -1 || nt.extra)
+        throw new Error('بلا ضغط لازم «ما لكينا أحد» بعد نفس الوقت + ١٠: ' + JSON.stringify(nt));
+      const ob = r.offerBot;
+      if (ob.screen !== 'duel-play' || !ob.bot || ob.q !== 15 || ob.search || ob.unmatch !== 1) throw new Error('الكمبيوتر من خيار «وسّع»: ' + JSON.stringify(ob));
+      const oc = r.offerCancel;
+      if (oc.screen !== 'duel-home' || oc.search || oc.unmatch !== 1 || oc.extra) throw new Error('«إلغاء» من خيار «وسّع»: ' + JSON.stringify(oc));
+      const wc = r.wideCancel;
+      if (wc.stage !== 'wide' || wc.cancel !== 'إلغاء' || wc.screen !== 'duel-home' || !wc.home || wc.search || wc.unmatch !== 1 || wc.extra ||
+          wc.unmatchLater !== 1 || wc.screenLater !== 'duel-home')
+        throw new Error('«إلغاء» وهو يدوّر بكل الأوقات: ' + JSON.stringify(wc));
+    } finally { await p.close(); }
+  });
+
+  /* خلص الوقت (بلا «وسّع») والطلبات بطيئة (نت بطيء): الشاشة تتحدّث على طول — زر
+     «وسّع» (والكمبيوتر) ما يبقى ظاهر وهو ما يشتغل، والعداد ما يبقى واكف كأنه بعده
+     يدوّر، لحد ما ترجع الطلبات. المهل مقصّرة: نفس الوقت ٣٠٠، والباقي ٤٠٠ */
+  await step('لاعب عشوائي: خلص الوقت والطلبات بطيئة ← «...لحظة» على طول بلا «وسّع» ولا الكمبيوتر ولا عداد (بس «إلغاء»)، وبعدها «ما لكينا أحد»؛ و«إلغاء» هنا يرجّع للبداية بطلعة وحدة بعد ما يرجع الطلب', async () => {
+    const p = await mkDuelPage();
+    try {
+      const r = await p.evaluate(async () => {
+        const { until, sleep, ok, calls, txt } = __t;
+        state.user = null;
+        window.__duelPollMs = 100; window.__duelStrictMs = 300; window.__duelWideMs = 400;
+        let slowUnmatch = 0, hold = false, release = null;
+        const log = [];
+        window.__rpcCalls = [];
+        window.__rpcMock = {
+          tajammo_duel_match: async q => {
+            log.push('match:' + q.p_ticket);
+            if (hold) await new Promise(res => { release = res; });
+            log.push('back:' + q.p_ticket);
+            return ok({ status: 'waiting' });
+          },
+          tajammo_duel_unmatch: async q => { log.push('unmatch:' + q.p_ticket); if (slowUnmatch) await sleep(slowUnmatch); return ok({ status: 'cancelled' }); }
+        };
+        const unmatches = tk => log.filter(x => x === 'unmatch:' + tk).length;
+        const view = () => ({ phase: duel.search && duel.search.phase, screen: state.screen,
+                              title: txt(document.querySelector('#app .panel .section-title')),
+                              widen: !!document.querySelector('#duel-widen'), bot: !!document.querySelector('#duel-bot'),
+                              counter: !!document.querySelector('#duel-search-secs'), roll: !!document.querySelector('.duel-search-icon.roll'),
+                              cancel: txt(document.querySelector('#duel-search-cancel')) });
+        const out = {};
+        openDuel(); render();
+        /* (١) الطلعة من الطابور بطيئة (٨٠٠): من لحظة ما يخلص الوقت لحد ما ترجع */
+        slowUnmatch = 800;
+        document.querySelector('#duel-random').click();
+        await until(() => duel.search && duel.search.stage === 'offer', 3000, 'الخيار');
+        out.offer = view();
+        await until(() => duel.search && duel.search.phase === 'ending', 3000, 'خلص الوقت');
+        out.ending = view();
+        await sleep(300);
+        out.still = view();
+        await until(() => duel.search && duel.search.phase === 'none', 3000, '«ما لكينا أحد»');
+        out.none = view();
+        duelHome();
+        /* (٢) طلب «انطابقت؟» عالق وقت ما يخلص الوقت: نفس الشي، والطلعة تنتظره. «إلغاء»
+           هنا يرجّع للبداية، والطلعة مرة وحدة بس بعد ما يرجع الطلب (ولا «ما لكينا أحد» بعدها) */
+        slowUnmatch = 0;
+        document.querySelector('#duel-random').click();
+        await until(() => duel.search && duel.search.stage === 'offer', 3000, 'الخيار');
+        const tk = duel.search.ticket;
+        hold = true; release = null;
+        await until(() => release && duel.search && duel.search.inflight, 2000, 'طلب عالق');
+        await until(() => duel.search && duel.search.phase === 'ending', 3000, 'خلص الوقت والطلب عالق');
+        out.stuck = Object.assign(view(), { unmatch: unmatches(tk) });
+        document.querySelector('#duel-search-cancel').click();
+        out.stuckCancel = { screen: state.screen, search: !!duel.search, unmatch: unmatches(tk) };
+        const n0 = calls('tajammo_duel_match').length;
+        hold = false; release();
+        await sleep(400);
+        Object.assign(out.stuckCancel, { unmatchLater: unmatches(tk), screenLater: state.screen, extra: calls('tajammo_duel_match').length - n0,
+                                         none: !!document.querySelector('#duel-search-more') });
+        return out;
+      });
+      const o = r.offer;
+      if (o.phase !== 'searching' || !o.widen || !o.bot || !o.counter) throw new Error('شاشة الخيار قبل نهاية الوقت: ' + JSON.stringify(o));
+      for (const [k, v] of [['أول ما يخلص', r.ending], ['بعد ٣٠٠', r.still], ['والطلب عالق', r.stuck]]) {
+        if (v.phase !== 'ending' || v.screen !== 'duel-search' || v.title !== '...لحظة' || v.widen || v.bot || v.counter || v.roll || v.cancel !== 'إلغاء')
+          throw new Error('خلص الوقت (' + k + ') والشاشة بعدها تبين «وسّع»/الكمبيوتر/العداد: ' + JSON.stringify(v));
+      }
+      if (r.stuck.unmatch !== 0) throw new Error('الطلعة قبل ما يرجع الطلب العالق: ' + JSON.stringify(r.stuck));
+      if (r.none.phase !== 'none' || r.none.title !== 'ما لكينا أحد يلعب هسه' || !r.none.bot) throw new Error('«ما لكينا أحد» بعد الطلعة البطيئة: ' + JSON.stringify(r.none));
+      const c = r.stuckCancel;
+      if (c.screen !== 'duel-home' || c.search || c.unmatch !== 0 || c.unmatchLater !== 1 || c.screenLater !== 'duel-home' || c.extra || c.none)
+        throw new Error('«إلغاء» بعد ما خلص الوقت والطلب عالق: ' + JSON.stringify(c));
+    } finally { await p.close(); }
+  });
+
+  /* وقت اللعبة من السيرفر (secs) لمن يختلف عن اختياري (واحد منّا وسّع): صاحب الغرفة
+     يفتح الغرفة بيه ويدزه بالبداية، والضيف ياخذه من البداية (حتى لو رده من السيرفر
+     غلط) — وكل شاشة من «لكينالك لاعب!» وطالع تبين الوقت الحقيقي. واختياري يبقى.
+     والغرفة اللي ما زبطت بعد «وسّع» ترجع تدوّر بكل الأوقات بنفس وقت التوسيع */
+  await step('لاعب عشوائي: «انطابقت» بوقت غير اختياري (secs) ← «لكينالك لاعب! ⏱️ ...» والغرفة والبداية والعد بوقت السيرفر، والضيف ياخذه من البداية؛ والغرفة اللي ما زبطت بعد «وسّع» ترجع تدوّر بكل الأوقات بنفس وقته', async () => {
+    const R_ROOM7 = '77777777777777777777777777777777', R_ROOM8 = '88888888888888888888888888888888';
+    const p = await mkDuelPage();
+    try {
+      await spyChannels(p);
+      const r = await p.evaluate(async room => {
+        const { until, ok, calls, txt } = __t;
+        state.user = null;
+        window.__duelPollMs = 60; window.__duelStrictMs = 300; window.__duelWideMs = 3000; window.__duelRandomWaitMs = 500;
+        let mode = 'waiting';
+        window.__rpcCalls = [];
+        window.__rpcMock = {
+          tajammo_duel_match: q => (mode === 'matched' && q.p_flex) ? ok({ status: 'matched', room, role: 'host', secs: 5 }) : ok({ status: 'waiting' }),
+          tajammo_duel_unmatch: () => ok({ status: 'cancelled' })
+        };
+        const out = {};
+        openDuel(); render();
+        document.querySelector('#duel-random-times .setup-chip[data-s="15"]').click();
+        document.querySelector('#duel-random').click();
+        await until(() => duel.search && duel.search.stage === 'offer', 3000, 'الخيار');
+        const s1 = duel.search;
+        mode = 'matched';
+        document.querySelector('#duel-widen').click();
+        await until(() => state.screen === 'duel-wait' && duel.random && document.querySelector('#duel-random-secs'), 2000, 'الغرفة');
+        out.wait = { q: duel.qSeconds, role: duel.role, secs: txt(document.querySelector('#duel-random-secs')), text: txt(document.querySelector('#app .panel')),
+                     rs: duel.randomSeconds, budget: Object.assign({}, duel.randomBudget), s1: { since: s1.startedAt, wideAt: s1.wideAt } };
+        mode = 'waiting';
+        /* الثاني ما وصل: نرجع ندوّر — بكل الأوقات، بنفس لحظة «وسّع» (مو ١٠ ثواني جديدة) */
+        await until(() => state.screen === 'duel-search' && duel.search && duel.search.phase === 'searching', 3000, 'يرجع يدوّر');
+        const s2 = duel.search;
+        out.back = { stage: s2.stage, wideAt: s2.wideAt === s1.wideAt, since: s2.startedAt === s1.startedAt, lost: s2.lost, newTicket: s2.ticket !== s1.ticket,
+                     note: txt(document.querySelector('.duel-search-note')), text: txt(document.querySelector('#app .panel')), widen: !!document.querySelector('#duel-widen') };
+        await until(() => calls('tajammo_duel_match').some(c => c.p_ticket === s2.ticket), 2000, 'يسأل بالتذكرة الجديدة');
+        await until(() => duel.search && duel.search.phase === 'none', 4000, '«ما لكينا أحد»');
+        out.back.flex = [...new Set(calls('tajammo_duel_match').filter(c => c.p_ticket === s2.ticket).map(c => c.p_flex))];
+        out.none = { ms: Date.now() - s1.wideAt, note: txt(document.querySelector('.duel-search-note')), rs: duel.randomSeconds };
+        duelHome();
+        out.home = txt(document.querySelector('.duel-random-note'));
+        return out;
+      }, R_ROOM7);
+      const w = r.wait;
+      if (w.q !== 5 || w.role !== 'host' || w.secs !== '⏱️ ٥ ثواني لكل سؤال (وقت اللاعب الثاني)' || w.text.indexOf('لكينالك لاعب!') === -1 || w.rs !== 15)
+        throw new Error('«لكينالك لاعب!» بوقت السيرفر: ' + JSON.stringify(w));
+      if (w.budget.since !== w.s1.since || w.budget.wideAt !== w.s1.wideAt || !w.budget.wideAt) throw new Error('وقت البحث ما مشى ويّا الغرفة: ' + JSON.stringify(w));
+      const b = r.back;
+      if (b.stage !== 'wide' || !b.wideAt || !b.since || b.lost !== 1 || !b.newTicket || b.note.indexOf('اللاعب الثاني ما وصل') === -1 ||
+          b.text.indexOf('...ندوّر بكل الأوقات') === -1 || b.widen || JSON.stringify(b.flex) !== '[true]')
+        throw new Error('بعد غرفة ما زبطت (بعد «وسّع»): ' + JSON.stringify(b));
+      if (!(r.none.ms >= 2900 && r.none.ms < 4200) || r.none.note !== 'اللاعب الثاني ما وصل' || r.none.rs !== 15) throw new Error('نهاية التوسيع بعد الغرفة: ' + JSON.stringify(r.none));
+      if (r.home.indexOf('١٥ ثانية') === -1) throw new Error('اختياري تغيّر: ' + r.home);
+    } finally { await p.close(); }
+
+    /* صفحتين: صاحب الغرفة اختار ٢٠ والسيرفر كال ١٠؛ الضيف اختار ١٥ ورده بلا وقت صالح */
+    const host = await mkDuelPage(), guest = await mkDuelPage();
+    try {
+      for (const pg of [host, guest]) await spyChannels(pg);
+      const setup = (pg, role, secs, pick) => pg.evaluate(({ room, role, secs, pick }) => {
+        const { ok } = __t;
+        state.user = null;
+        window.__rpcCalls = [];
+        window.__rpcMock = {
+          tajammo_duel_match: () => ok({ status: 'matched', room, role, secs }),
+          tajammo_duel_unmatch: () => ok({ status: 'cancelled' })
+        };
+        window.__secsSeen = []; window.__countText = '';
+        window.__watch = setInterval(() => {
+          const n = document.querySelector('#duel-random-secs');
+          if (n) { const t = __t.txt(n); if (window.__secsSeen.indexOf(t) === -1) window.__secsSeen.push(t); }
+          const c = document.querySelector('#duel-count');
+          if (c && !window.__countText) window.__countText = __t.txt(c.closest('.panel'));
+        }, 10);
+        openDuel(); render();
+        if (pick) document.querySelector('#duel-random-times .setup-chip[data-s="' + pick + '"]').click();
+      }, { room: R_ROOM8, role, secs, pick });
+      await setup(host, 'host', 10, 0);
+      await setup(guest, 'guest', 'x', 15);
+      await guest.evaluate(() => document.querySelector('#duel-random').click());
+      await guest.waitForFunction(() => duel.random && duel.role === 'guest' && duel.channel && duel.phase === 'connecting', null, { timeout: 5000 });
+      const gWait = await guest.evaluate(() => ({ q: duel.qSeconds, secs: __t.txt(document.querySelector('#duel-random-secs')) }));
+      await host.evaluate(() => document.querySelector('#duel-random').click());
+      await host.waitForFunction(() => duel.random && ['countdown', 'question'].indexOf(duel.phase) !== -1, null, { timeout: 8000 });
+      await guest.waitForFunction(() => ['countdown', 'question'].indexOf(duel.phase) !== -1, null, { timeout: 5000 });
+      await Promise.all([host, guest].map(pg => pg.waitForFunction(() => window.__countText, null, { timeout: 4000 })));
+      const snap = pg => pg.evaluate(() => {
+        const o = { q: duel.qSeconds, rs: duel.randomSeconds, count: window.__countText, seen: window.__secsSeen.slice(),
+                    pSecs: [...new Set(__t.calls('tajammo_duel_match').map(c => c.p_secs))],
+                    start: (window.__chSent || []).filter(m => m.event === 'start').map(m => m.payload.seconds) };
+        clearInterval(window.__watch); duelHome();
+        o.note = __t.txt(document.querySelector('.duel-random-note'));
+        return o;
+      });
+      const hs = await snap(host), gs = await snap(guest);
+      if (gWait.q !== 15 || gWait.secs !== '⏱️ ١٥ ثانية لكل سؤال') throw new Error('الضيف قبل البداية (رد السيرفر بلا وقت صالح ← اختياره): ' + JSON.stringify(gWait));
+      if (JSON.stringify(hs.pSecs) !== '[20]' || JSON.stringify(gs.pSecs) !== '[15]') throw new Error('p_secs: ' + JSON.stringify([hs.pSecs, gs.pSecs]));
+      if (JSON.stringify(hs.seen) !== JSON.stringify(['⏱️ ١٠ ثواني لكل سؤال (وقت اللاعب الثاني)'])) throw new Error('شاشة صاحب الغرفة: ' + JSON.stringify(hs.seen));
+      /* الضيف: أول شي اختياره (رد السيرفر بلا وقت صالح)، وإذا وصلت قائمة صاحب الغرفة
+         (roster) قبل البداية الشاشة تتحدّث لوقت اللعبة الحقيقي — بس هذا */
+      if (gs.seen[0] !== '⏱️ ١٥ ثانية لكل سؤال' || gs.seen.slice(1).some(x => x !== '⏱️ ١٠ ثواني لكل سؤال (وقت اللاعب الثاني)') || gs.seen.length > 2)
+        throw new Error('شاشة الضيف: ' + JSON.stringify(gs.seen));
+      if (JSON.stringify(hs.start) !== '[10]' || gs.start.length) throw new Error('رسالة البداية لازم بوقت السيرفر: ' + JSON.stringify([hs.start, gs.start]));
+      if (hs.q !== 10 || gs.q !== 10) throw new Error('وقت اللعبة: ' + JSON.stringify([hs.q, gs.q]));
+      for (const [k, x] of [['صاحب الغرفة', hs], ['الضيف', gs]])
+        if (x.count.indexOf('١٠ ثواني لكل سؤال') === -1) throw new Error('العد التنازلي (' + k + ') مو بوقت اللعبة: ' + x.count);
+      if (hs.rs !== 20 || gs.rs !== 15 || hs.note.indexOf('٢٠ ثانية') === -1 || gs.note.indexOf('١٥ ثانية') === -1) throw new Error('الاختيار تغيّر: ' + JSON.stringify([hs.rs, gs.rs, hs.note, gs.note]));
+    } finally {
+      await host.close(); await guest.close();
+    }
+  });
+
+  /* الكمبيوتر بأقصر وقت (٥ ثواني) وبتأخيره الحقيقي (بلا __duelBotMs): يجاوب كل
+     سؤال بعد ٠٫٨ ثانية على الأقل وقبل ما يخلص الوقت، واللعبة تكمل للنهاية */
+  await step('ضد الكمبيوتر بـ٥ ثواني: اللعبة تكمل لآخرها بتأخيره الحقيقي — يجاوب كل سؤال بعد ٠٫٨ ثانية وقبل ما يخلص الوقت', async () => {
+    const p = await mkDuelPage();
+    try {
+      const r = await p.evaluate(async () => {
+        const { until, txt } = __t;
+        state.user = null;
+        delete window.__duelBotMs;
+        openDuel(); render();
+        document.querySelector('#duel-random-times .setup-chip[data-s="5"]').click();
+        const recs = [];
+        const origRec = duelHostRecord;
+        window.duelHostRecord = (i, key, pick, pts) => {
+          if (key === 'bot-1') { const q = duel.qs[i]; recs.push({ i, ok: !!q && pick === q.c, pick, pts, at: Date.now() - duel.qStartedAt }); }
+          return origRec(i, key, pick, pts);
+        };
+        const out = {};
+        const auto = setInterval(() => { if (duel.phase === 'question' && duel.myPick === null) duelPick(duel.qs[duel.i].c); }, 50);
+        try {
+          duelBotStart();
+          out.start = { q: duel.qSeconds, count: txt(document.querySelector('#app .panel')) };
+          await until(() => duel.phase === 'question', 5000, 'أول سؤال');
+          duel.qs = duel.qs.slice(0, 3);
+          await until(() => state.screen === 'duel-end', 30000, 'نهاية لعبة الـ٥ ثواني');
+          out.end = { recs: recs.slice(), qn: duel.qs.length, rows: document.querySelectorAll('.duel-ranklist .duel-rankrow').length,
+                      botScore: duel.scores['bot-1'], again: txt(document.querySelector('#duel-again')), q: duel.qSeconds };
+        } finally { clearInterval(auto); window.duelHostRecord = origRec; }
+        duelHome();
+        return out;
+      });
+      if (r.start.q !== 5 || r.start.count.indexOf('٥ ثواني لكل سؤال') === -1 || r.start.count.indexOf('ضد الكمبيوتر') === -1) throw new Error('بداية لعبة الـ٥ ثواني: ' + JSON.stringify(r.start));
+      const e = r.end;
+      if (e.qn !== 3 || e.recs.length !== 3 || new Set(e.recs.map(x => x.i)).size !== 3 || e.rows !== 2 || e.again !== 'جولة ثانية' || e.q !== 5)
+        throw new Error('لعبة الـ٥ ثواني ما كملت صح: ' + JSON.stringify(e));
+      if (e.recs.some(x => !(x.at >= 780 && x.at <= 4700))) throw new Error('الكمبيوتر جاوب برّا ٠٫٨ ثانية – الوقت − ٠٫٣: ' + JSON.stringify(e.recs));
+      if (e.recs.some(x => x.ok ? !(x.pts > 100 && x.pts <= 150) : x.pts !== 0) || e.recs.some(x => !(x.pick >= 0 && x.pick <= 2)))
+        throw new Error('نقاط الكمبيوتر بالـ٥ ثواني: ' + JSON.stringify(e.recs));
+      if (e.botScore !== e.recs.reduce((a, x) => a + x.pts, 0)) throw new Error('مجموع الكمبيوتر: ' + JSON.stringify(e));
     } finally { await p.close(); }
   });
 

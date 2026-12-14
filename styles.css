@@ -879,6 +879,13 @@
   .duel-search-secs{font-size:44px; font-weight:800; color:var(--gold); margin:6px 0 10px;}
   .duel-search-note{color:var(--ivory);}
   .duel-search-btns{margin-top:12px;}
+  /* وقت كل سؤال للعشوائي (تحت الزر)، و«وسّع البحث» بعد ٢٠ ثانية، والوقت الحقيقي لمن نلكى لاعب */
+  .duel-random-time{text-align:right;}
+  .duel-widen{margin:14px 0 2px; padding:12px; border-radius:14px; border:1px dashed var(--gold-dim); background:var(--bg-2);}
+  .duel-widen-title{font-weight:700; color:var(--ivory); font-size:15px;}
+  .duel-widen .section-sub{margin:6px 0 0;}
+  .duel-random-secs{font-size:16px; font-weight:700; color:var(--gold); margin:2px 0 8px;}
+  .duel-random-secs small{font-size:12px; font-weight:400; color:var(--muted);}
   /* الكمبيوتر: وجه روبوت ثابت، وسطر «ما تنحسب» */
   .avatar.duel-bot-face{background:var(--bg-2); border-color:var(--gold-dim);}
   .duel-bot-note{margin:4px auto 10px;}
