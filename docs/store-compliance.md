@@ -138,7 +138,9 @@ NULL)، وصف الجولة بـ`tajammo_duel_games` يبقى (ما بيه حس�
 
 ## ٤. تصريحات آبل — App Privacy
 
-آخر تحقق: 2026-12-14 (صورة Contacts من App Store Connect؛ الباقي من صور 2026-09-28)
+آخر تحقق: 2026-12-14 (صورة صفحة App Privacy: **Published**، و3.3.0 «Waiting for Review»). الـ12 نوع حسب آبل:
+Performance Data, Advertising Data, Device ID, Product Interaction, Email Address, Name, Other User Content,
+Crash Data, Contacts, Coarse Location, User ID, Gameplay Content — نفس القائمة تحت
 
 **Data Used to Track You** (AdMob، بعد موافقة ATT):
 - Usage Data: Advertising Data, Product Interaction
