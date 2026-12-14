@@ -763,6 +763,12 @@ App functionality)، فماكو نوع جديد ولا غرض جديد. ⚠️ �
   - **Messaging and Chat: No** — ماكو دردشة ولا رسائل؛ طلب الصداقة زر بلا نص.
   - **Advertising: Yes**.
   - Parental Controls / Age Assurance: No (ماكو بالتطبيق).
+  - **أسئلة آبل الجديدة (من 2026-11-16، إلزامية بأول تحديث، وآخر موعد 2027-01-12):**
+    **Shared Location: No** (التطبيق ما ياخذ الموقع)، **Dating and Relationships: No**
+    (ماكو تعارف — الأصدقاء بعد مبارزة بس، بلا دردشة؛ Yes يخلي التطبيق 18+). المصدر:
+    developer.apple.com/news/?id=yxkh08us. الأجوبة تنحفظ ويّا نسخة بحالة «Prepare for
+    Submission» (نسخة 3.3). **بكوكل** الاستبيان ينعاد بأي وكت (Content rating ← Start new
+    questionnaire) بلا نسخة جديدة — بس 3.3 ما تحتاجه.
   - إذا التصنيف الناتج تغيّر، سجّله هنا.
 - **كوكل** (App content ← Content rating، استبيان IARC):
   - «المستخدمين يتفاعلون أو يتبادلون محتوى (نص، صوت، صور)؟» ← **Yes** (أسماء
