@@ -8,7 +8,32 @@
  * (حسب الوقت اللي بقى من وقت السؤال).
  *
  * الاتصال: Supabase Realtime (broadcast + presence) بالمفتاح العام نفسه.
- * ماكو جدول ولا شي ينحفظ بقاعدة البيانات — الرسائل تمر بين الأجهزة بس.
+ * اللعب نفسه ما ينحفظ — الرسائل تمر بين الأجهزة بس. بالنهاية، اللي عنده
+ * حساب ينحفظ سكوره (إحصائيات بس، بلا كوينز) بدالة tajammo_record_duel،
+ * وبعدها يكدر يدز طلب صداقة للاعبين اللي عندهم حسابات (js/friends.js).
+ * واللي ما مسجّل نطلعله «سجّل حسابك»، وإذا سجّل خلال ١٥ دقيقة ينحفظ.
+ *
+ * إثبات المكان: القناة عامة، فأي أحد يعرف الكود يكدر يقرا رقم الجولة
+ * (gid). فكل جهاز يسوي رمز سري عشوائي (nonce) لما يدخل الغرفة، ويدز
+ * بصمته بس (sha256 = sh) ويّا وجوده. صاحب الغرفة يحط بصمة كل لاعب
+ * بقائمة البداية — والبصمة لأول مفتاح أعلنها (duelHostSh): اللي ينسخ بصمة
+ * غيره من الوجود ويطلع **بعد** صاحبها ما ياخذ شي. وبالحفظ كل لاعب يدز
+ * الخريطة كلها (رقم ← بصمة) ورمزه هو. السيرفر يتأكد إن بصمة الرمز = البصمة
+ * اللي بمكانه بالخريطة (وإلا BAD_PROOF)، ويجمع الجولة حسب رقمها + بصمة
+ * الخريطة: اللي خرائطهم نفسها مجموعة وحدة، وخريطة مختلفة تصير مجموعة
+ * لحالها (مو رفض). والأصدقاء (tajammo_duel_members وطلب الصداقة) بس ضمن
+ * مجموعتي. فاللي يتنصت على القناة ما يكدر ياخذ مكان لاعب حقيقي (ما يعرف
+ * رمزه)، ولا يخرّب حفظ المجموعة الحقيقية (خريطته المزوّرة مجموعة ثانية).
+ * الخطر اللي قبلناه (مكتوب بـdocs/store-compliance.md §7 و§10):
+ *  - يكدر يحفظ جولة مزيّفة معزولة بحساباته هو بس (ما يعرف رمز غيره) —
+ *    فإحصائياته هو تنتفخ، بحدود السيرفر (مبارزة كل ١٥ ثانية، ٣٠٠ خلال ٢٤ ساعة).
+ *    والإحصائيات أصلاً ونسة: السكور يحسبه الجهاز (شوف تحت).
+ *  - اللي يدخل القناة ويدز (مو بس يقرا) يكدر يدز رسائل مزيّفة (بداية،
+ *    سؤال، كشف، نهاية...) ويخربط اللعبة — البث ما بيه توقيع. ويكدر يشيل
+ *    إثبات لاعب حقيقي: ينسخ بصمته ويطلع ويّاه بنفس تحديث الوجود (شوف
+ *    duelHostSh)، أو يدز بداية مزيّفة — فذاك سكوره ما ينحفظ لهاي الجولة
+ *    (NO_PROOF). بس ما ياخذ مكانه ولا يحفظ بداله (ما يعرف رمزه). هذا نفس
+ *    اللي يخمّن الكود (٤ أرقام) ويدخل، ونفس ما جان قبل الإثبات.
  * وماكو أسماء (قرار صاحب التطبيق — الاسم يحتاج فلترة وتبليغ وحظر، Apple 1.2):
  * كل لاعب يطلع بشكله من متجر الكوينز، واللي ما لابس شي ياخذ وجه حسب
  * رقمه، ويشوف نفسه «أنت» والباقين «لاعب ٢»، «لاعب ٣»...
@@ -63,6 +88,32 @@ const DUEL_GENERAL_SECTIONS = ['ألغاز وتحديات', 'علوم', 'طبي�
 const DUEL_SKIP_SECTIONS = ['أغاني وموسيقى'];
 /* وجه كل رقم للي ما لابس صورة من المتجر — حتى ما يصيرون كلهم 👤 */
 const DUEL_SLOT_FACES = ['🙂', '😎', '🤓', '🤠', '😺', '🐼', '🦊', '🐸', '🐵', '🐧'];
+/* رقم الجولة (gid): صاحب الغرفة يسوي واحد جديد بكل بداية (حتى الجولة
+   الثانية)، وبيه ينحفظ سكور كل لاعب مرة وحدة بس. الضيف يقبل هذا الشكل بس */
+const DUEL_GID_RE = /^[a-z0-9]{16,32}$/;
+const DUEL_GID_LEN = 20;
+/* اللي ما مسجّل: سكوره ينتظر بالذاكرة هالكثر — إذا سجّل خلالها ينحفظ */
+const DUEL_PENDING_MS = 15 * 60 * 1000;
+/* بعد ما ينحفظ سكوري: اللاعبين اللي عندهم حساب (حسب الـpresence) ويمكن
+   بعدهم ما حفظوا — نعيد نسأل السيرفر كم مرة خلال ~١٠ ثواني */
+const DUEL_FR_RETRY_MS = 2000;
+const DUEL_FR_RETRIES = 5;
+const DUEL_FR_MAX_POKES = 30;      // سقف «fr» اللي نسأل بعدها السيرفر بالجولة — ضد الإزعاج
+const DUEL_FR_STATUSES = ['none', 'outgoing', 'incoming', 'friends', 'unavailable'];
+const DUEL_UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+/* إعلان الدخول: إذا ما جان محمّل ننتظره هالكثر، وأقصى وقت للإعلان كله */
+const DUEL_AD_LOAD_WAIT_MS = 3000;
+const DUEL_AD_CAP_MS = 45000;
+/* بعد إعلان دخول (طلع أو حاولنا نطلّعه) ما نطلّع غيره هالكثر — حتى الكود
+   الغلط، الغرفة المليانة، أو «حاول مرة ثانية» ما يصير كل ضغطة إعلان */
+const DUEL_AD_COOLDOWN_MS = 3 * 60 * 1000;
+/* بصمة رمز اللاعب (sha256 بالـhex) — أي شكل غيره ينهمل */
+const DUEL_SH_RE = /^[0-9a-f]{64}$/;
+const DUEL_NONCE_BYTES = 16;       // ٣٢ حرف hex
+/* السيرفر يرفض حفظ مبارزتين خلال ١٥ ثانية (TOO_SOON) — نعيد مرة وحدة بعد هالكثر */
+const DUEL_TOO_SOON_RETRY_MS = 16000;
+/* آخر مرة حاولنا نطلّع إعلان دخول (على مستوى التطبيق، مو الغرفة) */
+let duelEntryAdAt = 0;
 
 const duel = {
   role: null,          // 'host' | 'guest'
@@ -98,15 +149,44 @@ const duel = {
   used: new Set(),     // أسئلة طلعت بمبارزات هاي الجلسة — حتى ما تتكرر بالجولة الثانية
   ticker: null,
   timers: [],
-  trackAt: 0
+  trackAt: 0,
+  busyAd: false,       // ننتظر إعلان الدخول (الزر يكول «لحظة»)
+  // ---- إثبات المكان (شوف فوق) — جديد بكل دخلة غرفة ----
+  nonce: '',           // رمزي السري (٣٢ hex) — ما يطلع من الجهاز إلا لدالة الحفظ
+  sh: '',              // بصمته (sha256) — هاي اللي تنبعث ويّا وجودي
+  roundMap: {},        // خريطة الجولة الحالية من قائمة البداية: '١'..'١٠' ← بصمة
+  shOfKey: new Map(),  // صاحب الغرفة: مفتاح ← أول بصمة أعلنها (وأخذها)
+  keyOfSh: new Map(),  // صاحب الغرفة: بصمة ← أول مفتاح أعلنها
+  // ---- السكور والصداقة بنهاية الجولة ----
+  gid: '',             // رقم الجولة الحالية (من صاحب الغرفة)
+  playersAtStart: 0,   // كم لاعب بدوا الجولة
+  rec: null,           // حفظ سكوري: {gid, status: 'signin'|'saving'|'saved'|'error', msg, retry}
+  recTimer: null,      // إعادة الحفظ بعد TOO_SOON
+  pending: null,       // سكور ينتظر تسجيل الدخول: {gid, slot, score, place, players, nonce, map, at} — يبقى حتى لو طلع من المبارزة
+  members: {},         // slot ← {status, req}: علاقتي بكل لاعب (من tajammo_duel_members)
+  frBusy: {},          // slot ← true: طلب صداقة شغّال
+  frMsg: '',
+  frTries: 0,          // كم مرة عدنا نسأل عن اللاعبين اللي بعدهم ما حفظوا
+  frPokes: 0,          // كم «fr» سألنا بعدها السيرفر بهاي الجولة
+  frPoke: null,
+  frFetching: '',      // gid اللي دا نسأل عنه هسه
+  frAgain: false,      // وصل تنبيه وإحنا نسأل — نعيد بعد ما يرجع الجواب
+  frTimers: []         // مؤقتات الإعادة — منفصلة عن timers (تلك تنمسح ويّا كل حدث باللعب)
 };
 
 /* اللاعب يطلع للواتساب يدز الكود ويرجع: الموبايل ممكن وقّف الاتصال
-   بالخلفية، فلمن يرجع للتطبيق نعلن وجودنا من جديد. */
+   بالخلفية، فلمن يرجع للتطبيق نعلن وجودنا من جديد. وإذا جان على شاشة
+   النهاية، نسأل السيرفر من جديد عن طلبات الصداقة (يمكن وصلت وهو برّا). */
 document.addEventListener('visibilitychange', ()=>{
-  if(document.visibilityState !== 'visible' || !duel.channel || !duel.role) return;
-  try{ duel.channel.track(duelPresenceMeta(duel.role)); }catch(e){}
+  if(document.visibilityState !== 'visible') return;
+  if(duel.channel && duel.role) duelTrack();
+  if(state.screen === 'duel-end' && duel.phase === 'end' && state.user) duelPokeMembers();
 });
+
+function duelTrack(){
+  if(!duel.channel || !duel.role) return;
+  try{ Promise.resolve(duel.channel.track(duelPresenceMeta(duel.role))).catch(()=>{}); }catch(e){}
+}
 
 /* ---------------- شكل اللاعب (صورة + إطار + لقب) ----------------
    اللي ينبعث للباقين أرقام الأشكال بس (من متجر الكوينز: نفس اللي يطلع
@@ -127,8 +207,60 @@ function duelMyLook(){
   return u ? duelSafeLook({ a: u.avatar, f: u.frame, t: u.title }) : duelSafeLook(null);
 }
 
+/* acct: «عندي حساب» — تلميح للواجهة بس (منو ممكن يصير صديق)، ما نثق بيه
+   بشي: السيرفر هو اللي يعرف منو حفظ سكوره.
+   sh: بصمة رمزي السري (مو الرمز نفسه) — صاحب الغرفة يحطها بقائمة البداية.
+   at: وقت دخولي حسب ساعتي — معلومة بس، ما نرتب بيها شي (أي جهاز يكتب اللي يريده) */
 function duelPresenceMeta(role){
-  return { role, at: duel.trackAt, look: duelMyLook() };
+  const meta = { role, at: duel.trackAt, look: duelMyLook() };
+  if(state.user) meta.acct = 1;
+  if(duel.sh) meta.sh = duel.sh;
+  return meta;
+}
+
+/* ---------------- إثبات المكان ---------------- */
+
+function duelSafeSh(v){ return (typeof v === 'string' && DUEL_SH_RE.test(v)) ? v : ''; }
+
+function duelHex(bytes){ return Array.from(bytes, b => b.toString(16).padStart(2, '0')).join(''); }
+
+/* رمز جديد وبصمته — مرة وحدة لكل دخلة غرفة، وقبل ما نعلن وجودنا.
+   إذا الجهاز ما بيه crypto.subtle: بلا رمز، والسكور ما ينحفظ (بهدوء) */
+async function duelMakeProof(){
+  duel.nonce = '';
+  duel.sh = '';
+  try{
+    const c = window.crypto;
+    if(!c || typeof c.getRandomValues !== 'function' || !c.subtle || typeof c.subtle.digest !== 'function') return;
+    const bytes = new Uint8Array(DUEL_NONCE_BYTES);
+    c.getRandomValues(bytes);
+    const nonce = duelHex(bytes);
+    const buf = await c.subtle.digest('SHA-256', new TextEncoder().encode(nonce));
+    const sh = duelHex(new Uint8Array(buf));
+    if(!DUEL_SH_RE.test(sh)) return;
+    duel.nonce = nonce;
+    duel.sh = sh;
+  }catch(e){ duel.nonce = ''; duel.sh = ''; }
+}
+
+/* سطر لاعب بالشكل الموحّد — sh بس إذا صحيحة (وإلا ما تنكتب أصلاً) */
+function duelEntry(key, slot, look, acct, sh){
+  const p = { key, slot, look: duelSafeLook(look), acct: !!acct };
+  const s = duelSafeSh(sh);
+  if(s) p.sh = s;
+  return p;
+}
+
+/* خريطة الجولة من قائمة البداية: رقم اللاعب ← بصمته. صاحب الغرفة ما يدز
+   بصمة مكررة أصلاً (duelHostSh)؛ وإذا وصلت وحدة (رسالة مزيّفة) تنشال من كل
+   الأماكن — نفس القاعدة بكل الأجهزة، فالخريطة تطلع نفسها عند الكل والسيرفر
+   يحطنا بنفس المجموعة (يجمع حسب بصمة الخريطة) */
+function duelMapFrom(list){
+  const count = {};
+  (list || []).forEach(p => { if(p && p.sh) count[p.sh] = (count[p.sh] || 0) + 1; });
+  const map = {};
+  (list || []).forEach(p => { if(p && p.sh && count[p.sh] === 1) map[String(p.slot)] = p.sh; });
+  return map;
 }
 
 /* الوجه: الشكل المختار، وإلا وجه رقم اللاعب (أو 👤 إذا ماكو رقم) */
@@ -201,7 +333,7 @@ function duelSafePlayers(list){
     const slot = parseInt(p.slot, 10);
     if(!(slot >= 1 && slot <= DUEL_MAX_PLAYERS)) return;
     seen.add(p.key);
-    out.push({ key: p.key, slot, look: duelSafeLook(p.look) });
+    out.push(duelEntry(p.key, slot, p.look, p.acct === true || p.acct === 1, p.sh));
   });
   return out;
 }
@@ -239,6 +371,36 @@ function openDuel(){
   goto('duel-home');
   // البنك نحتاجه بس لصاحب الغرفة، بس ننزّله من هسه حتى يكون جاهز
   ensureCategoryDatabase().then(()=>{ if(state.screen === 'duel-home') render(); }).catch(()=>{});
+  duelPreloadAd();
+}
+
+/* ---------------- إعلان الدخول ----------------
+   قبل ما يدخل غرفة («افتح غرفة» أو «ادخل») يطلع إعلان بيني — بالتطبيق بس.
+   الجولة الثانية بنفس الغرفة بلا إعلان. نحمّله مسبقاً من تنفتح شاشة
+   المبارزة، وإذا ما لحق أو فشل أو ماكو إعلان، اللاعب يدخل على طول — الإعلان
+   ما يوقف الدخول أبداً (showInterstitialAndWait ترجع دايماً، وعدها سقف).
+   وبعد أي محاولة إعلان، ما نطلّع غيره ٣ دقايق (DUEL_AD_COOLDOWN_MS): الكود
+   الغلط أو الغرفة المليانة أو الإعادة ما تصير كل وحدة بإعلان. */
+function duelPreloadAd(){
+  try{ if(typeof preloadInterstitialAd === 'function') preloadInterstitialAd(); }catch(e){}
+}
+
+async function duelEntryAd(){
+  if(typeof showInterstitialAndWait !== 'function') return;
+  const native = typeof isNativeApp === 'function' && isNativeApp();
+  if(!native) return;                                       // بالمتصفح ماكو إعلانات أصلاً
+  if(duelEntryAdAt && Date.now() - duelEntryAdAt < DUEL_AD_COOLDOWN_MS) return;
+  duelEntryAdAt = Date.now();                               // ينحسب من المحاولة، طلع لو ما طلع
+  duel.busyAd = true;
+  if(state.screen === 'duel-home') render();
+  try{
+    await showInterstitialAndWait({
+      loadWaitMs: DUEL_AD_LOAD_WAIT_MS, capMs: DUEL_AD_CAP_MS,
+      /* طلع من شاشة المبارزة وهو ينتظر الإعلان يتحمّل: ما نطلّعه */
+      stillWanted: () => state.screen === 'duel-home'
+    });
+  }catch(e){ /* ما يصير — بس احتياط: نكمل */ }
+  duel.busyAd = false;
 }
 
 /* ---------------- اختيار الأسئلة (صاحب الغرفة) ---------------- */
@@ -375,7 +537,7 @@ function duelOthers(){
   Object.keys(st).forEach(k=>{
     if(k === duel.myKey || !DUEL_KEY_RE.test(k)) return;
     const meta = (st[k] && st[k][0]) || {};
-    out.push({ key: k, role: meta.role, at: meta.at || 0, look: duelSafeLook(meta.look) });
+    out.push({ key: k, role: meta.role, at: meta.at || 0, look: duelSafeLook(meta.look), acct: meta.acct === 1, sh: duelSafeSh(meta.sh) });
   });
   return out;
 }
@@ -406,6 +568,31 @@ function leaveDuel(){
   duel.hostSeen = false;
   duel.hostMissingSince = 0;
   duel.busy = false;
+  duel.busyAd = false;
+  /* الرمز إله هاي الغرفة بس — الدخلة الجاية رمز جديد. النتيجة اللي تنتظر
+     (duel.pending) عندها نسختها من الرمز والخريطة */
+  duel.nonce = '';
+  duel.sh = '';
+  duel.roundMap = {};
+  duel.shOfKey = new Map();
+  duel.keyOfSh = new Map();
+  /* أي جواب يوصل بعدين من السيرفر (حفظ السكور، الأصدقاء) يشوف gid فاضي
+     فما يغيّر شي بالشاشة. duel.pending يبقى — إذا سجّل دخول ينحفظ */
+  duel.gid = '';
+  duelResetRoundEnd();
+  /* ما نرسم من هنا (ممكن انطلبت من داخل render) — بس نسد النوافذ */
+  duelCloseEndModals();
+}
+
+/* نوافذ انفتحت من بطاقة النهاية: الدخول («سجّل حسابك») واسم الأصدقاء.
+   جولة جديدة أو طلعة = تنسد، وإلا اللعبة تمشي تحتها. السكور اللي ينتظر
+   يبقى (duel.pending) — يكدر يسجّل من فوق بعدين */
+function duelCloseEndModals(){
+  duelCloseDuelAuth();
+  if(typeof friendsCloseGate === 'function') friendsCloseGate('duel');
+}
+function duelCloseDuelAuth(){
+  if(state.showAuthModal && state.authFromDuel && typeof closeAuthModal === 'function') closeAuthModal();
 }
 
 /* يُنادى من render(): إذا اللاعب طلع من شاشات المبارزة (رجوع، الشعار،
@@ -430,6 +617,7 @@ function duelSubscribe(code, role){
     ch.on('broadcast', { event: 'end' },    m => duelOnEnd(m.payload));
     ch.on('broadcast', { event: 'full' },   m => duelOnFull(m.payload));
     ch.on('broadcast', { event: 'bye' },    m => duelOnBye(m.payload));
+    ch.on('broadcast', { event: 'fr' },     m => duelOnFr(m.payload));
     ch.on('presence',  { event: 'sync' },   () => duelOnPresence());
     let settled = false;
     ch.subscribe(async status=>{
@@ -478,11 +666,13 @@ function duelHome(){
   leaveDuel();
   if(state.history[state.history.length - 1] === 'duel-home') state.history.pop();
   duelScreen('duel-home');
+  duelPreloadAd();          // للغرفة الجاية
 }
 
 /* ---------------- صاحب الغرفة ---------------- */
 
 async function duelHost(){
+  if(duel.busy) return;                          // ضغطتين ورا بعض = غرفة وحدة
   if(!sb){ duel.error = 'المبارزة تحتاج إنترنت'; render(); return; }
   duel.busy = true; duel.error = ''; render();
   try{
@@ -497,13 +687,19 @@ async function duelHost(){
     duel.error = 'ما بيه أسئلة كافية بهذا القسم — اختار قسم ثاني';
     render(); return;
   }
+  /* طلع من الشاشة وهو ينتظر الأسئلة: لا إعلان ولا غرفة */
+  if(state.screen === 'duel-home') await duelEntryAd();
   duel.busy = false;
+  if(state.screen !== 'duel-home'){ return; }   // طلع من الشاشة وهو ينتظر
   const capacity = duelClampCapacity(duel.capacity);
   /* ننتقل لشاشة الانتظار قبل الاتصال: أي رسم للشاشة الرئيسية مال المبارزة
      يسد الاتصال (duelCleanupIfLeft)، فلازم نكون برّاها من هسه */
   duelEnterWait('host', '');
   duel.capacity = capacity;
   duel.qSeconds = duelClampSeconds(duel.seconds);
+  /* رمز هاي الغرفة وبصمته — قبل ما نعلن وجودنا */
+  await duelMakeProof();
+  if(state.screen !== 'duel-wait' || duel.role !== 'host') return;     // لغى
   /* كود عشوائي؛ إذا صادف غرفة مفتوحة بنفس الكود نبدّله ونعيد */
   for(let attempt = 0; attempt < 3; attempt++){
     duelDropChannel();
@@ -519,10 +715,15 @@ async function duelHost(){
     /* أي أحد موجود بالكود = محجوز (حتى ضيف باقي من غرفة قديمة) — نبدّل */
     if(!duelOthers().length) break;
   }
-  duel.players = [{ key: duel.myKey, slot: 1, look: duelMyLook() }];
+  duel.players = [duelMyEntry(1)];
   duel.phase = 'waiting';
   render();
   duelOnPresence();
+}
+
+/* سطري أنا (صاحب الغرفة) بالقائمة: شكلي وحسابي وبصمتي هسه */
+function duelMyEntry(slot){
+  return duelEntry(duel.myKey, slot, duelMyLook(), !!state.user, duel.sh);
 }
 
 function duelHostBroadcastRoster(){
@@ -534,24 +735,58 @@ function duelNextSlot(){
   return DUEL_MAX_PLAYERS;
 }
 
+/* صاحب الغرفة: بصمة اللاعب اللي تنكتب بالقائمة. كل بصمة لأول مفتاح أعلنها.
+   وبصمة المفتاح تنقرر أول مرة ينضاف للقائمة وتبقى (الجهاز الحقيقي يعلن
+   بصمته من أول وجود وما يبدّلها بنفس الغرفة — duelMakeProof قبل
+   duelSubscribe). فاللي ينسخ بصمة غيره ويطلع **بعد** صاحبها (بتحديث وجود
+   لاحق، أو يبدّل بصمته بعد ما انضاف) ياخذ '' (ما إله بصمة)، وصاحبها يبقى
+   بمكانه بالخريطة. (قبل جانت الثنين تنكتب، وduelMapFrom يشيل المكررة من
+   الكل — فنسخة وحدة جانت تكفي تشيل إثبات لاعب حقيقي.)
+   الحد: إذا الثنين جداد بنفس التحديث، اللي مفتاحه أصغر ياخذها (ترتيب
+   duelHostOnPresence)، والمفتاح يختاره الجهاز — فاللي يدز على القناة يكدر
+   يسبق صاحبها ويشيل إثباته (NO_PROOF). هو ما يستفاد منها (ما يعرف الرمز،
+   فحفظه BAD_PROOF)، وهذا ضمن خطر «اللي يدز على القناة» المقبول (فوق).
+   يبقى محفوظ لحد ما تنسد الغرفة (leaveDuel)، فاللي انقطع ورجع بنفس
+   المفتاح ياخذ بصمته نفسها */
+function duelHostSh(key, sh){
+  if(duel.shOfKey.has(key)) return duel.shOfKey.get(key);
+  let s = duelSafeSh(sh);
+  if(s && duel.keyOfSh.has(s)) s = '';     // أحد ثاني أعلنها قبله
+  duel.shOfKey.set(key, s);
+  if(s) duel.keyOfSh.set(s, key);
+  return s;
+}
+
 function duelHostOnPresence(others){
   /* لسه نفحص الكود، أو اللعبة خلصت: ما نقرر شي — وإلا لو الكود صادف غرفة
      شغّالة ندز «full» لضيوفها ونطلّعهم من لعبتهم */
   if(duel.phase === 'connecting' || duel.phase === 'idle' || duel.phase === 'left') return;
   const present = new Map(others.map(o => [o.key, o]));
-  const guests = others.filter(o => o.role === 'guest').sort((a, b) => a.at - b.at);
+  /* الضيوف الجداد اللي يطلعون بنفس التحديث (مثلاً رجعت من الواتساب ولكيتهم
+     سوا) نرتبهم بالمفتاح: ترتيب ثابت عند كل تحديث، وهو اللي يقرر مكانهم
+     ومنو ياخذ البصمة إذا اثنين أعلنوها. مو بـ«at» — ذاك وقت يكتبه الجهاز
+     بنفسه، فاللي ينسخ بصمة غيره چان يكتب رقم أصغر وياخذها. (المفتاح هم
+     يختاره الجهاز، فهذا مو حماية كاملة — شوف duelHostSh.) واللي انضاف
+     بتحديث قبل يبقى بمكانه، وبصمته تبقى إله */
+  const guests = others.filter(o => o.role === 'guest').sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : 0));
 
   if(duel.phase === 'waiting'){
     const before = JSON.stringify(duel.players);
-    /* اللي طلعوا من الغرفة قبل البداية ينشالون، وشكل الباقين يتحدّث */
+    /* بصمتي أنا أول وحدة — ما أحد ياخذها مني */
+    duelHostSh(duel.myKey, duel.sh);
+    /* اللي طلعوا من الغرفة قبل البداية ينشالون، وشكل الباقين يتحدّث. البصمة
+       من duelHostSh (مو من الوجود مباشرة): اللي بالقائمة قبل، بعدين الجدد */
     duel.players = duel.players
       .filter(p => p.key === duel.myKey || present.has(p.key))
-      .map(p => p.key === duel.myKey ? Object.assign({}, p, { look: duelMyLook() })
-                                     : Object.assign({}, p, { look: present.get(p.key).look }));
+      .map(p => {
+        if(p.key === duel.myKey) return duelMyEntry(p.slot);
+        const o = present.get(p.key);
+        return duelEntry(p.key, p.slot, o.look, o.acct, duelHostSh(p.key, o.sh));
+      });
     guests.forEach(g=>{
       if(duelPlayer(g.key)) return;
       if(duel.players.length < duel.capacity){
-        duel.players.push({ key: g.key, slot: duelNextSlot(), look: g.look });
+        duel.players.push(duelEntry(g.key, duelNextSlot(), g.look, g.acct, duelHostSh(g.key, g.sh)));
       } else {
         duelSend('full', { to: g.key, reason: 'full' });
       }
@@ -633,6 +868,7 @@ function duelHostStartNow(){
 /* ---------------- الضيف ---------------- */
 
 async function duelJoin(){
+  if(duel.busy) return;                          // ضغطتين ورا بعض = دخلة وحدة
   const code = (duel.joinInput || '').replace(/[^0-9٠-٩]/g, '')
     .replace(/[٠-٩]/g, d => String('٠١٢٣٤٥٦٧٨٩'.indexOf(d)));
   if(code.length !== 4){ duel.error = 'الكود ٤ أرقام'; render(); return; }
@@ -647,9 +883,13 @@ async function duelJoin(){
     duel.error = 'تعذّر تحميل الأسئلة — تأكد من الإنترنت';
     render(); return;
   }
+  if(state.screen === 'duel-home') await duelEntryAd();
   duel.busy = false;
   if(state.screen !== 'duel-home') return;       // طلع من الشاشة وهو ينتظر
   duelEnterWait('guest', code);
+  /* رمز هاي الغرفة وبصمته — قبل ما نعلن وجودنا */
+  await duelMakeProof();
+  if(state.screen !== 'duel-wait' || duel.role !== 'guest') return;    // لغى
   try{
     await duelSubscribe(code, 'guest');
   }catch(e){
@@ -737,9 +977,13 @@ function duelEndForMe(reason){
   if(duel.phase === 'idle' || duel.phase === 'left') return;
   duelClearTimers();
   if(duel.phase === 'end'){
+    /* بطاقة النهاية تبقى، والسكور اللي ينتظر بعده صالح (الحفظ بدالة السيرفر،
+       مو بالقناة) — فنافذة الدخول تبقى مفتوحة باللي كتبه. وما نرسم تحتها
+       (duelRenderEnd)؛ السبب الجديد يطلع لمن تنسد */
     duel.endReason = reason;
-    render(); return;
+    duelRenderEnd(); return;
   }
+  duelCloseDuelAuth();       // الشاشة تتبدّل — نافذة الدخول من بطاقة النهاية ما تبقى فوقها
   duel.phase = 'left';
   duel.endReason = reason;
   if(state.screen !== 'duel-play' && state.screen !== 'duel-end') duelScreen('duel-play');
@@ -748,26 +992,41 @@ function duelEndForMe(reason){
 
 /* ---------------- مجرى الجولة ---------------- */
 
+/* رقم الجولة: ٢٠ حرف/رقم عشوائي من crypto (مو Math.random) */
+function duelNewGid(){
+  const abc = 'abcdefghijklmnopqrstuvwxyz0123456789';
+  const bytes = new Uint8Array(DUEL_GID_LEN);
+  try{ crypto.getRandomValues(bytes); }
+  catch(e){ for(let n = 0; n < bytes.length; n++) bytes[n] = Math.floor(Math.random() * 256); }
+  return Array.from(bytes, b => abc[b % abc.length]).join('');
+}
+
 function duelStartRound(){
   if(duel.role !== 'host') return;
-  /* الجولة الثانية بنفس اللي بقوا */
-  duel.players = duelActivePlayers();
+  /* الجولة الثانية بنفس اللي بقوا. سطري أنا يتحدّث (يمكن سجّلت دخول بين
+     الجولتين — فـacct لازم تصير صح، وإلا الباقين ما يدورون عليّ) */
+  duel.players = duelActivePlayers().map(p => p.key === duel.myKey ? duelMyEntry(p.slot) : p);
   duel.gone = {};
   duel.missingSince = {};
   duel.round++;
+  duel.gid = duelNewGid();                 // كل جولة رقم جديد (حتى الإعادة)
+  duel.playersAtStart = duel.players.length;
+  duel.roundMap = duelMapFrom(duel.players);
   duel.qs = duelBuildQuestions(duel.section);
   duel.answers = {};
   duel.scores = {};
   duel.players.forEach(p => { duel.scores[p.key] = 0; });
   /* الأسئلة تروح أرقام بس — كل ضيف يقرا النص من بنكه */
   duelSend('start', { qs: duel.qs.map(q => ({ id: q.id, order: q.order })), section: duel.section,
-                      players: duel.players, capacity: duel.capacity, seconds: duel.qSeconds });
+                      players: duel.players, capacity: duel.capacity, seconds: duel.qSeconds, gid: duel.gid });
   duelBeginCountdown();
   duelLater(DUEL_COUNTDOWN * 1000, ()=> duelHostAsk(0));
 }
 
 function duelBeginCountdown(){
   duelClearTimers();
+  duelResetRoundEnd();       // حفظ السكور والصداقة مال الجولة اللي فاتت
+  duelCloseEndModals();      // «سجّل حسابك» أو اسم الأصدقاء من الجولة اللي فاتت — اللعبة ما تبدي تحتهن
   duel.i = 0;
   duel.last = null;
   duel.endReason = '';
@@ -795,7 +1054,11 @@ function duelOnStart(p){
   if(!Number.isInteger(p.round)) return;
   duel.accepted = true;
   duel.round = p.round;
+  /* رقم الجولة بالشكل المعروف بس — غيره = هاي الجولة ما ينحفظ بيها سكور */
+  duel.gid = (typeof p.gid === 'string' && DUEL_GID_RE.test(p.gid)) ? p.gid : '';
+  duel.playersAtStart = players.length;
   duel.players = players;
+  duel.roundMap = duelMapFrom(players);     // البصمات مثل ما دزها صاحب الغرفة — نفسها عند الكل
   duel.capacity = duelClampCapacity(p.capacity);
   duel.qSeconds = duelClampSeconds(p.seconds);
   duel.gone = {};
@@ -954,8 +1217,393 @@ function duelShowEnd(){
   duelClearTimers();
   duel.phase = 'end';
   duel.endGone = Object.assign({}, duel.gone);
+  duelResetRoundEnd();
+  duelStartRecord();
   duelScreen('duel-end');
   if(duelPlace(duelPlayer(duel.myKey)) === 1) playTick(1180);
+}
+
+/* ============================ السكور والصداقة بالنهاية ============================
+ *
+ * كل لاعب يحفظ سكوره هو بس (من جهازه وبحسابه) — صاحب الغرفة ما يحفظ عن
+ * أحد. السيرفر يقبله مرة وحدة لكل جولة ولكل حساب، ويحدّه (٠–١٠٥٠، المركز
+ * ضمن عدد اللاعبين). إحصائيات بس: عدد الألعاب، المجموع، ومبارزات/فوز/أعلى
+ * سكور — بلا كوينز. ويّا السكور يروح رمزي وخريطة البصمات (شوف «إثبات
+ * المكان» فوق): رمز ما يطابق بصمة مكاني = BAD_PROOF، ومكاني محفوظ لحساب
+ * ثاني بنفس المجموعة = SLOT_TAKEN. والحدود: مبارزة كل ١٥ ثانية (TOO_SOON
+ * — نعيد مرة وحدة بعد ١٦)، و٣٠٠ خلال ٢٤ ساعة (TOO_MANY).
+ *
+ * بعدها نسأل السيرفر عن علاقتي بكل لاعب حفظ نفس الجولة بنفس الخريطة (نفس
+ * مجموعتي — tajammo_duel_members):
+ * يرجّع رقم اللاعب بالغرفة وحالته بس — لا اسم ولا معرّف حساب. فالمبارزة
+ * تبقى بلا أسماء؛ الاسم («اسم الأصدقاء» اللي يختاره) يطلع بس بقائمة
+ * الأصدقاء، وللي يوصله طلب. واللي يحفظ (حتى لو متأخر) يدز «fr» لـ٠ فالباقين
+ * يرجعون يسألون السيرفر ويلكونه.
+ * أي جواب يرجع متأخر (طلع، جولة ثانية بدت) نفحص gid قبل ما نغيّر الشاشة.
+ */
+
+function duelClearFrTimers(){
+  duel.frTimers.forEach(t => clearTimeout(t));
+  duel.frTimers = [];
+  if(duel.frPoke){ clearTimeout(duel.frPoke); duel.frPoke = null; }
+}
+
+function duelResetRoundEnd(){
+  duelClearFrTimers();
+  if(duel.recTimer){ clearTimeout(duel.recTimer); duel.recTimer = null; }
+  duel.rec = null;
+  duel.members = {};
+  duel.frBusy = {};
+  duel.frMsg = '';
+  duel.frTries = 0;
+  duel.frPokes = 0;
+  duel.frFetching = '';
+  duel.frAgain = false;
+}
+
+/* نرسم شاشة النهاية بس إذا بعدنا عليها — ومو إذا نافذة الدخول مفتوحة
+   (اللي يكتبه بيها صار يبقى بالرسم، بس ليش نرسمها وهو يكتب؛ لمن تنسد ترسم لحالها) */
+function duelRenderEnd(){
+  if(state.screen === 'duel-end' && !state.showAuthModal) render();
+}
+
+/* هاي الجولة بعدها معروضة؟ */
+function duelIsCurrent(gid){
+  return !!gid && duel.gid === gid && duel.phase === 'end';
+}
+
+/* نتيجتي: null إذا طلعت قبل النهاية (ماكو مركز) أو الجولة بلا رقم.
+   players = عدد اللي بالخريطة (السيرفر يشترط نفس العدد). proof = عندي
+   رمز، وبصمتي بالخريطة بمكاني هي بصمة رمزي، وبيها لاعبين اثنين على الأقل */
+function duelMyResult(){
+  const me = duelPlayer(duel.myKey);
+  const place = duelPlace(me);
+  if(!me || !place || !DUEL_GID_RE.test(duel.gid || '')) return null;
+  /* خريطة قائمة البداية؛ وإذا ماكو (ما مرّينا بالبداية) من قائمة اللاعبين — نفس الناس */
+  const map = Object.assign({}, (duel.roundMap && Object.keys(duel.roundMap).length) ? duel.roundMap : duelMapFrom(duel.players));
+  const players = Object.keys(map).length;
+  const score = Math.max(0, Math.min(DUEL_Q_COUNT * 150, Math.round(Number(duel.scores[me.key]) || 0)));
+  const proof = !!duel.nonce && !!duel.sh && map[String(me.slot)] === duel.sh
+    && players >= DUEL_MIN_PLAYERS && players <= DUEL_MAX_PLAYERS;
+  return { gid: duel.gid, slot: me.slot, score, place: Math.max(1, Math.min(place, players)), players,
+           nonce: duel.nonce, map, at: Date.now(), proof, device: !!duel.nonce };
+}
+
+function duelStartRecord(){
+  const res = duelMyResult();
+  if(!res) return;
+  if(!res.proof){
+    /* الجهاز ما يدعم البصمة (crypto.subtle): ما نحفظ وما نطلّع شي — اللعب عادي.
+       وإذا عندي رمز بس مكاني مو بالخريطة (القائمة وصلت ناقصة): رسالة هادئة */
+    if(res.device) duel.rec = { gid: res.gid, status: 'error', msg: duelRecErrorText('NO_PROOF'), retry: null };
+    return;
+  }
+  if(state.user && sb){ duelSaveResult(res); return; }
+  /* مو مسجّل: نخلي النتيجة تنتظر — إذا سجّل خلال ١٥ دقيقة تنحفظ */
+  duel.pending = res;
+  duel.rec = { gid: res.gid, status: 'signin' };
+}
+
+async function duelSaveResult(res){
+  if(!res) return;
+  if(!sb || !state.user){
+    duel.pending = res;
+    if(duelIsCurrent(res.gid)){ duel.rec = { gid: res.gid, status: 'signin' }; duelRenderEnd(); }
+    return;
+  }
+  if(duel.pending && duel.pending.gid === res.gid) duel.pending = null;
+  if(!res.proof || !res.nonce || !res.map) return;    // بلا إثبات السيرفر يرفضه — ما نحاول
+  const uid = state.user.uid;
+  if(duelIsCurrent(res.gid)){ duel.rec = { gid: res.gid, status: 'saving' }; duelRenderEnd(); }
+  try{
+    const data = await tajammoRpc('tajammo_record_duel', {
+      p_game_id: res.gid, p_slot: res.slot, p_score: res.score, p_place: res.place, p_players: res.players,
+      p_nonce: res.nonce, p_map: res.map
+    });
+    duelApplyStats(uid, data);                     // حتى لو طلع من الشاشة — الأرقام صحيحة
+    if(!duelIsCurrent(res.gid)) return;
+    duel.rec = { gid: res.gid, status: 'saved' };
+    duelRenderEnd();
+    /* انحفظ هسه (مو تكرار): نخبّر الكل «أحد حفظ» — اللي حفظوا قبلي يرجعون
+       يسألون السيرفر، فيلكوني حتى لو سجّلت دخول متأخر */
+    if(!(data && data.dup === true)) duelSend('fr', { to: 0 });
+    duelFetchMembers(res.gid);
+  }catch(e){
+    const code = e && e.code;
+    if(code === 'SIGNIN_REQUIRED'){
+      /* الجلسة انتهت: ننتظر تسجيل الدخول من جديد */
+      duel.pending = res;
+      if(duelIsCurrent(res.gid)){ duel.rec = { gid: res.gid, status: 'signin' }; duelRenderEnd(); }
+      return;
+    }
+    console.warn('مبارزة: تعذّر حفظ السكور', code);
+    if(!duelIsCurrent(res.gid)) return;
+    if(code === 'TOO_SOON' && !res.retried){
+      /* آخر مبارزة انحفظتلي قبل أقل من ١٥ ثانية (جولة سريعة ورا جولة): نعيد
+         مرة وحدة بعد ١٦ ثانية — بس إذا بعدني على بطاقة نهاية هاي الجولة */
+      duel.rec = { gid: res.gid, status: 'error', msg: duelRecErrorText('TOO_SOON_WAIT'), retry: null };
+      duelRenderEnd();
+      if(duel.recTimer) clearTimeout(duel.recTimer);
+      duel.recTimer = setTimeout(()=>{
+        duel.recTimer = null;
+        if(duelIsCurrent(res.gid) && state.screen === 'duel-end') duelSaveResult(Object.assign({}, res, { retried: true }));
+      }, DUEL_TOO_SOON_RETRY_MS);
+      return;
+    }
+    const canRetry = code === 'NETWORK' || code === 'OFFLINE';
+    duel.rec = { gid: res.gid, status: 'error', msg: duelRecErrorText(code), retry: canRetry ? res : null };
+    duelRenderEnd();
+  }
+}
+
+function duelRecErrorText(code){
+  switch(code){
+    case 'TOO_SOON_WAIT': return '...آخر مبارزة انحفظتلك قبل ثواني — راح نحاول نحفظ هاي بعد شوية';
+    case 'TOO_SOON':    return 'ما انحفظت هاي الجولة — آخر مبارزة انحفظتلك قبل ثواني';
+    case 'SLOT_TAKEN':  return 'ما انحفظ سكورك — مكانك بهاي الجولة محفوظ لحساب ثاني';
+    case 'BAD_INPUT':   return 'ما انحفظ سكورك — نتيجة الجولة مو مقبولة';
+    case 'BAD_PROOF':   return 'ما انحفظ سكورك — ما كدرنا نتأكد من مكانك بهاي الجولة';
+    case 'TOO_MANY':    return 'ما انحفظ سكورك — وصلت الحد اليومي للمبارزات المحفوظة';
+    case 'NO_PROOF':    return 'سكور هاي الجولة ما ينحفظ — تكدر تلعب جولة ثانية عادي';
+    default:            return 'تعذّر حفظ سكورك — تأكد من الإنترنت';
+  }
+}
+
+/* أرقام الحساب من رد السيرفر (مو من حسابنا هنا) */
+function duelApplyStats(uid, data){
+  const u = state.user;
+  if(!u || u.uid !== uid || !data || typeof data !== 'object') return;
+  [['gamesPlayed', 'games_played'], ['totalPoints', 'total_points'], ['duelGames', 'duel_games'],
+   ['duelWins', 'duel_wins'], ['duelBest', 'duel_best']].forEach(([k, s])=>{
+    const v = data[s];
+    if(typeof v === 'number' && isFinite(v)) u[k] = v;
+  });
+}
+
+/* سجّل دخول (أو طلع) — من main.js. الـpresence يتحدّث (شارة «عنده حساب»)،
+   والسكور اللي ينتظر ينحفظ إذا بعده بالوقت */
+function duelOnAuthChanged(){
+  duelTrack();
+  const res = duel.pending;
+  if(!res || !state.user || !sb) return;
+  if(Date.now() - res.at > DUEL_PENDING_MS){ duel.pending = null; return; }
+  duelSaveResult(res);
+}
+
+/* علاقتي بكل لاعب — كل اللي يجي من السيرفر نفحصه: رقم لاعب موجود (مو
+   أنا)، حالة معروفة، ورقم طلب بشكل uuid */
+function duelSafeMembers(list){
+  const out = {};
+  if(!Array.isArray(list)) return out;
+  const me = duelPlayer(duel.myKey);
+  list.slice(0, DUEL_MAX_PLAYERS).forEach(m=>{
+    if(!m || typeof m !== 'object') return;
+    const slot = parseInt(m.slot, 10);
+    if(!(slot >= 1 && slot <= DUEL_MAX_PLAYERS) || (me && slot === me.slot)) return;
+    if(!duel.players.some(p => p.slot === slot)) return;
+    if(DUEL_FR_STATUSES.indexOf(m.status) === -1) return;
+    const req = (typeof m.request_id === 'string' && DUEL_UUID_RE.test(m.request_id)) ? m.request_id : null;
+    if(m.status === 'incoming' && !req) return;
+    out[slot] = { status: m.status, req: m.status === 'incoming' ? req : null };
+  });
+  return out;
+}
+
+async function duelFetchMembers(gid){
+  if(!sb || !state.user || !duelIsCurrent(gid)) return;
+  if(!duel.rec || duel.rec.gid !== gid || duel.rec.status !== 'saved') return;
+  if(duel.frFetching === gid){ duel.frAgain = true; return; }
+  duel.frFetching = gid;
+  duel.frAgain = false;
+  const uid = state.user.uid;
+  let list = null, code = '';
+  try{ list = await tajammoRpc('tajammo_duel_members', { p_game_id: gid }); }
+  catch(e){ code = (e && e.code) || 'NETWORK'; }
+  if(duel.frFetching === gid) duel.frFetching = '';
+  if(!duelIsCurrent(gid) || !state.user || state.user.uid !== uid) return;
+  if(!code){
+    const fresh = duelSafeMembers(list);
+    /* «رفضت» نخليها لحد ما السيرفر يكول شي غير «none» — حتى ما يرجع
+       زر «➕ صداقة» جنب اللي توّه رفضناه */
+    Object.keys(duel.members).forEach(s=>{
+      if(duel.members[s].status === 'declined' && (!fresh[s] || fresh[s].status === 'none')) fresh[s] = duel.members[s];
+    });
+    duel.members = fresh;
+    duelRenderEnd();
+  } else if(code === 'NOT_IN_GAME' || code === 'SIGNIN_REQUIRED'){
+    return;                                        // ما نعيد — ما راح يتغير
+  }
+  if(duel.frAgain){ duel.frAgain = false; duelFetchMembers(gid); return; }
+  duelScheduleMembersRetry(gid);
+}
+
+/* لاعبين عندهم حساب وبعدهم ما بانوا (يمكن سكورهم بعده دا ينحفظ) — نعيد
+   نسأل كم مرة، وبعدها نوقف */
+function duelScheduleMembersRetry(gid){
+  if(duel.frTries >= DUEL_FR_RETRIES) return;
+  const out = duelOut();
+  const waiting = duel.players.some(p => p.key !== duel.myKey && !out[p.key] && p.acct && !duel.members[p.slot]);
+  if(!waiting) return;
+  duel.frTries++;
+  duel.frTimers.push(setTimeout(()=>{
+    if(state.screen === 'duel-end') duelFetchMembers(gid);
+  }, DUEL_FR_RETRY_MS));
+}
+
+/* تنبيه (fr، رجعنا للتطبيق): نسأل السيرفر بعد لحظة — كذا تنبيه ورا بعض = سؤال واحد */
+function duelPokeMembers(){
+  if(duel.frPoke || duel.frPokes >= DUEL_FR_MAX_POKES) return;
+  if(!duel.rec || duel.rec.status !== 'saved') return;
+  duel.frPokes++;
+  const gid = duel.gid;
+  duel.frPoke = setTimeout(()=>{ duel.frPoke = null; duelFetchMembers(gid); }, 400);
+}
+
+/* لاعب بالغرفة دزّلي طلب (أو قبل طلبي). الرسالة بيها رقمي بس — ما نصدّقها،
+   بس تنبّهنا نسأل السيرفر */
+function duelOnFr(p){
+  if(!p || p.round !== duel.round || duel.phase !== 'end' || !state.user) return;
+  /* to = 0: «أحد حفظ سكوره هسه» (يمكن سجّل دخول متأخر) — نسأل السيرفر
+     منو صار يبيّن. نفس التأخير والسقف مال باقي التنبيهات */
+  if(p.to === 0){ duelPokeMembers(); return; }
+  const me = duelPlayer(duel.myKey);
+  if(!me || parseInt(p.to, 10) !== me.slot) return;
+  if(typeof friendsInvalidate === 'function') friendsInvalidate();
+  duelPokeMembers();
+}
+
+/* NAME_LOCKED (اسمي موقوف — السيرفر يفحصه قبل NAME_REQUIRED): رسالة
+   «اسمك موقوف لأنه خالف الشروط» بس، بلا نافذة الاسم، ونعلّمه موقوف بشاشة
+   الأصدقاء هم */
+function duelOnNameLocked(uid){
+  if(typeof friendsMarkLocked === 'function') friendsMarkLocked(uid);
+  duel.frMsg = duelFrErrorText('NAME_LOCKED');
+}
+
+async function duelAddFriend(slot){
+  const gid = duel.gid;
+  const m = duel.members[slot];
+  if(!state.user || !duelIsCurrent(gid) || duel.frBusy[slot] || !m || m.status !== 'none') return;
+  const uid = state.user.uid;
+  duel.frBusy[slot] = true;
+  duel.frMsg = '';
+  duelRenderEnd();
+  try{
+    const data = await tajammoRpc('tajammo_send_friend_request', { p_game_id: gid, p_slot: slot });
+    if(!duelIsCurrent(gid)) return;
+    const st = data && data.status === 'friends' ? 'friends' : 'outgoing';
+    duel.members[slot] = { status: st, req: null };
+    duelSend('fr', { to: slot });
+    if(st === 'friends' && typeof friendsInvalidate === 'function') friendsInvalidate();
+  }catch(e){
+    if(!duelIsCurrent(gid)) return;
+    const code = e && e.code;
+    /* اسمي موقوف: رسالة بس — ولا نافذة ولا إعادة */
+    if(code === 'NAME_LOCKED'){ duelOnNameLocked(uid); return; }
+    /* ما عنده «اسم الأصدقاء» بعد: يختاره، وبعدها نعيد نفس الطلب */
+    if(code === 'NAME_REQUIRED'){ duelAskFriendName(gid, ()=> duelAddFriend(slot)); return; }
+    if(code === 'UNAVAILABLE') duel.members[slot] = { status: 'unavailable', req: null };
+    duel.frMsg = duelFrErrorText(code);
+  }finally{
+    if(duelIsCurrent(gid)){ delete duel.frBusy[slot]; duelRenderEnd(); }
+  }
+}
+
+/* الطلب والقبول يحتاجون اسم يشوفه الثاني (السيرفر يرجّع NAME_REQUIRED).
+   نافذة الاسم (js/friends.js) تنفتح فوق بطاقة النهاية، وبعد ما يحفظ الاسم
+   نعيد الطلب — بس إذا بعدنا على نفس الجولة */
+function duelAskFriendName(gid, retry){
+  if(typeof friendsEnsureName !== 'function'){ duel.frMsg = duelFrErrorText('NAME_REQUIRED'); return; }
+  friendsEnsureName(()=>{ if(duelIsCurrent(gid) && state.screen === 'duel-end') retry(); }, 'duel');
+}
+
+async function duelAnswerFriend(slot, accept){
+  const gid = duel.gid;
+  const m = duel.members[slot];
+  if(!state.user || !duelIsCurrent(gid) || duel.frBusy[slot] || !m || m.status !== 'incoming' || !m.req) return;
+  const uid = state.user.uid;
+  duel.frBusy[slot] = true;
+  duel.frMsg = '';
+  duelRenderEnd();
+  let refetch = false;
+  try{
+    const data = await tajammoRpc('tajammo_respond_friend_request', { p_request_id: m.req, p_accept: !!accept });
+    if(typeof friendsInvalidate === 'function') friendsInvalidate();
+    if(!duelIsCurrent(gid)) return;
+    if(data && data.status === 'friends'){
+      duel.members[slot] = { status: 'friends', req: null };
+      duelSend('fr', { to: slot });
+    } else {
+      duel.members[slot] = { status: 'declined', req: null };
+    }
+  }catch(e){
+    if(!duelIsCurrent(gid)) return;
+    /* اسمي موقوف (بالقبول بس — الرفض يمشي): رسالة بس، والطلب يبقى ينتظر */
+    if((e && e.code) === 'NAME_LOCKED'){ duelOnNameLocked(uid); return; }
+    if(accept && (e && e.code) === 'NAME_REQUIRED'){
+      duelAskFriendName(gid, ()=> duelAnswerFriend(slot, true));
+      return;
+    }
+    duel.frMsg = duelFrErrorText(e && e.code);
+    refetch = (e && e.code) === 'NOT_FOUND';      // انلغى أو انحظر — نشوف شنو صار
+  }finally{
+    if(duelIsCurrent(gid)){ delete duel.frBusy[slot]; duelRenderEnd(); }
+  }
+  if(refetch) duelFetchMembers(gid);
+}
+
+function duelFrErrorText(code){
+  if(typeof friendErrorText === 'function') return friendErrorText(code);
+  return 'تعذّر الاتصال — تأكد من الإنترنت وجرّب مرة ثانية.';
+}
+
+/* زر الصداقة جنب كل لاعب بالترتيب النهائي — مو جنبي، ومو جنب اللي طلع،
+   وبس إذا سكوري انحفظ (السيرفر ما يسمح غير هيج أصلاً) */
+function duelFrHtml(p){
+  if(!state.user || !p || p.key === duel.myKey || duelOut()[p.key]) return '';
+  if(!duel.rec || duel.rec.gid !== duel.gid || duel.rec.status !== 'saved') return '';
+  const m = duel.members[p.slot];
+  if(!m) return '';
+  const s = p.slot;
+  if(duel.frBusy[s]) return `<span class="duel-fr"><span class="duel-fr-note">...</span></span>`;
+  switch(m.status){
+    case 'none':
+      return `<span class="duel-fr"><button type="button" class="btn btn-ghost btn-sm" data-fr-add="${s}">➕ صداقة</button></span>`;
+    case 'outgoing':
+      return `<span class="duel-fr"><span class="duel-fr-note">⏳ انرسل</span></span>`;
+    case 'incoming':
+      return `<span class="duel-fr"><span class="duel-fr-note lead">يريد يضيفك لأصدقائه</span>
+        <button type="button" class="btn btn-gold btn-sm" data-fr-yes="${s}">قبول</button>
+        <button type="button" class="btn btn-ghost btn-sm" data-fr-no="${s}">رفض</button></span>`;
+    case 'friends':
+      return `<span class="duel-fr"><span class="duel-fr-note ok">✓ صديقك</span></span>`;
+    case 'declined':
+      return `<span class="duel-fr"><span class="duel-fr-note">رفضت الطلب</span></span>`;
+    default:
+      return '';                                   // unavailable: ولا شي
+  }
+}
+
+/* سطر حفظ السكور تحت الترتيب النهائي */
+function duelRecHtml(){
+  const r = duel.rec;
+  if(!r || r.gid !== duel.gid) return '';
+  if(r.status === 'signin'){
+    return `<div class="reward-line muted duel-rec">
+      إذا تريد تسجّل سكورك وتضيف اللاعبين لقائمة أصدقائك، سجّل حسابك
+      <div class="btn-row" style="justify-content:center; margin-top:10px;">
+        <button type="button" class="btn btn-gold btn-sm" id="duel-signin">سجّل حسابك</button>
+      </div></div>`;
+  }
+  if(r.status === 'saving') return `<div class="reward-line muted duel-rec">...جاري حفظ سكورك</div>`;
+  if(r.status === 'saved'){
+    const canAdd = Object.keys(duel.members).some(s => duel.members[s].status === 'none');
+    return `<div class="reward-line duel-rec">✓ انحفظ سكورك</div>
+      ${canAdd ? '<div class="section-sub duel-rec-hint">اضغط «➕ صداقة» جنب اللاعب حتى تضيفه لأصدقائك</div>' : ''}`;
+  }
+  return `<div class="reward-line muted duel-rec">${escapeAttr(r.msg || '')}
+    ${r.retry ? `<div class="btn-row" style="justify-content:center; margin-top:10px;">
+      <button type="button" class="btn btn-ghost btn-sm" id="duel-rec-retry">حاول مرة ثانية</button></div>` : ''}</div>`;
 }
 
 /* ============================ الشاشات ============================ */
@@ -997,7 +1645,7 @@ function renderDuelHome(){
         ).join('')}</div>
       </div>
       <div class="btn-row" style="margin-top:12px;">
-        <button class="btn btn-gold" id="duel-host" ${duel.busy ? 'disabled' : ''}>${duel.busy ? '...جاري تحميل الأسئلة' : 'افتح غرفة'}</button>
+        <button class="btn btn-gold" id="duel-host" ${duel.busy ? 'disabled' : ''}>${!duel.busy ? 'افتح غرفة' : duel.busyAd ? '...لحظة' : '...جاري تحميل الأسئلة'}</button>
       </div>
     </div>
 
@@ -1005,7 +1653,7 @@ function renderDuelHome(){
       <div class="section-title" style="font-size:16px;">عندك كود؟</div>
       <div class="duel-join">
         <input type="text" id="duel-code-in" inputmode="numeric" maxlength="4" dir="ltr" placeholder="١٢٣٤" value="${escapeAttr(duel.joinInput)}"/>
-        <button class="btn btn-gold" id="duel-join" ${duel.busy ? 'disabled' : ''}>ادخل</button>
+        <button class="btn btn-gold" id="duel-join" ${duel.busy ? 'disabled' : ''}>${duel.busy ? '...' : 'ادخل'}</button>
       </div>
     </div>
     ${duel.error ? `<div class="section-sub duel-error">${escapeAttr(duel.error)}</div>` : ''}
@@ -1106,15 +1754,15 @@ function duelAnsweredText(){
 }
 
 /* الترتيب النهائي: ميداليات حسب المركز (المتعادلين نفس الميدالية) وتاج
-   للأول؛ اللي طلع آخر القائمة بلا مركز */
-function duelRankListHtml(){
+   للأول؛ اللي طلع آخر القائمة بلا مركز. withFr: أزرار الصداقة (شاشة النهاية بس) */
+function duelRankListHtml(withFr){
   const medals = ['🥇', '🥈', '🥉'];
   const out = duelOut();
   return `<div class="duel-ranklist">${duelRanking().map(p => { const pl = duelPlace(p); return `
     <div class="duel-rankrow${p.key === duel.myKey ? ' me' : ''}${out[p.key] ? ' gone' : ''}">
       <span class="duel-rankpos">${pl ? (medals[pl - 1] || duelNum(pl)) : '–'}</span>
       <span class="duel-face">${duelFace(p.look, 40, p.slot)}${pl === 1 ? '<i class="duel-crown" aria-hidden="true">👑</i>' : ''}</span>
-      <span class="duel-rankname"><span>${duelLabel(p)}${out[p.key] ? ' · طلع' : ''}</span>${duelTitleHtml(p.look)}</span>
+      <span class="duel-rankname"><span>${duelLabel(p)}${out[p.key] ? ' · طلع' : ''}</span>${duelTitleHtml(p.look)}${withFr ? duelFrHtml(p) : ''}</span>
       <b class="display">${duelNum(duel.scores[p.key] || 0)}</b>
     </div>`; }).join('')}</div>`;
 }
@@ -1209,7 +1857,9 @@ function renderDuelEnd(){
     : `<div class="section-sub" style="width:100%;">${duel.endReason ? escapeAttr(duel.endReason) : 'صاحب الغرفة يكدر يبدي جولة ثانية <span class="duel-dots"></span>'}</div>`;
   const wrap = el(`<div class="panel" style="text-align:center;">
     <div class="section-title" style="justify-content:center; font-size:24px;">${title}</div>
-    ${duelRankListHtml()}
+    ${duelRankListHtml(true)}
+    ${duelRecHtml()}
+    ${duel.frMsg ? `<div class="section-sub duel-error">${escapeAttr(duel.frMsg)}</div>` : ''}
     <div class="btn-row" style="justify-content:center;">
       ${againHtml}
       <button class="btn btn-ghost" id="duel-quit">طلعة</button>
@@ -1218,5 +1868,19 @@ function renderDuelEnd(){
   const again = wrap.querySelector('#duel-again');
   if(again) again.addEventListener('click', ()=>{ if(canAgain) duelStartRound(); });
   wrap.querySelector('#duel-quit').addEventListener('click', duelHome);
+  const num = (b, attr) => parseInt(b.getAttribute(attr), 10);
+  wrap.querySelectorAll('[data-fr-add]').forEach(b => b.addEventListener('click', ()=> duelAddFriend(num(b, 'data-fr-add'))));
+  wrap.querySelectorAll('[data-fr-yes]').forEach(b => b.addEventListener('click', ()=> duelAnswerFriend(num(b, 'data-fr-yes'), true)));
+  wrap.querySelectorAll('[data-fr-no]').forEach(b => b.addEventListener('click', ()=> duelAnswerFriend(num(b, 'data-fr-no'), false)));
+  const signin = wrap.querySelector('#duel-signin');
+  if(signin) signin.addEventListener('click', ()=>{
+    /* authFromDuel: تنسد لحالها إذا بدت جولة ثانية أو طلعنا (duelCloseEndModals) */
+    state.showAuthModal = true; state.authMode = 'signin'; state.authError = ''; state.authFromDuel = true; render();
+  });
+  const retry = wrap.querySelector('#duel-rec-retry');
+  if(retry) retry.addEventListener('click', ()=>{
+    const res = duel.rec && duel.rec.retry;
+    if(res && res.gid === duel.gid) duelSaveResult(res);
+  });
   return wrap;
 }

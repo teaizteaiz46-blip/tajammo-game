@@ -477,7 +477,11 @@ async function loadOrCreateProfile(authUser){
     theme: data.equipped_theme || null,
     title: data.equipped_title || null,
     fx: data.equipped_fx || null,
-    termsAcceptedAt: data.terms_accepted_at || null
+    termsAcceptedAt: data.terms_accepted_at || null,
+    // المبارزة: تنحسب بالسيرفر بس (tajammo_record_duel)
+    duelGames: data.duel_games || 0,
+    duelWins: data.duel_wins || 0,
+    duelBest: data.duel_best || 0
   };
 }
 
@@ -498,6 +502,35 @@ async function recordGameResult(totalPoints){
     console.warn('تعذّر حفظ الإحصائيات', e);
     return null;
   }
+}
+
+/* ============================ دوال المبارزة والأصدقاء ============================
+   غلاف رفيع لـ sb.rpc: يرجّع البيانات، أو يرمي خطأ بيه code — رمز قصير من
+   السيرفر (SIGNIN_REQUIRED، TOO_SOON...)، أو OFFLINE إذا ماكو اتصال، أو
+   NETWORK لأي شي ثاني. كل شاشة تترجم الرمز لرسالة تناسبها. */
+const TAJAMMO_RPC_CODES = ['SIGNIN_REQUIRED', 'BAD_INPUT', 'BAD_PROOF', 'TOO_SOON', 'SLOT_TAKEN', 'NOT_IN_GAME',
+                           'NOT_READY', 'UNAVAILABLE', 'TOO_MANY', 'NOT_FOUND',
+                           /* «اسم الأصدقاء» (tajammo_set_friend_name، والطلب/القبول بلا اسم) */
+                           'NAME_REQUIRED', 'NAME_LENGTH', 'NAME_CHARS', 'NAME_CONTACT', 'NAME_OFFENSIVE', 'NAME_LOCKED',
+                           /* السيرفر ما عنده موافقتي على الشروط (tajammo_set_friend_name) */
+                           'TERMS_REQUIRED'];
+
+function tajammoRpcCode(err){
+  const m = String((err && (err.message || err.details || err.hint)) || err || '').toUpperCase();
+  return TAJAMMO_RPC_CODES.find(c => m.indexOf(c) !== -1) || 'NETWORK';
+}
+
+async function tajammoRpc(name, params){
+  if(!sb){ const e = new Error('OFFLINE'); e.code = 'OFFLINE'; throw e; }
+  let res;
+  try{ res = await sb.rpc(name, params || {}); }
+  catch(e){ const err = new Error(String(e && e.message || e)); err.code = tajammoRpcCode(e); throw err; }
+  if(res && res.error){
+    const err = new Error(String(res.error.message || 'RPC_ERROR'));
+    err.code = tajammoRpcCode(res.error);
+    throw err;
+  }
+  return res ? res.data : null;
 }
 
 /* ============================ ترتيب الفرق العام ============================ */

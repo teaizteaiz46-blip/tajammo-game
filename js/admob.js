@@ -151,11 +151,101 @@ async function showBannerAd(){
 
 async function showInterstitialAd(){
   if(!admobReady) return;
+  /* هذا يحمّل إعلان جديد ويعرضه، فالإعلان المحمّل مسبقاً (تحت) ينستهلك وياه */
+  interstitialPreload = null;
   try{
     const { AdMob } = window.Capacitor.Plugins;
     await AdMob.prepareInterstitial({ adId: adIds().interstitial, isTesting: adTestMode() });
     await AdMob.showInterstitial();
   }catch(e){ console.warn('تعذّر عرض الإعلان البيني', e); }
+}
+
+/* ─────────────────────────────────────────────────────────────────────
+   إعلان قبل الدخول (المبارزة: «افتح غرفة» / «ادخل»)
+
+   نحمّله مسبقاً لمن تنفتح شاشة المبارزة، فلمن يضغط اللاعب يطلع فوراً.
+   showInterstitialAndWait تنتظر لحد ما اللاعب يسد الإعلان، بس **ما ترفض
+   أبداً ولا تعلك**: ماكو إعلان، ما لحق يتحمّل، فشل، أو بالمتصفح = تكمل
+   على طول. وأكو سقف وقت حتى لو الإضافة ما دزّت إشعار الإغلاق.
+   showInterstitial بالإضافة ترجع أول ما يطلع الإعلان (مو لمن ينسد)، فنراقب
+   حدث الإغلاق بنفسنا.
+   ───────────────────────────────────────────────────────────────────── */
+let interstitialPreload = null;                    // { promise, loading, loaded, at }
+const INTERSTITIAL_MAX_AGE_MS = 50 * 60 * 1000;    // إعلانات كوكل تنتهي بعد ساعة
+
+function preloadInterstitialAd(){
+  if(!isNativeApp() || !admobReady) return null;
+  const cur = interstitialPreload;
+  if(cur && (cur.loading || (cur.loaded && Date.now() - cur.at < INTERSTITIAL_MAX_AGE_MS))) return cur.promise;
+  let AdMob = null;
+  try{ AdMob = window.Capacitor.Plugins.AdMob; }catch(e){}
+  if(!AdMob || typeof AdMob.prepareInterstitial !== 'function') return null;
+  const entry = { promise: null, loading: true, loaded: false, at: 0 };
+  interstitialPreload = entry;
+  entry.promise = Promise.resolve()
+    .then(()=> AdMob.prepareInterstitial({ adId: adIds().interstitial, isTesting: adTestMode() }))
+    .then(()=> true, e=>{ console.warn('تعذّر تحميل الإعلان البيني', e); return false; })
+    .then(ok=>{
+      entry.loading = false;
+      entry.loaded = ok;
+      entry.at = Date.now();
+      if(!ok && interstitialPreload === entry) interstitialPreload = null;   // المرة الجاية نحاول من جديد
+      return ok;
+    });
+  return entry.promise;
+}
+
+/* opts.loadWaitMs: إذا ما جان محمّل، شكد ننتظره (بعدها نكمل بلاه)
+   opts.capMs: أقصى وقت ننتظر بيه الإعلان كله — صمام أمان
+   opts.stillWanted: دالة تنفحص لحظة قبل ما يطلع الإعلان (مثلاً اللاعب طلع من
+     الشاشة وهو ينتظر التحميل) — إذا رجعت false ما نطلّعه، والمحمّل يبقى للمرة الجاية
+   ترجع true إذا الإعلان طلع وانسد، وfalse بأي حالة ثانية */
+function showInterstitialAndWait(opts){
+  const loadWaitMs = (opts && opts.loadWaitMs) || 3000;
+  const capMs = (opts && opts.capMs) || 45000;
+  const stillWanted = (opts && typeof opts.stillWanted === 'function') ? opts.stillWanted : null;
+  const wanted = ()=>{ try{ return !stillWanted || !!stillWanted(); }catch(e){ return false; } };
+  return new Promise(resolve=>{
+    if(!isNativeApp() || !admobReady){ resolve(false); return; }
+    let done = false;
+    const handles = [];
+    const drop = h=>{ try{ h && h.remove && h.remove(); }catch(e){} };
+    const finish = shown=>{
+      if(done) return;
+      done = true;
+      clearTimeout(cap);
+      handles.forEach(drop);
+      resolve(shown);
+    };
+    const cap = setTimeout(()=> finish(false), capMs);
+    (async ()=>{
+      try{
+        const AdMob = window.Capacitor.Plugins.AdMob;
+        const loading = preloadInterstitialAd();
+        if(!AdMob || !loading){ finish(false); return; }
+        const ready = await Promise.race([loading, new Promise(r => setTimeout(()=> r(false), loadWaitMs))]);
+        if(done) return;
+        if(!ready){ finish(false); return; }   // يكمل يتحمّل بالخلفية للمرة الجاية
+        if(!wanted()){ finish(false); return; }   // ما نحتاجه هسه — المحمّل يبقى
+        const listen = async (ev, fn)=>{
+          try{
+            const h = await AdMob.addListener(ev, fn);
+            if(done) drop(h); else handles.push(h);
+          }catch(e){ /* بلا هذا الحدث — السقف يكفي */ }
+        };
+        await listen('interstitialAdDismissed', ()=> finish(true));
+        await listen('interstitialAdFailedToShow', ()=> finish(false));
+        if(done) return;
+        /* آخر فحص لحظة قبل العرض (المستمعين ياخذون وقت) */
+        if(!wanted()){ finish(false); return; }
+        interstitialPreload = null;            // هذا الإعلان راح ينعرض — اللي بعده يتحمّل من جديد
+        await AdMob.showInterstitial();
+      }catch(e){
+        console.warn('تعذّر عرض الإعلان البيني', e);
+        finish(false);
+      }
+    })();
+  });
 }
 
 /* ─────────────────────────────────────────────────────────────────────

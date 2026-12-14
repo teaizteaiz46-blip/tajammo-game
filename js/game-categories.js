@@ -793,6 +793,8 @@ function renderAccountOverlay(){
       </div>
     </div>
     <button class="btn btn-ghost" id="acc-shop" style="width:100%; margin-bottom:14px;">🪙 متجر الكوينز — صورة بروفايل وإطار ذهبي</button>
+    <button class="btn btn-ghost" id="acc-friends" style="width:100%; margin-bottom:14px;">👥 أصدقائي${
+      (typeof friendsBadgeCount === 'function' && friendsBadgeCount()) ? ` (${friendsBadgeCount()} طلب جديد)` : ''}</button>
     <div id="acc-blocked"></div>
     ${state.accountError ? `<div style="color:var(--rose); font-size:13px; margin-bottom:10px;">${escapeAttr(state.accountError)}</div>` : ''}
     <div class="btn-row" style="justify-content:center; margin-top:6px; flex-wrap:wrap;">
@@ -820,6 +822,7 @@ function renderAccountOverlay(){
 
   modal.querySelector('#acc-close').addEventListener('click', closeAccountModal);
   modal.querySelector('#acc-shop').addEventListener('click', openShop);
+  modal.querySelector('#acc-friends').addEventListener('click', ()=>{ closeAccountModal(); openFriends(); });
   modal.querySelector('#acc-signout').addEventListener('click', ()=>{
     closeAccountModal();
     signOutUser();
@@ -836,9 +839,26 @@ function renderAccountOverlay(){
 }
 
 /* ============================ AUTH OVERLAY ============================ */
+/* اللي يكتبه بالنافذة ينحفظ بـstate.authDraft أول بأول: أي رسم جديد للشاشة
+   (مثلاً المبارزة تتحدّث تحتها) يبني النافذة من جديد ويرجّع نفس القيم بدل
+   ما تنمسح. والقيم (حتى الرمز السري) تنمسح أول ما تنسد النافذة. */
+function authDraft(){
+  if(!state.authDraft || typeof state.authDraft !== 'object') state.authDraft = { email: '', password: '', password2: '' };
+  return state.authDraft;
+}
+
+/* سد نافذة الدخول من أي مكان (إلغاء، دخل، المبارزة بدت جولة ثانية...) */
+function closeAuthModal(){
+  state.showAuthModal = false;
+  state.authError = '';
+  state.authFromDuel = false;     // انفتحت من بطاقة نهاية المبارزة (js/game-duel.js)
+  state.authDraft = null;
+}
+
 function renderAuthOverlay(){
   const overlay = el(`<div class="overlay"></div>`);
   const isSignup = state.authMode === 'signup';
+  const draft = authDraft();
 
   const modal = el(`<div class="q-modal" style="max-width:400px; text-align:right;">
     <div style="display:flex; gap:10px; justify-content:center; margin-bottom:22px;">
@@ -864,9 +884,17 @@ function renderAuthOverlay(){
     </div>
   </div>`);
 
+  /* القيم تنحط بالـvalue مو بالـHTML (الرمز السري ما ينكتب بصفة بالصفحة) */
+  [['#auth-email', 'email'], ['#auth-password', 'password'], ['#auth-password2', 'password2']].forEach(([sel, k])=>{
+    const inp = modal.querySelector(sel);
+    if(!inp) return;
+    inp.value = typeof draft[k] === 'string' ? draft[k] : '';
+    inp.addEventListener('input', e=>{ authDraft()[k] = e.target.value; });
+  });
+
   modal.querySelector('#tab-signin').addEventListener('click', ()=>{ state.authMode='signin'; state.authError=''; render(); });
   modal.querySelector('#tab-signup').addEventListener('click', ()=>{ state.authMode='signup'; state.authError=''; render(); });
-  modal.querySelector('#auth-close').addEventListener('click', ()=>{ state.showAuthModal=false; state.authError=''; render(); });
+  modal.querySelector('#auth-close').addEventListener('click', ()=>{ closeAuthModal(); render(); });
 
   modal.querySelector('#auth-submit').addEventListener('click', async ()=>{
     const email = modal.querySelector('#auth-email').value.trim();
@@ -888,7 +916,7 @@ function renderAuthOverlay(){
       } else {
         await signInWithEmail(email, password);
         state.authBusy = false;
-        state.showAuthModal = false;
+        closeAuthModal();
         render();
       }
     } catch(e){

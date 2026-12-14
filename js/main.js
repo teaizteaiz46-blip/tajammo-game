@@ -8,6 +8,10 @@ if(sb){
     }
     render();
     onUserChanged();            // الثيم والباقات المفتوحة من متجر الكوينز
+    /* المبارزة: سكور ينتظر تسجيل الدخول ينحفظ هسه. الأصدقاء: عدد الطلبات
+       والقائمة مال الحساب الجديد (أو تنمسح إذا طلع) */
+    if(typeof duelOnAuthChanged === 'function') duelOnAuthChanged();
+    if(typeof friendsOnAuthChanged === 'function') friendsOnAuthChanged();
   });
 }
 

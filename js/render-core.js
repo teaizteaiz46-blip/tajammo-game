@@ -1,6 +1,29 @@
 /* ============================ RENDER ROOT ============================ */
+
+/* حقل يكتب بيه اللاعب داخل نافذة (الدخول، اسم الأصدقاء، البلاغ...): أي رسم
+   جديد يبني النافذة من الصفر (مثلاً المبارزة تتحدّث تحتها). القيم نفسها
+   محفوظة بالحالة؛ هنا نرجّع المؤشر لنفس الحقل وبنفس المكان، حتى ما ينسد
+   الكيبورد بنص الكتابة. */
+function overlayFocusSnapshot(){
+  try{
+    const a = document.activeElement;
+    if(!a || !a.id || a.tagName !== 'INPUT' || !a.closest || !a.closest('.overlay')) return null;
+    let s = null, e = null;
+    try{ s = a.selectionStart; e = a.selectionEnd; }catch(err){ /* checkbox وأمثاله */ }
+    return { id: a.id, s, e };
+  }catch(err){ return null; }
+}
+function overlayFocusRestore(f){
+  if(!f) return;
+  const n = document.getElementById(f.id);
+  if(!n || n.tagName !== 'INPUT' || !n.closest('.overlay')) return;
+  try{ n.focus({ preventScroll: true }); }catch(err){ try{ n.focus(); }catch(err2){} }
+  if(typeof f.s === 'number' && typeof f.e === 'number'){ try{ n.setSelectionRange(f.s, f.e); }catch(err){} }
+}
+
 function render(){
   const app = document.getElementById('app');
+  const focus = overlayFocusSnapshot();
   /* المبارزة: إذا اللاعب طلع من شاشاتها بأي طريقة، نسد الاتصال */
   if(typeof duelCleanupIfLeft === 'function') duelCleanupIfLeft();
   app.innerHTML = '';
@@ -52,6 +75,12 @@ function render(){
   if(state.showAccountModal && state.user){
     app.appendChild(renderAccountOverlay());
   }
+  /* نافذة «اسم الأصدقاء» (شاشة الأصدقاء أو نهاية المبارزة)، أو البلاغ عن لاعب (js/friends.js) */
+  if(typeof renderFriendsOverlay === 'function'){
+    const fo = renderFriendsOverlay();
+    if(fo) app.appendChild(fo);
+  }
+  overlayFocusRestore(focus);
 }
 
 function renderScreen(){
@@ -90,6 +119,7 @@ function renderScreen(){
     case 'duel-wait':     return renderDuelWait();
     case 'duel-play':     return renderDuelPlay();
     case 'duel-end':      return renderDuelEnd();
+    case 'friends':       return renderFriends();
     default:              return renderHub();
   }
 }
@@ -151,7 +181,8 @@ function renderTopbar(){
     'duel-home':'مبارزة · أونلاين',
     'duel-wait':'مبارزة · الغرفة',
     'duel-play':'مبارزة · اللعب',
-    'duel-end':'مبارزة · النتيجة'
+    'duel-end':'مبارزة · النتيجة',
+    friends:'أصدقائي'
   };
   if(crumbMap[state.screen]) bar.querySelector('.crumb').textContent = crumbMap[state.screen];
 
@@ -189,8 +220,14 @@ function renderTopbar(){
 /* ============================ HUB ============================ */
 /* ست بطاقات متساوية: كل لعبة بصورتها وزرها. قبل، كانت بطاقة وحدة كبيرة
    بصورة وزر «العب الآن»، وأربعة مربعات بأيقونات خطية بلا زر — فالعين
-   تقراهن كروابط إعدادات مو كألعاب تنلعب. */
+   تقراهن كروابط إعدادات مو كألعاب تنلعب.
+   المبارزة أول وحدة بالقائمة (قرار صاحب التطبيق 2026-12-14). */
 const HUB_GAMES = [
+  /* الوحيدة اللي تنلعب على أكثر من موبايل وتحتاج إنترنت. بلا صورة بعد —
+     مكانها رسمة سيوف بالـCSS لحد ما تجهز صورتها. */
+  { id:'card-duel',   screen:null, open:'duel', art:'⚔️', accent:'gold',
+    title:'مبارزة', desc:'انت وأصدقائك، كل واحد بموبايله — نفس الأسئلة، والأسرع يفوز',
+    players:'٢-١٠ · أونلاين', badge:'جديد' },
   { id:'card-cat',    screen:null,          img:'img/friends.webp',    accent:'gold',
     title:'لعبة الفئات', desc:'فريقين، كل فريق يختار ٣ فئات، وبكل فئة ٦ أسئلة',
     players:'٤+ لاعبين', badge:'الأكثر لعباً' },
@@ -205,12 +242,7 @@ const HUB_GAMES = [
     players:'٤-١٢ لاعب', badge:'جديد' },
   { id:'card-bomb',   screen:'bomb-setup',   img:'img/game-bomb.webp',   accent:'rose',
     title:'القنبلة الموقوتة', desc:'ثواني معدودة لكل واحد — والي يتأخر يخرج',
-    players:'٣-١٢ لاعب', badge:'جديد' },
-  /* الوحيدة اللي تنلعب على أكثر من موبايل وتحتاج إنترنت. بلا صورة بعد —
-     مكانها رسمة سيوف بالـCSS لحد ما تجهز صورتها. */
-  { id:'card-duel',   screen:null, open:'duel', art:'⚔️', accent:'gold',
-    title:'مبارزة', desc:'انت وأصدقائك، كل واحد بموبايله — نفس الأسئلة، والأسرع يفوز',
-    players:'٢-١٠ · أونلاين', badge:'جديد' }
+    players:'٣-١٢ لاعب', badge:'جديد' }
 ];
 
 function renderHub(){
@@ -218,6 +250,8 @@ function renderHub(){
      الترتيب) — حتى اللاعب يعرف إن أكو حساب ومتجر. اسم التطبيق بالشريط العلوي. */
   const u = state.user;
   const rs = state.rewardState;
+  /* طلبات الصداقة الواصلة: الرقم المحفوظ، ويتجدد بالخلفية مرة بالدقيقة أقصى شي (js/friends.js) */
+  const frCount = (u && typeof friendsRequestCount === 'function') ? friendsRequestCount() : 0;
   const dailyReady = !!(u && rs && !rs.daily_claimed && rs.ads_left > 0 && rewardedAdsReady());
   const dailyTile = !u
     ? { hot: false, b: '🎁', t: 'مكافأة يومية', s: 'سجّل حتى تاخذها' }
@@ -235,6 +269,9 @@ function renderHub(){
             <span class="hub-sub">${u.title ? `${titleName(u.title)} · ` : ''}لعبت ${u.gamesPlayed || 0} لعبة</span>
           </span>
         </button>
+        <button type="button" class="hub-friends" id="hub-friends"
+          aria-label="أصدقائي${frCount ? ' — ' + frCount + ' طلب صداقة' : ''}">👥${frCount
+          ? `<span class="hub-badge">${frCount > 9 ? '9+' : frCount}</span>` : ''}</button>
         <button type="button" class="hub-coins" id="hub-coins" aria-label="متجر الكوينز">🪙 ${u.coins || 0}</button>
       ` : `
         <span class="hub-me-text">
@@ -260,6 +297,7 @@ function renderHub(){
   });
   if(u){
     wrap.querySelector('#hub-me').addEventListener('click', openAccountModal);
+    wrap.querySelector('#hub-friends').addEventListener('click', openFriends);
     wrap.querySelector('#hub-coins').addEventListener('click', openShop);
   } else {
     wrap.querySelector('#hub-login').addEventListener('click', ()=>{

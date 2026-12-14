@@ -937,3 +937,46 @@
   .duel-picker .avatar{border-color:var(--line);}
   .duel-picker.me .avatar{border:2px solid var(--gold);}
   .duel-status{margin-top:14px; text-align:center; color:var(--muted); font-size:14px;}
+  /* نهاية المبارزة: حفظ السكور + أزرار الصداقة جنب كل لاعب */
+  .duel-rec{margin:4px auto 10px;}
+  .duel-rec-hint{text-align:center; margin:0 0 10px;}
+  .duel-fr{display:flex; flex-wrap:wrap; align-items:center; gap:6px; margin-top:5px;}
+  .duel-fr .btn{padding:5px 11px; font-size:12px; border-radius:8px;}
+  .duel-fr-note{font-size:12px; color:var(--muted);}
+  .duel-fr-note.ok{color:var(--sage); font-weight:700;}
+  .duel-fr-note.lead{flex-basis:100%;}
+
+  /* زر «أصدقائي» بالرئيسية + شارة الطلبات */
+  .hub-friends{
+    position:relative; flex:0 0 auto; cursor:pointer; width:42px; height:42px; padding:0;
+    display:inline-flex; align-items:center; justify-content:center; font-size:20px;
+    background:var(--panel-2); border:1px solid var(--line); border-radius:50%; color:var(--ivory);
+  }
+  .hub-badge{
+    position:absolute; top:-5px; left:-5px; min-width:20px; height:20px; padding:0 5px;
+    display:inline-flex; align-items:center; justify-content:center; border-radius:999px;
+    background:var(--rose); color:#FFF3F1; font-family:'Changa', sans-serif; font-size:11.5px; font-weight:700;
+  }
+
+  /* شاشة أصدقائي */
+  .fr-me{color:var(--ivory);}
+  .fr-mystats{font-size:13px; color:var(--gold);}
+  .fr-msg{margin-top:10px; padding:8px 12px; border-radius:10px; font-size:13px;
+    color:var(--sage); border:1px solid var(--line); background:var(--bg-2);}
+  .fr-msg.err{color:var(--rose); border-color:var(--rose-dim);}
+  .fr-row{display:flex; flex-wrap:wrap; align-items:center; gap:10px; padding:10px 2px; border-top:1px solid var(--line);}
+  .fr-main{flex:1; min-width:140px; display:flex; flex-direction:column; gap:2px;}
+  .fr-name{font-size:15px; color:var(--ivory); overflow-wrap:anywhere; unicode-bidi:plaintext; text-align:right;}
+  .fr-stats{font-size:12px; color:var(--muted);}
+  .fr-actions{display:flex; flex-wrap:wrap; align-items:center; gap:6px; margin-inline-start:auto;}
+  .fr-actions .btn{padding:6px 11px; font-size:12px; border-radius:8px;}
+  .fr-confirm{font-size:12.5px; color:var(--ivory);}
+  .fr-empty{text-align:center; color:var(--muted); font-size:14px; line-height:1.8; padding:10px 4px;}
+  .fr-blocked{display:flex; align-items:center; justify-content:space-between; gap:10px;
+    padding:7px 2px; border-top:1px solid var(--line); font-size:13.5px;}
+  /* «اسم الأصدقاء»: سطر الاسم بشاشة أصدقائي + نافذة الاختيار */
+  .fr-name-line{display:flex; flex-wrap:wrap; align-items:center; gap:6px 8px;}
+  .fr-name-line .fr-me{unicode-bidi:plaintext;}
+  .fr-name-btn{padding:4px 10px; font-size:12px; border-radius:8px;}
+  .fr-locked{color:var(--rose);}
+  .fr-name-rules{font-size:12px; color:var(--muted); margin-top:-4px;}

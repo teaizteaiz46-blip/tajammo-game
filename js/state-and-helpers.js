@@ -22,6 +22,8 @@ const state = {
   authMode: 'signin',
   authError: '',
   authBusy: false,
+  authDraft: null,           // اللي مكتوب بنافذة الدخول — يبقى إذا انرسمت من جديد، وينمسح لمن تنسد
+  authFromDuel: false,       // انفتحت من بطاقة نهاية المبارزة — تنسد إذا بدت جولة ثانية
   categoryDataLoaded: false,
   categoryDataError: '',
 
@@ -48,6 +50,7 @@ const state = {
   reportError: '',
   reportDone: false,
   showTermsModal: false,
+  termsFor: null,            // null = نشر فئة خاصة، 'friends' = قبل اختيار «اسم الأصدقاء» (js/friends.js)
   termsBusy: false,
   termsError: '',
   blockAuthorToo: false,     // يحظر الناشر مع إرسال البلاغ

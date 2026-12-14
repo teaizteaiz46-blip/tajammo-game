@@ -69,14 +69,27 @@ window.supabase = {
   createClient: function(url, key){
     return {
       auth: {
-        onAuthStateChange: function(){ return { data:{ subscription:{ unsubscribe:function(){} } } }; },
-        signInWithPassword: async function(){ return { error:{ message:'mock' } }; },
+        /* نحفظ مستمع main.js — حتى الاختبار يكدر يسجّل دخول «حقيقي» من النافذة */
+        onAuthStateChange: function(cb){ window.__authCb = cb; return { data:{ subscription:{ unsubscribe:function(){} } } }; },
+        /* إذا الاختبار حدد __loginUser: الدخول ينجح، والمستمع ينادى بعدها (مثل Supabase) */
+        signInWithPassword: async function(){
+          if(window.__loginUser){
+            var lu = window.__loginUser;
+            setTimeout(function(){ if(window.__authCb) window.__authCb('SIGNED_IN', { user: lu }); }, 0);
+            return { data: { user: lu, session: {} }, error: null };
+          }
+          return { error:{ message:'mock' } };
+        },
         signUp: async function(){ return { error:{ message:'mock' } }; },
         signOut: function(){}
       },
       rpc: async function(name, params){
         window.__rpcCalls = window.__rpcCalls || [];
         window.__rpcCalls.push({ name: name, params: params });
+        /* ردود لكل اختبار (المبارزة والأصدقاء): الدالة ترجع { data, error } */
+        if(window.__rpcMock && Object.prototype.hasOwnProperty.call(window.__rpcMock, name)){
+          return await window.__rpcMock[name](params || {});
+        }
         if(name === 'get_custom_topic_by_code'){
           var c = (params.p_code || '').trim().toUpperCase();
           if(c === ${JSON.stringify(GOOD_CODE)}) return { data: ${JSON.stringify(CANNED_TOPIC)}, error: null };
@@ -191,6 +204,7 @@ window.supabase = {
         var presence = {};
         var mine = null;
         var down = false, rebuilding = false, subCb = null;   // لمحاكاة انقطاع النت لحظة
+        var closed = false;   // removeChannel: مثل Supabase، بعدها ولا شي ينبعث (ولا خطأ)
         var sync = function(){ (handlers.presence.sync || []).forEach(function(f){ f(); }); };
         bc.onmessage = function(ev){
           if(down) return;
@@ -202,17 +216,19 @@ window.supabase = {
         };
         var ch = {
           on: function(type, filter, fn){ var b = handlers[type]; (b[filter.event] = b[filter.event] || []).push(fn); return ch; },
-          subscribe: function(cb){ subCb = cb; setTimeout(function(){ cb('SUBSCRIBED'); bc.postMessage({ t: 'hello' }); }, 20); return ch; },
-          track: function(meta){ mine = meta; presence[key] = [meta]; bc.postMessage({ t: 'track', key: key, meta: meta }); sync(); return Promise.resolve('ok'); },
-          untrack: function(){ mine = null; delete presence[key]; bc.postMessage({ t: 'untrack', key: key }); return Promise.resolve('ok'); },
+          /* انسدت قبل ما يكمل الاشتراك (طلع بنفس اللحظة): مثل Supabase — CLOSED وبس */
+          subscribe: function(cb){ subCb = cb; setTimeout(function(){ if(closed){ cb('CLOSED'); return; } cb('SUBSCRIBED'); if(!closed) bc.postMessage({ t: 'hello' }); }, 20); return ch; },
+          track: function(meta){ if(closed) return Promise.resolve('error'); mine = meta; presence[key] = [meta]; bc.postMessage({ t: 'track', key: key, meta: meta }); sync(); return Promise.resolve('ok'); },
+          untrack: function(){ if(closed) return Promise.resolve('error'); mine = null; delete presence[key]; bc.postMessage({ t: 'untrack', key: key }); return Promise.resolve('ok'); },
           presenceState: function(){ return JSON.parse(JSON.stringify(presence)); },
-          send: function(msg){ if(!down) bc.postMessage({ t: 'b', event: msg.event, payload: JSON.parse(JSON.stringify(msg.payload)) }); return Promise.resolve('ok'); },
-          __close: function(){ try{ bc.close(); }catch(e){} },
+          send: function(msg){ if(closed) return Promise.resolve('error'); if(!down) bc.postMessage({ t: 'b', event: msg.event, payload: JSON.parse(JSON.stringify(msg.payload)) }); return Promise.resolve('ok'); },
+          __close: function(){ closed = true; try{ bc.close(); }catch(e){} },
           /* انقطاع لحظة: الباقين يشوفونا طلعنا، وما يوصل ولا يطلع شي. لمن يرجع:
              نجمع وجود الباقين مرة وحدة (مثل Supabase)، وبعدها SUBSCRIBED من جديد */
           __blip: function(ms){
             down = true; bc.postMessage({ t: 'untrack', key: key });
             setTimeout(function(){
+              if(closed) return;
               down = false; rebuilding = true; presence = {};
               bc.postMessage({ t: 'hello' });
               setTimeout(function(){ rebuilding = false; if(subCb) subCb('SUBSCRIBED'); else sync(); }, 60);
@@ -250,6 +266,15 @@ window.supabase = {
             then: function(r){ return Promise.resolve({ data: names, error: null }).then(r); }
           };
           return c2;
+        }
+        /* ملف اللاعب لمن الاختبار يسجّل دخول من النافذة (loadOrCreateProfile) */
+        if(table === 'tajammo_profiles' && window.__profileRow){
+          var c5 = {
+            select: function(){ return c5; },
+            eq: function(){ return c5; },
+            single: function(){ return Promise.resolve({ data: window.__profileRow, error: null }); }
+          };
+          return c5;
         }
         var chain = {
           select: function(){ return chain; },
@@ -1422,6 +1447,19 @@ const CANNED_BANK = (() => {
     if (r.withCta !== 6) throw new Error('بطاقات بلا زر «العب»: ' + (6 - r.withCta));
     if (r.withChip !== 6) throw new Error('بطاقات بلا عدد لاعبين: ' + (6 - r.withChip));
     if (r.legacy !== 0) throw new Error('بقايا التصميم القديم بالصفحة: ' + r.legacy);
+  });
+
+  /* قرار صاحب التطبيق (2026-12-14): المبارزة أول شي بالتسلسل */
+  await step('المبارزة أول بطاقة بالشاشة الرئيسية', async () => {
+    const r = await page.evaluate(() => {
+      goto('hub');
+      const cards = [...document.querySelectorAll('.game-cards .game-card')];
+      return { first: cards[0] && cards[0].id, cfg: HUB_GAMES[0] && HUB_GAMES[0].id,
+               title: cards[0] ? (cards[0].querySelector('.gc-title, h3, b') || cards[0]).textContent : '' };
+    });
+    if (r.first !== 'card-duel') throw new Error('أول بطاقة: ' + r.first);
+    if (r.cfg !== 'card-duel') throw new Error('أول وحدة بـHUB_GAMES: ' + r.cfg);
+    if (r.title.indexOf('مبارزة') === -1) throw new Error('عنوان أول بطاقة: ' + r.title);
   });
 
   /* المبارزة نفسها (الاتصال بين جهازين) تنختبر حيّة على Supabase، لأن
@@ -3749,6 +3787,1848 @@ const CANNED_BANK = (() => {
     });
     if (missing.length) throw new Error('ناقص: ' + missing.join('، '));
   });
+
+  /* ======================================================================
+     المبارزة: إعلان الدخول، حفظ السكور، والأصدقاء
+     كلها بسياق متصفح لحاله — حتى الحساب المزيّف وCapacitor المزيّف وردود
+     الدوال ما توصل للصفحة الرئيسية. ردود السيرفر من __rpcMock (بالـSHIM)
+     وكل نداء ينكتب بـ__rpcCalls. دوال السيرفر نفسها (tajammo_*) انفحصت بـSQL
+     — هنا نفحص إن الواجهة تناديها صح وتعرض ردها صح.
+     ====================================================================== */
+  console.log('\nالمبارزة: إعلان الدخول، حفظ السكور، والأصدقاء');
+  const T_GID = 'k3v9q2m8x1z7c4b6n0aa';              // رقم جولة بالشكل الصحيح (٢٠)
+  const T_GID2 = 'p0o9i8u7y6t5r4e3w2q1';
+  const T_REQ = 'a1b2c3d4-0000-4000-8000-00000000c0de';
+  const T_FR = { f1: 'f1f1f1f1-0000-4000-8000-000000000001', f2: 'f2f2f2f2-0000-4000-8000-000000000002',
+                 in1: 'eeee0001-0000-4000-8000-000000000003', req1: 'dddd0001-0000-4000-8000-000000000004',
+                 b1: 'bbbb0001-0000-4000-8000-000000000005' };
+  const duelCtx = await browser.newContext();
+  await duelCtx.route('**/*', routeAll);
+
+  /* صفحة جديدة: البنك جاهز وبيه فئة اختبار بخيارات (مثل غرفة الـ٣ لاعبين فوق)،
+     وأدوات صغيرة (__t) تنستخدم داخل الصفحة */
+  const mkDuelPage = async () => {
+    const p = await duelCtx.newPage();
+    p.on('pageerror', e => errors.push('PAGEERROR (مبارزة/أصدقاء): ' + e.message + ' @ ' +
+      String(e.stack || '').split(/\r?\n/).slice(1, 3).map(x => x.trim()).join(' | ')));
+    await p.goto(BASE, { waitUntil: 'domcontentloaded' });
+    await p.waitForFunction(() => typeof openDuel === 'function' && typeof openFriends === 'function' && typeof sb !== 'undefined' && sb);
+    await p.evaluate(async () => {
+      try { localStorage.setItem('tajammo.feedbackIntroSeen', '1'); } catch (e) {}
+      await ensureCategoryDatabase();
+      const T = 'اختبار مبارزة', tiers = { 100: [], 200: [], 400: [], 600: [] };
+      let id = 91000;
+      [100, 200, 400].forEach(pt => { for (let i = 0; i < 6; i++) { id++;
+        tiers[pt].push({ bankId: id, text: 'سؤال مبارزة ' + id, answer: 'صح ' + id, decoys: ['غلط أ ' + id, 'غلط ب ' + id], mediaType: null, image: null }); } });
+      CATEGORY_DATA[T] = tiers;
+      if (CATEGORY_TOPICS.indexOf(T) < 0) CATEGORY_TOPICS.push(T);
+      window.__rpcCalls = [];
+      window.__rpcMock = {};
+      window.__t = {
+        sleep: ms => new Promise(r => setTimeout(r, ms)),
+        until: async (f, ms, what) => {
+          const t0 = Date.now();
+          while (!f()) {
+            if (Date.now() - t0 > (ms || 4000)) throw new Error('ما صار: ' + (what || String(f)));
+            await new Promise(r => setTimeout(r, 25));
+          }
+        },
+        calls: n => (window.__rpcCalls || []).filter(c => c.name === n).map(c => c.params),
+        txt: el => (el ? el.textContent : '').replace(/\s+/g, ' ').trim(),
+        ok: data => ({ data, error: null }),
+        err: code => ({ data: null, error: { message: code } }),
+        /* sha256 بالـhex — نفس اللي يسويه السيرفر لرمز اللاعب (convert_to UTF8) */
+        sha: async s => Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(s))),
+                                   b => b.toString(16).padStart(2, '0')).join(''),
+        /* الإثبات صحيح؟ رمز ٣٢ hex، الخريطة أرقام لاعبين ← بصمات، عددها = p_players،
+           وبصمتي بمكاني = sha256(رمزي) */
+        proofOk: async q => {
+          const map = q && q.p_map;
+          if (!q || !/^[0-9a-f]{32}$/.test(q.p_nonce || '') || !map || typeof map !== 'object' || Array.isArray(map)) return 'شكل';
+          const keys = Object.keys(map);
+          if (keys.length !== q.p_players) return 'العدد ' + keys.length + '≠' + q.p_players;
+          if (!keys.every(k => /^([1-9]|10)$/.test(k) && /^[0-9a-f]{64}$/.test(map[k]))) return 'مفاتيح/بصمات';
+          if (new Set(keys.map(k => map[k])).size !== keys.length) return 'بصمة مكررة';
+          if (map[String(q.p_slot)] !== await __t.sha(q.p_nonce)) return 'بصمتي ≠ sha256(رمزي)';
+          return '';
+        },
+        /* نهاية جولة بلا شبكة: نرتّب الحالة ونخلي duelShowEnd الحقيقية تشتغل.
+           القناة مزيّفة — اللي ينبعث (fr، bye) ينحفظ بـ__sent.
+           الإثبات حقيقي: رمزي وبصمتي من duelMakeProof، وللباقين بصمات ثابتة.
+           o.noSh: true = قائمة البداية بلا بصمات، أو مصفوفة مفاتيح = هذولة بس بلا بصمة
+           o.proof === false: جهاز بلا رمز (ماكو crypto.subtle) */
+        fakeEnd: async o => {
+          leaveDuel();
+          window.__sent = [];
+          duel.channel = {
+            send: m => { window.__sent.push(JSON.parse(JSON.stringify(m))); return Promise.resolve('ok'); },
+            track: () => Promise.resolve('ok'), untrack: () => Promise.resolve('ok')
+          };
+          duel.role = o.role || 'guest';
+          duel.myKey = o.me;
+          duel.round = o.round || 1;
+          if (o.proof !== false) await duelMakeProof();
+          const shOf = {};
+          for (const p of o.players) shOf[p.key] = p.key === o.me ? duel.sh : await __t.sha('other-' + p.key);
+          const noSh = k => o.noSh === true || (Array.isArray(o.noSh) && o.noSh.indexOf(k) !== -1);
+          duel.players = o.players.map(p => (noSh(p.key) || !shOf[p.key]) ? Object.assign({}, p) : Object.assign({}, p, { sh: shOf[p.key] }));
+          duel.roundMap = duelMapFrom(duel.players);       // مثل duelOnStart
+          duel.scores = o.scores;
+          duel.gone = o.gone || {};
+          duel.gid = o.gid;
+          duel.playersAtStart = o.players.length;
+          duel.phase = 'reveal';
+          duelShowEnd();
+        }
+      };
+    });
+    return p;
+  };
+
+  /* AdMob مزيّف كأننا بالتطبيق. mode:
+       manual   — الإعلان يطلع ويبقى لحد ما الاختبار يسدّه (__ad.fire)
+       auto     — ينسد لحاله بعد ربع ثانية
+       nofill   — ما يتحمّل · showfail — يتحمّل وما يطلع · hang — التحميل ما يخلص
+     __ad.delay: التحميل ياخذ هالكثر (ملي ثانية) قبل ما يخلص.
+     ويصفّر مؤقت «إعلان دخول قبل شوية» (duelEntryAdAt) — كل اختبار يبدي نظيف */
+  const stubNativeAd = (p, mode) => p.evaluate(mode => {
+    const ad = window.__ad = { mode, prepare: 0, show: 0, L: {}, delay: 0 };
+    ad.fire = ev => (ad.L[ev] || []).slice().forEach(f => f({}));
+    ad.live = () => Object.keys(ad.L).reduce((n, k) => n + ad.L[k].length, 0);
+    window.Capacitor = {
+      isNativePlatform: () => true,
+      getPlatform: () => 'android',
+      Plugins: { AdMob: {
+        prepareInterstitial: () => {
+          ad.prepare++;
+          if (ad.mode === 'nofill') return Promise.reject(new Error('No fill'));
+          if (ad.mode === 'hang') return new Promise(() => {});
+          if (ad.delay) return new Promise(r => setTimeout(() => r({}), ad.delay));
+          return Promise.resolve({});
+        },
+        showInterstitial: () => {
+          ad.show++;
+          if (ad.mode === 'showfail') return Promise.reject(new Error('show failed'));
+          if (ad.mode === 'auto') setTimeout(() => ad.fire('interstitialAdDismissed'), 250);
+          return Promise.resolve();
+        },
+        addListener: (ev, fn) => {
+          (ad.L[ev] = ad.L[ev] || []).push(fn);
+          return Promise.resolve({ remove: () => { ad.L[ev] = ad.L[ev].filter(f => f !== fn); return Promise.resolve(); } });
+        }
+      } }
+    };
+    admobReady = true;
+    interstitialPreload = null;
+    duelEntryAdAt = 0;
+  }, mode);
+
+  let adPage = null;
+  const getAdPage = async () => adPage || (adPage = await mkDuelPage());
+
+  await step('إعلان الدخول: بالمتصفح «افتح غرفة» و«ادخل» يدخلون على طول بلا إعلان', async () => {
+    const p = await getAdPage();
+    const r = await p.evaluate(async () => {
+      const { until, sleep } = __t;
+      let sawAd = false;
+      const spy = setInterval(() => { if (duel.busyAd) sawAd = true; }, 5);
+      try {
+        openDuel(); duel.section = 'general'; render();
+        let t0 = Date.now();
+        document.querySelector('#duel-host').click();
+        await until(() => state.screen === 'duel-wait' && duel.role === 'host', 3000, 'دخول صاحب الغرفة');
+        const hostMs = Date.now() - t0;
+        duelHome();
+        await sleep(900);                    // اتصال صاحب الغرفة يكمل ويشوف إنه طلع
+        duel.joinInput = '4321'; render();
+        t0 = Date.now();
+        document.querySelector('#duel-join').click();
+        await until(() => state.screen === 'duel-wait' && duel.role === 'guest', 3000, 'دخول الضيف');
+        const joinMs = Date.now() - t0;
+        duelHome(); duel.joinInput = '';
+        await sleep(300);
+        return { hostMs, joinMs, sawAd, native: isNativeApp() };
+      } finally { clearInterval(spy); }
+    });
+    if (r.native) throw new Error('المتصفح انحسب تطبيق');
+    if (r.sawAd) throw new Error('انتظر إعلان بالمتصفح');
+    if (r.hostMs > 1000 || r.joinMs > 1000) throw new Error('الدخول تأخر بالمتصفح: ' + r.hostMs + '/' + r.joinMs + 'ms');
+  });
+
+  await step('إعلان الدخول: بالتطبيق يطلع الإعلان، والغرفة ما تنفتح إلا بعد ما ينسد', async () => {
+    const p = await getAdPage();
+    await stubNativeAd(p, 'manual');
+    const r = await p.evaluate(async () => {
+      const { until, sleep, txt } = __t;
+      const out = {};
+      openDuel(); duel.section = 'general'; render();
+      await until(() => __ad.prepare >= 1, 2000, 'تحميل الإعلان مسبقاً');
+      out.preloaded = __ad.prepare;
+      document.querySelector('#duel-host').click();
+      await until(() => __ad.show === 1, 4000, 'الإعلان يطلع');
+      await sleep(600);
+      duelHost();                                     // ضغطة ثانية وهو ينتظر — تنهمل
+      document.querySelector('#duel-host').click();
+      await sleep(100);
+      const b = document.querySelector('#duel-host');
+      out.during = { screen: state.screen, role: duel.role, busyAd: duel.busyAd, disabled: !!(b && b.disabled),
+                     label: txt(b), joinDisabled: !!document.querySelector('#duel-join').disabled,
+                     show: __ad.show, listeners: __ad.live() };
+      __ad.fire('interstitialAdDismissed');
+      await until(() => state.screen === 'duel-wait' && duel.role === 'host', 3000, 'الدخول بعد سد الإعلان');
+      out.after = { listeners: __ad.live(), busyAd: duel.busyAd, show: __ad.show };
+      duelHome();
+      await sleep(900);
+      /* «ادخل» خلال ٣ دقايق من إعلان الدخول: بلا إعلان، يدخل على طول */
+      duel.joinInput = '4321'; render();
+      let t0 = Date.now();
+      document.querySelector('#duel-join').click();
+      await until(() => state.screen === 'duel-wait' && duel.role === 'guest', 3000, 'دخول الضيف بلا إعلان (خلال ٣ دقايق)');
+      out.cooldown = { ms: Date.now() - t0, show: __ad.show, cooldownMs: DUEL_AD_COOLDOWN_MS };
+      duelHome();
+      await sleep(300);
+      /* فاتت ٣ دقايق: الإعلان يرجع يطلع، والدخول ينتظره */
+      duelEntryAdAt = Date.now() - DUEL_AD_COOLDOWN_MS - 1000;
+      duel.joinInput = '4321'; render();
+      document.querySelector('#duel-join').click();
+      await until(() => __ad.show === 2, 4000, 'إعلان الضيف يطلع بعد ٣ دقايق');
+      await sleep(500);
+      out.guestDuring = { screen: state.screen, role: duel.role };
+      __ad.fire('interstitialAdDismissed');
+      await until(() => state.screen === 'duel-wait' && duel.role === 'guest', 3000, 'دخول الضيف بعد سد الإعلان');
+      duelHome(); duel.joinInput = '';
+      await sleep(300);
+      return out;
+    });
+    const d = r.during;
+    if (r.preloaded < 1) throw new Error('الإعلان ما انحمّل لمن انفتحت شاشة المبارزة');
+    if (d.screen !== 'duel-home' || d.role) throw new Error('دخل الغرفة قبل ما ينسد الإعلان: ' + JSON.stringify(d));
+    if (!d.busyAd || !d.disabled || d.label !== '...لحظة' || !d.joinDisabled) throw new Error('الأزرار مو بحالة «لحظة»: ' + JSON.stringify(d));
+    if (d.show !== 1) throw new Error('الضغطة الثانية طلّعت إعلان ثاني: ' + d.show);
+    if (d.listeners !== 2) throw new Error('مستمعين الإعلان وهو طالع: ' + d.listeners);
+    if (r.after.listeners !== 0 || r.after.busyAd || r.after.show !== 1) throw new Error('بعد ما انسد: ' + JSON.stringify(r.after));
+    if (r.cooldown.cooldownMs !== 3 * 60 * 1000) throw new Error('مدة «بلا إعلان ثاني» مو ٣ دقايق: ' + r.cooldown.cooldownMs);
+    if (r.cooldown.show !== 1 || r.cooldown.ms > 1000) throw new Error('دخلة ثانية خلال ٣ دقايق طلّعت إعلان أو انتظرت: ' + JSON.stringify(r.cooldown));
+    if (r.guestDuring.screen !== 'duel-home' || r.guestDuring.role) throw new Error('الضيف دخل قبل ما ينسد الإعلان: ' + JSON.stringify(r.guestDuring));
+  });
+
+  await step('إعلان الدخول: ما تحمّل، ما طلع، أو تأخر — اللاعب يدخل بلاه', async () => {
+    const p = await getAdPage();
+    const run = mode => p.evaluate(async mode => {
+      const { until, sleep } = __t;
+      __ad.mode = mode; __ad.show = 0; interstitialPreload = null; duelEntryAdAt = 0;
+      openDuel(); duel.section = 'general'; render();
+      await sleep(50);
+      const enter = async what => {
+        const t0 = Date.now();
+        document.querySelector('#duel-host').click();
+        await until(() => state.screen === 'duel-wait' && duel.role === 'host', 8000, what + ' (' + mode + ')');
+        const o = { ms: Date.now() - t0, show: __ad.show, listeners: __ad.live(), busyAd: duel.busyAd };
+        duelHome();
+        await sleep(900);
+        return o;
+      };
+      const out = await enter('الدخول');
+      out.attemptAt = duelEntryAdAt;
+      /* المحاولة تنحسب حتى لو الإعلان ما طلع: الدخلة اللي بعدها (خلال ٣ دقايق) بلا انتظار وبلا إعلان */
+      out.again = await enter('الدخلة الثانية');
+      return out;
+    }, mode);
+    const nofill = await run('nofill'), showfail = await run('showfail'), slow = await run('hang');
+    if (nofill.show !== 0 || nofill.ms > 1500) throw new Error('ماكو إعلان: ' + JSON.stringify(nofill));
+    if (showfail.show !== 1 || showfail.ms > 1500 || showfail.listeners) throw new Error('الإعلان فشل يطلع: ' + JSON.stringify(showfail));
+    if (slow.show !== 0 || slow.ms < 2500 || slow.ms > 5000) throw new Error('الإعلان تأخر يتحمّل: ' + JSON.stringify(slow));
+    if ([nofill, showfail, slow].some(x => x.busyAd || x.again.busyAd)) throw new Error('بقى «لحظة» بعد الدخول');
+    for (const [k, x] of [['nofill', nofill], ['showfail', showfail], ['hang', slow]]) {
+      if (!x.attemptAt) throw new Error('محاولة الإعلان الفاشلة ما انحسبت (' + k + ')');
+      if (x.again.show !== x.show || x.again.ms > 1000) throw new Error('بعد محاولة فاشلة (' + k + ') الدخلة الثانية حاولت إعلان مرة ثانية: ' + JSON.stringify(x.again));
+    }
+  });
+
+  await step('إعلان الدخول: إذا طلع من الشاشة وهو ينتظر، الإعلان ما يطلع ويبقى محمّل للمرة الجاية', async () => {
+    const p = await getAdPage();
+    await stubNativeAd(p, 'auto');
+    const r = await p.evaluate(async () => {
+      const { until, sleep } = __t;
+      const out = {};
+      /* (١) showInterstitialAndWait بنفسها: stillWanted = false ← ما تطلّع شي، والمحمّل يبقى */
+      interstitialPreload = null; __ad.show = 0; __ad.delay = 0;
+      out.unwanted = await showInterstitialAndWait({ loadWaitMs: 2000, capMs: 5000, stillWanted: () => false });
+      out.unwantedState = { show: __ad.show, preload: !!(interstitialPreload && interstitialPreload.loaded), listeners: __ad.live(), prepare: __ad.prepare };
+      /* (٢) تبدّل رأيه بعد ما انحطت المستمعات (الفحص الأخير قبل العرض) */
+      let n = 0;
+      out.late = await showInterstitialAndWait({ loadWaitMs: 2000, capMs: 5000, stillWanted: () => ++n < 2 });
+      out.lateState = { show: __ad.show, checks: n, listeners: __ad.live(), preload: !!(interstitialPreload && interstitialPreload.loaded) };
+      /* (٣) يريده: يطلع، وترجع true بعد ما ينسد، والمحمّل انستهلك */
+      out.wanted = await showInterstitialAndWait({ loadWaitMs: 2000, capMs: 5000, stillWanted: () => true });
+      out.wantedState = { show: __ad.show, listeners: __ad.live() };
+
+      /* (٤) «افتح غرفة» والإعلان بطيء يتحمّل، وهو رجع للرئيسية بالنص: ولا إعلان ولا غرفة */
+      duelEntryAdAt = 0; interstitialPreload = null; __ad.show = 0; __ad.delay = 1200;
+      openDuel(); duel.section = 'general'; render();
+      await sleep(50);
+      document.querySelector('#duel-host').click();
+      await sleep(300);
+      out.waiting = duel.busyAd;
+      goto('hub');
+      await sleep(2500);
+      out.host = { show: __ad.show, preload: !!(interstitialPreload && interstitialPreload.loaded), screen: state.screen,
+                   role: duel.role, busy: duel.busy, busyAd: duel.busyAd, channel: !!duel.channel };
+
+      /* (٥) طلع وهو بعده ينتظر الأسئلة (قبل الإعلان): ولا محاولة إعلان أصلاً */
+      const realEnsure = window.ensureCategoryDatabase;
+      window.ensureCategoryDatabase = () => new Promise(r => setTimeout(() => r(realEnsure()), 600));
+      try {
+        duelEntryAdAt = 0; __ad.show = 0; __ad.delay = 0;
+        openDuel(); duel.section = 'general'; render();
+        await sleep(50);
+        document.querySelector('#duel-host').click();
+        await sleep(100);
+        goto('hub');
+        await until(() => !duel.busy, 3000, 'duelHost يخلص');
+        await sleep(400);
+        out.beforeAd = { show: __ad.show, attemptAt: duelEntryAdAt, screen: state.screen, role: duel.role, busyAd: duel.busyAd };
+      } finally { window.ensureCategoryDatabase = realEnsure; }
+      __ad.delay = 0;
+      return out;
+    });
+    if (r.unwanted !== false || r.unwantedState.show || !r.unwantedState.preload || r.unwantedState.listeners)
+      throw new Error('stillWanted=false: ' + JSON.stringify([r.unwanted, r.unwantedState]));
+    if (r.late !== false || r.lateState.show || r.lateState.checks !== 2 || r.lateState.listeners || !r.lateState.preload)
+      throw new Error('stillWanted تغيّر قبل العرض: ' + JSON.stringify([r.late, r.lateState]));
+    if (r.wanted !== true || r.wantedState.show !== 1 || r.wantedState.listeners) throw new Error('stillWanted=true: ' + JSON.stringify([r.wanted, r.wantedState]));
+    if (!r.waiting) throw new Error('ما جان ينتظر الإعلان («لحظة»)');
+    const h = r.host;
+    if (h.show || !h.preload || h.screen !== 'hub' || h.role || h.busy || h.busyAd || h.channel)
+      throw new Error('طلع وهو ينتظر الإعلان: ' + JSON.stringify(h));
+    const b = r.beforeAd;
+    if (b.show || b.attemptAt || b.screen !== 'hub' || b.role || b.busyAd) throw new Error('طلع قبل الإعلان: ' + JSON.stringify(b));
+  });
+
+  await step('رقم الجولة: عشوائي ٢٠ حرف، والضيف يقبل بس الشكل الصحيح، و«عنده حساب» صح/غلط بس', async () => {
+    const p = await getAdPage();
+    const r = await p.evaluate(() => {
+      window.Capacitor = undefined; admobReady = false; interstitialPreload = null;   // رجعنا متصفح
+      const gids = Array.from({ length: 300 }, () => duelNewGid());
+      const tryGid = gid => {
+        leaveDuel();
+        duel.role = 'guest'; duel.myKey = 'guest-me1';
+        duelOnStart({ round: 1, gid, qs: [], section: 'general', capacity: 2, seconds: 5,
+                      players: [{ key: 'host-aa', slot: 1, acct: 1 }, { key: 'guest-me1', slot: 2, acct: 'yes' }] });
+        return { gid: duel.gid, acct: duel.players.map(x => x.acct) };
+      };
+      const res = {
+        ok16: tryGid('abcdefghijklmnop').gid, ok32: tryGid('0123456789abcdefghij0123456789ab').gid, ok20: tryGid(gids[0]).gid,
+        upper: tryGid('ABCDEFGHIJKLMNOPQRST').gid, short: tryGid('abc123').gid, long: tryGid('a'.repeat(33)).gid,
+        dash: tryGid('abcdefghij-klmnopqrs').gid, num: tryGid(12345678901234567890).gid, none: tryGid(undefined).gid,
+        acct: tryGid('abcdefghijklmnop').acct
+      };
+      leaveDuel(); goto('hub');
+      return { shape: gids.every(g => /^[a-z0-9]{20}$/.test(g)), unique: new Set(gids).size, first: gids[0], res };
+    });
+    if (!r.shape) throw new Error('شكل رقم الجولة غلط: ' + r.first);
+    if (r.unique !== 300) throw new Error('أرقام الجولات تكررت: ' + r.unique + '/300');
+    const x = r.res;
+    if (x.ok16 !== 'abcdefghijklmnop' || x.ok32 !== '0123456789abcdefghij0123456789ab' || x.ok20 !== r.first)
+      throw new Error('الضيف رفض رقم صحيح: ' + JSON.stringify(x));
+    const bad = ['upper', 'short', 'long', 'dash', 'num', 'none'].filter(k => x[k] !== '');
+    if (bad.length) throw new Error('الضيف قبل رقم غلط: ' + bad.map(k => k + '=' + x[k]).join(', '));
+    if (JSON.stringify(x.acct) !== '[true,false]') throw new Error('acct مو صح/غلط: ' + JSON.stringify(x.acct));
+  });
+
+  await step('نهاية المبارزة بلا حساب: «سجّل حسابك»، ولمن يسجّل من النافذة ينحفظ سكوره', async () => {
+    const p = await getAdPage();
+    const before = await p.evaluate(async gid => {
+      const { ok, txt, calls } = __t;
+      window.__rpcCalls = [];
+      state.user = null;
+      window.__rpcMock = {
+        tajammo_record_duel: q => ok({ ok: true, dup: false, duel_games: 1, duel_wins: q.p_place === 1 ? 1 : 0,
+                                       duel_best: q.p_score, games_played: 5, total_points: 100 + q.p_score }),
+        tajammo_duel_members: () => ok([{ slot: 1, status: 'none', request_id: null }]),
+        tajammo_friend_requests_count: () => ok(0)
+      };
+      await __t.fakeEnd({ me: 'guest-me', gid,
+        players: [{ key: 'host-aa', slot: 1, look: null, acct: true }, { key: 'guest-me', slot: 2, look: null, acct: false }],
+        scores: { 'host-aa': 500, 'guest-me': 870 } });
+      const pd = duel.pending;
+      return { screen: state.screen, rec: txt(document.querySelector('.duel-rec')), signin: !!document.querySelector('#duel-signin'),
+               add: document.querySelectorAll('[data-fr-add]').length, calls: calls('tajammo_record_duel').length,
+               pending: pd && { gid: pd.gid, slot: pd.slot, score: pd.score, place: pd.place, players: pd.players },
+               pendingProof: pd && { nonce: pd.nonce === duel.nonce && /^[0-9a-f]{32}$/.test(pd.nonce),
+                                     map: JSON.stringify(pd.map) === JSON.stringify(duel.roundMap) && Object.keys(pd.map).length === 2 } };
+    }, T_GID);
+    if (before.screen !== 'duel-end') throw new Error('الشاشة: ' + before.screen);
+    const want = 'إذا تريد تسجّل سكورك وتضيف اللاعبين لقائمة أصدقائك، سجّل حسابك';
+    if (before.rec.indexOf(want) === -1) throw new Error('نص البطاقة: ' + before.rec);
+    if (!before.signin) throw new Error('زر «سجّل حسابك» مو موجود');
+    if (before.add) throw new Error('أزرار صداقة طلعت بلا حساب');
+    if (before.calls) throw new Error('حاول يحفظ السكور بلا حساب');
+    if (JSON.stringify(before.pending) !== JSON.stringify({ gid: T_GID, slot: 2, score: 870, place: 1, players: 2 }))
+      throw new Error('النتيجة اللي تنتظر: ' + JSON.stringify(before.pending));
+    if (!before.pendingProof.nonce || !before.pendingProof.map) throw new Error('النتيجة اللي تنتظر بلا رمزي أو خريطة الجولة: ' + JSON.stringify(before.pendingProof));
+
+    await p.click('#duel-signin');
+    const modal = await p.evaluate(() => ({ show: state.showAuthModal, mode: state.authMode, email: !!document.querySelector('#auth-email') }));
+    if (!modal.show || modal.mode !== 'signin' || !modal.email) throw new Error('نافذة الدخول: ' + JSON.stringify(modal));
+
+    /* دخول من النافذة نفسها: الـSHIM ينادي مستمع main.js مثل Supabase */
+    await p.evaluate(() => {
+      window.__loginUser = { id: 'c0ffee00-0000-4000-8000-000000000001', email: 'new@example.test' };
+      window.__profileRow = { id: 'c0ffee00-0000-4000-8000-000000000001', name: 'لاعب جديد', avatar_url: '',
+                              games_played: 4, total_points: 100, coins: 0, duel_games: 0, duel_wins: 0, duel_best: 0 };
+    });
+    await p.fill('#auth-email', 'new@example.test');
+    await p.fill('#auth-password', 'test-only-123');
+    await p.click('#auth-submit');
+    await p.waitForFunction(() => state.user && /انحفظ سكورك/.test(document.body.innerText), null, { timeout: 6000 });
+    await p.waitForSelector('[data-fr-add="1"]', { timeout: 4000 });
+    const after = await p.evaluate(async () => ({
+      calls: __t.calls('tajammo_record_duel'), pending: duel.pending, modal: state.showAuthModal, screen: state.screen,
+      user: { g: state.user.duelGames, w: state.user.duelWins, b: state.user.duelBest, gp: state.user.gamesPlayed, tp: state.user.totalPoints },
+      signin: !!document.querySelector('#duel-signin'), coins: __rpcCalls.some(c => c.name === 'award_game_coins'),
+      proof: await __t.proofOk(__t.calls('tajammo_record_duel')[0]), draft: state.authDraft, fromDuel: state.authFromDuel,
+      fr: window.__sent.filter(m => m.event === 'fr').map(m => m.payload)
+    }));
+    if (after.calls.length !== 1) throw new Error('الحفظ انطلب ' + after.calls.length + ' مرة');
+    const c0 = after.calls[0];
+    if (Object.keys(c0).join() !== 'p_game_id,p_slot,p_score,p_place,p_players,p_nonce,p_map') throw new Error('مفاتيح الحفظ: ' + Object.keys(c0).join());
+    const want2 = { p_game_id: T_GID, p_slot: 2, p_score: 870, p_place: 1, p_players: 2 };
+    for (const k of Object.keys(want2))
+      if (c0[k] !== want2[k]) throw new Error('قيم الحفظ: ' + JSON.stringify(c0));
+    if (after.proof) throw new Error('إثبات المكان غلط: ' + after.proof + ' — ' + JSON.stringify(c0));
+    /* نفس sha256 بـNode — حتى ما نعتمد على crypto مال المتصفح بس */
+    if (c0.p_map['2'] !== require('crypto').createHash('sha256').update(c0.p_nonce, 'utf8').digest('hex')) throw new Error('بصمتي ≠ sha256(رمزي) بـNode');
+    if (after.draft || after.fromDuel) throw new Error('نافذة الدخول انسدت بس بقى اللي كتبه أو علامة المبارزة: ' + JSON.stringify([after.draft, after.fromDuel]));
+    if (JSON.stringify(after.fr) !== JSON.stringify([{ round: 1, to: 0 }])) throw new Error('بعد ما حفظ متأخر ما خبّر الباقين (fr لـ٠): ' + JSON.stringify(after.fr));
+    if (after.pending) throw new Error('النتيجة بقت تنتظر بعد ما انحفظت');
+    if (after.modal || after.screen !== 'duel-end' || after.signin) throw new Error('الشاشة بعد الدخول: ' + JSON.stringify(after));
+    if (JSON.stringify(after.user) !== JSON.stringify({ g: 1, w: 1, b: 870, gp: 5, tp: 970 })) throw new Error('أرقام الحساب ما تحدّثت من رد السيرفر: ' + JSON.stringify(after.user));
+    if (after.coins) throw new Error('المبارزة نادت دالة الكوينز — المفروض إحصائيات بس');
+  });
+
+  await step('السكور اللي ينتظر يسقط بعد ١٥ دقيقة، واللي انحسب «طلع» ما ينحفظله شي', async () => {
+    const p = await getAdPage();
+    const r = await p.evaluate(async () => {
+      const { sleep, calls } = __t;
+      const u = state.user;
+      const n0 = calls('tajammo_record_duel').length;
+      const players = [{ key: 'host-aa', slot: 1, look: null, acct: true }, { key: 'guest-me', slot: 2, look: null, acct: true }];
+      state.user = null;
+      await __t.fakeEnd({ me: 'guest-me', gid: 'zzzzzzzzzzzzzzzzzzz1', players, scores: { 'host-aa': 100, 'guest-me': 200 } });
+      const hadPending = !!duel.pending;
+      duel.pending.at = Date.now() - 16 * 60 * 1000;
+      state.user = u;
+      duelOnAuthChanged();
+      await sleep(300);
+      const expired = { n: calls('tajammo_record_duel').length - n0, pending: duel.pending };
+      await __t.fakeEnd({ me: 'guest-me', gid: 'zzzzzzzzzzzzzzzzzzz2', players, scores: { 'host-aa': 100, 'guest-me': 200 }, gone: { 'guest-me': true } });
+      await sleep(300);
+      const gone = { n: calls('tajammo_record_duel').length - n0, rec: duel.rec, card: !!document.querySelector('.duel-rec') };
+      leaveDuel(); goto('hub');
+      return { hadPending, expired, gone };
+    });
+    if (!r.hadPending) throw new Error('ما انحفظت نتيجة تنتظر');
+    if (r.expired.n || r.expired.pending) throw new Error('نتيجة قديمة (+١٥ دقيقة) انحفظت أو بقت: ' + JSON.stringify(r.expired));
+    if (r.gone.n || r.gone.rec || r.gone.card) throw new Error('اللي طلع انحفظله سكور: ' + JSON.stringify(r.gone));
+  });
+
+  await step('نهاية المبارزة بحساب: السكور ينحفظ مرة وحدة، وأزرار الصداقة حسب رد السيرفر', async () => {
+    const p = await getAdPage();
+    const r = await p.evaluate(async ({ gid, req }) => {
+      const { until, ok, err, calls, txt, sleep } = __t;
+      window.__rpcCalls = [];
+      state.user = { uid: 'u-end', name: 'اسم سري جداً', coins: 0, gamesPlayed: 2, totalPoints: 10, duelGames: 0, duelWins: 0, duelBest: 0 };
+      let memberCalls = 0;
+      window.__rpcMock = {
+        tajammo_record_duel: () => ok({ ok: true, dup: false, duel_games: 7, duel_wins: 3, duel_best: 940, games_played: 12, total_points: 5000 }),
+        tajammo_duel_members: () => {
+          memberCalls++;
+          const list = [
+            { slot: 1, status: 'none', request_id: null },
+            { slot: 2, status: 'none', request_id: null },        // أنا — ينهمل
+            { slot: 3, status: 'outgoing', request_id: null },
+            { slot: 4, status: 'incoming', request_id: req },
+            { slot: 5, status: 'friends', request_id: null },
+            { slot: 6, status: 'unavailable', request_id: null },
+            { slot: 7, status: 'none', request_id: null },        // طلع قبل النهاية — بلا زر
+            { slot: 9, status: 'none', request_id: null }         // مو بالغرفة — ينهمل
+          ];
+          if (memberCalls >= 2) list.push({ slot: 8, status: 'none', request_id: null });   // حفظ سكوره متأخر
+          return ok(list);
+        },
+        tajammo_send_friend_request: q => q.p_slot === 8 ? err('UNAVAILABLE') : ok({ status: 'outgoing' }),
+        tajammo_respond_friend_request: q => ok({ status: q.p_accept ? 'friends' : 'declined' }),
+        tajammo_friend_requests_count: () => ok(0)
+      };
+      const keys = ['host-aa', 'guest-me', 'guest-cc', 'guest-dd', 'guest-ee', 'guest-ff', 'guest-gg', 'guest-hh'];
+      await __t.fakeEnd({ me: 'guest-me', round: 3, gid,
+        players: keys.map((k, i) => ({ key: k, slot: i + 1, look: null, acct: true })),
+        scores: { 'host-aa': 900, 'guest-me': 700, 'guest-cc': 650, 'guest-dd': 700, 'guest-ee': 100, 'guest-ff': 0, 'guest-gg': 999, 'guest-hh': 50 },
+        gone: { 'guest-gg': true } });
+      await until(() => /انحفظ سكورك/.test(document.body.innerText), 3000, '«انحفظ سكورك»');
+      await until(() => memberCalls >= 2 && document.querySelector('[data-fr-add="8"]'), 6000, 'إعادة السؤال عن اللاعب اللي حفظ متأخر');
+      const rows = () => {
+        const o = {};
+        document.querySelectorAll('.duel-ranklist .duel-rankrow').forEach(rw => {
+          o[txt(rw.querySelector('.duel-rankname > span'))] = txt(rw.querySelector('.duel-fr'));
+        });
+        return o;
+      };
+      const out = { rows: rows(), rec: calls('tajammo_record_duel'), proof: await __t.proofOk(calls('tajammo_record_duel')[0]),
+                    user: { g: state.user.duelGames, w: state.user.duelWins, b: state.user.duelBest, gp: state.user.gamesPlayed, tp: state.user.totalPoints },
+                    /* لوحة المبارزة نفسها — الشريط العلوي يطلّع اسمي إلي أنا بس (#user-box) */
+                    leaksName: txt(document.querySelector('.duel-ranklist').closest('.panel')).indexOf('اسم سري جداً') !== -1 };
+      const mAfterRetry = memberCalls;
+      await sleep(2500);                                  // بان الكل — ما يعيد يسأل
+      out.extraMemberCalls = memberCalls - mAfterRetry;
+      // ➕ صداقة
+      document.querySelector('[data-fr-add="1"]').click();
+      await until(() => calls('tajammo_send_friend_request').length === 1 && !duel.frBusy[1], 3000, 'طلب الصداقة');
+      out.send = calls('tajammo_send_friend_request')[0];
+      out.row1 = rows()['لاعب ١'];
+      // قبول طلب واصل
+      document.querySelector('[data-fr-yes="4"]').click();
+      await until(() => calls('tajammo_respond_friend_request').length === 1 && !duel.frBusy[4], 3000, 'قبول الطلب');
+      out.respond = calls('tajammo_respond_friend_request')[0];
+      out.row4 = rows()['لاعب ٤'];
+      out.fr = window.__sent.filter(m => m.event === 'fr').map(m => m.payload);
+      // ما ينضاف (السيرفر: UNAVAILABLE): الزر يختفي برسالة عامة
+      document.querySelector('[data-fr-add="8"]').click();
+      await until(() => calls('tajammo_send_friend_request').length === 2 && !duel.frBusy[8], 3000, 'الطلب الثاني');
+      out.row8 = rows()['لاعب ٨'];
+      out.err = txt(document.querySelector('.duel-error'));
+      // تنبيه «fr»: بس اللي إلي وبنفس الجولة يخلينا نسأل السيرفر
+      const m0 = memberCalls;
+      duelOnFr({ round: 3, to: 5 }); duelOnFr({ round: 2, to: 2 }); duelOnFr(null);
+      await sleep(700);
+      out.pokeIgnored = memberCalls - m0;
+      duelOnFr({ round: 3, to: 2 });
+      await until(() => memberCalls > m0, 3000, 'سؤال السيرفر بعد «fr»');
+      out.recCount = calls('tajammo_record_duel').length;
+      leaveDuel(); state.user = null; goto('hub');
+      return out;
+    }, { gid: T_GID2, req: T_REQ });
+    if (r.rec.length !== 1) throw new Error('الحفظ انطلب ' + r.rec.length + ' مرة');
+    const want = { p_game_id: T_GID2, p_slot: 2, p_score: 700, p_place: 2, p_players: 8 };
+    for (const k of Object.keys(want))
+      if (r.rec[0][k] !== want[k]) throw new Error('قيم الحفظ: ' + JSON.stringify(r.rec[0]));
+    /* الخريطة بيها كل اللي بدوا الجولة (حتى اللي طلع بعدين) — نفسها عند الكل */
+    if (r.proof) throw new Error('إثبات المكان: ' + r.proof);
+    if (Object.keys(r.rec[0].p_map).sort((a, b) => a - b).join() !== '1,2,3,4,5,6,7,8') throw new Error('مفاتيح الخريطة: ' + Object.keys(r.rec[0].p_map).join());
+    if (r.recCount !== 1) throw new Error('السكور انحفظ أكثر من مرة: ' + r.recCount);
+    if (JSON.stringify(r.user) !== JSON.stringify({ g: 7, w: 3, b: 940, gp: 12, tp: 5000 })) throw new Error('أرقام الحساب: ' + JSON.stringify(r.user));
+    if (r.leaksName) throw new Error('اسم الحساب طلع بشاشة المبارزة');
+    const wantRows = {
+      'لاعب ١': '➕ صداقة', 'أنت': '', 'لاعب ٣': '⏳ انرسل', 'لاعب ٤': 'يريد يضيفك لأصدقائه قبول رفض',
+      'لاعب ٥': '✓ صديقك', 'لاعب ٦': '', 'لاعب ٧ · طلع': '', 'لاعب ٨': '➕ صداقة'
+    };
+    for (const k of Object.keys(wantRows))
+      if (r.rows[k] !== wantRows[k]) throw new Error('«' + k + '»: ' + JSON.stringify(r.rows[k]) + ' بدل ' + JSON.stringify(wantRows[k]) + ' — ' + JSON.stringify(r.rows));
+    if (Object.keys(r.rows).length !== 8) throw new Error('صفوف الترتيب: ' + JSON.stringify(r.rows));
+    if (r.extraMemberCalls) throw new Error('بقى يسأل السيرفر بعد ما بان الكل: ' + r.extraMemberCalls);
+    if (JSON.stringify(r.send) !== JSON.stringify({ p_game_id: T_GID2, p_slot: 1 })) throw new Error('قيم طلب الصداقة: ' + JSON.stringify(r.send));
+    if (r.row1 !== '⏳ انرسل') throw new Error('بعد الطلب: ' + r.row1);
+    if (JSON.stringify(r.respond) !== JSON.stringify({ p_request_id: T_REQ, p_accept: true })) throw new Error('قيم القبول: ' + JSON.stringify(r.respond));
+    if (r.row4 !== '✓ صديقك') throw new Error('بعد القبول: ' + r.row4);
+    /* أول وحدة «fr لـ٠» (حفظت سكوري — اللي حفظوا قبلي يرجعون يسألون)، وبعدها لكل لاعب أضفته أو قبلته */
+    if (JSON.stringify(r.fr) !== JSON.stringify([{ round: 3, to: 0 }, { round: 3, to: 1 }, { round: 3, to: 4 }])) throw new Error('تنبيهات fr: ' + JSON.stringify(r.fr));
+    if (r.row8 !== '') throw new Error('زر الصداقة بقى بعد UNAVAILABLE: ' + r.row8);
+    if (r.err.indexOf('ما تكدر تضيف هذا اللاعب') === -1) throw new Error('رسالة UNAVAILABLE: ' + r.err);
+    if (r.pokeIgnored) throw new Error('«fr» مو إلي (أو جولة قديمة) خلاني أسأل السيرفر');
+  });
+
+  await step('حفظ السكور فشل: رسالة لكل رمز، «حاول مرة ثانية» للنت بس، وانتهاء الجلسة يرجّع «سجّل حسابك»', async () => {
+    const p = await getAdPage();
+    const r = await p.evaluate(async () => {
+      const { until, ok, err, calls, txt } = __t;
+      const players = [{ key: 'host-aa', slot: 1, look: null, acct: true }, { key: 'guest-me', slot: 2, look: null, acct: true }];
+      const scores = { 'host-aa': 100, 'guest-me': 300 };
+      state.user = { uid: 'u-err', name: 'س', coins: 0, gamesPlayed: 0, totalPoints: 0 };
+      const out = {};
+      let mode = 'net';
+      window.__rpcMock = {
+        tajammo_record_duel: () => mode === 'net' ? err('Failed to fetch') : mode === 'ok' ? ok({ ok: true, dup: false }) : err(mode),
+        tajammo_duel_members: () => ok([]),
+        tajammo_friend_requests_count: () => ok(0)
+      };
+      // النت انقطع: رسالة وزر إعادة، والإعادة تحفظ نفس الجولة
+      window.__rpcCalls = [];
+      await __t.fakeEnd({ me: 'guest-me', gid: 'yyyyyyyyyyyyyyyyyyy1', players, scores });
+      await until(() => document.querySelector('#duel-rec-retry'), 3000, 'زر «حاول مرة ثانية»');
+      out.net = txt(document.querySelector('.duel-rec'));
+      mode = 'ok';
+      document.querySelector('#duel-rec-retry').click();
+      await until(() => /انحفظ سكورك/.test(txt(document.querySelector('.duel-rec'))), 3000, 'الحفظ بعد الإعادة');
+      out.retryCalls = calls('tajammo_record_duel');
+      // رموز السيرفر: رسالة بلا زر إعادة
+      const codes = ['TOO_SOON', 'SLOT_TAKEN', 'BAD_INPUT', 'BAD_PROOF', 'TOO_MANY'];
+      for (let i = 0; i < codes.length; i++) {
+        const code = codes[i];
+        mode = code;
+        await __t.fakeEnd({ me: 'guest-me', gid: 'yyyyyyyyyyyyyyyyyy' + i + 'x', players, scores });
+        await until(() => duel.rec && duel.rec.status === 'error', 3000, code);
+        out[code] = { text: txt(document.querySelector('.duel-rec')), retry: !!document.querySelector('#duel-rec-retry') };
+      }
+      // الجلسة انتهت وهو مسجّل: يرجع «سجّل حسابك» والنتيجة تنتظر
+      mode = 'SIGNIN_REQUIRED';
+      await __t.fakeEnd({ me: 'guest-me', gid: 'yyyyyyyyyyyyyyyyyyy9', players, scores });
+      await until(() => duel.rec && duel.rec.status === 'signin', 3000, 'SIGNIN_REQUIRED');
+      out.signin = { card: !!document.querySelector('#duel-signin'), pending: duel.pending && duel.pending.gid,
+                     proof: !!(duel.pending && duel.pending.nonce && duel.pending.map && duel.pending.map['2']) };
+      // كل رموز السيرفر إلها رسالة خاصة (مو رسالة النت العامة)
+      const generic = friendErrorText('NETWORK');
+      out.codes = ['SIGNIN_REQUIRED', 'BAD_INPUT', 'BAD_PROOF', 'TOO_SOON', 'SLOT_TAKEN', 'NOT_IN_GAME', 'NOT_READY', 'UNAVAILABLE', 'TOO_MANY', 'NOT_FOUND',
+                   'NAME_REQUIRED', 'NAME_LOCKED', 'TERMS_REQUIRED']
+        .filter(c => !friendErrorText(c) || friendErrorText(c) === generic);
+      out.recCodes = ['TOO_SOON', 'TOO_SOON_WAIT', 'SLOT_TAKEN', 'BAD_INPUT', 'BAD_PROOF', 'TOO_MANY', 'NO_PROOF']
+        .filter(c => duelRecErrorText(c) === duelRecErrorText('NETWORK'));
+      out.mapped = ['permission denied for function x', 'TOO_SOON', 'P0001: NOT_IN_GAME', 'BAD_PROOF', 'NAME_REQUIRED', 'P0001: NAME_OFFENSIVE', 'TERMS_REQUIRED']
+        .map(m => tajammoRpcCode({ message: m }));
+      duel.pending = null; leaveDuel(); state.user = null; goto('hub');
+      return out;
+    });
+    if (r.net.indexOf('تعذّر حفظ سكورك') === -1) throw new Error('رسالة النت: ' + r.net);
+    const rc = r.retryCalls;
+    if (rc.length !== 2 || rc[1].p_game_id !== 'yyyyyyyyyyyyyyyyyyy1') throw new Error('الإعادة: ' + JSON.stringify(rc));
+    if (rc[1].p_nonce !== rc[0].p_nonce || JSON.stringify(rc[1].p_map) !== JSON.stringify(rc[0].p_map)) throw new Error('الإعادة بدّلت الرمز أو الخريطة');
+    /* TOO_SOON: «بعد شوية» (راح نعيد لحالنا — شوف اختباره)، بلا زر */
+    const want = { TOO_SOON: 'بعد شوية', SLOT_TAKEN: 'لحساب ثاني', BAD_INPUT: 'مو مقبولة', BAD_PROOF: 'نتأكد من مكانك', TOO_MANY: 'الحد اليومي' };
+    for (const c of Object.keys(want))
+      if (r[c].text.indexOf(want[c]) === -1 || r[c].retry) throw new Error(c + ': ' + JSON.stringify(r[c]));
+    if (r.TOO_SOON.text.indexOf('٤٠') !== -1) throw new Error('بعده يذكر ٤٠ ثانية: ' + r.TOO_SOON.text);
+    if (!r.signin.card || r.signin.pending !== 'yyyyyyyyyyyyyyyyyyy9' || !r.signin.proof) throw new Error('انتهاء الجلسة: ' + JSON.stringify(r.signin));
+    if (r.codes.length) throw new Error('رموز بلا رسالة خاصة: ' + r.codes.join());
+    if (r.recCodes.length) throw new Error('رموز حفظ السكور بلا رسالة خاصة: ' + r.recCodes.join());
+    if (r.mapped.join() !== 'NETWORK,TOO_SOON,NOT_IN_GAME,BAD_PROOF,NAME_REQUIRED,NAME_OFFENSIVE,TERMS_REQUIRED') throw new Error('tajammoRpcCode: ' + r.mapped.join());
+  });
+
+  await step('حفظ السكور: TOO_SOON يعيد مرة وحدة لحاله بعد ١٦ ثانية (نفس الجولة والرمز)، وما يعيد إذا طلع أو بدت جولة', async () => {
+    const p = await getAdPage();
+    const r = await p.evaluate(async () => {
+      const { until, ok, err, calls, txt, sleep } = __t;
+      const players = [{ key: 'host-aa', slot: 1, look: null, acct: true }, { key: 'guest-me', slot: 2, look: null, acct: true }];
+      const scores = { 'host-aa': 100, 'guest-me': 300 };
+      window.__profileRow = null;
+      state.user = { uid: 'u-soon', name: 'س', coins: 0, gamesPlayed: 0, totalPoints: 0 };
+      const out = { retryMs: DUEL_TOO_SOON_RETRY_MS };
+      /* ساعة مختصرة: المؤقت اللي ينطلب بـDUEL_TOO_SOON_RETRY_MS يصير ٣٠٠ ملي (وينحسب)،
+         وclearTimeout يشتغل عليه عادي لأنه مؤقت حقيقي */
+      const realST = window.setTimeout;
+      const scheduled = [];
+      window.setTimeout = function (fn, ms, ...a) {
+        if (ms === DUEL_TOO_SOON_RETRY_MS) { scheduled.push(ms); return realST(fn, 300, ...a); }
+        return realST(fn, ms, ...a);
+      };
+      let answers = [];
+      window.__rpcMock = {
+        tajammo_record_duel: () => { const a = answers.shift() || 'ok'; return a === 'ok' ? ok({ ok: true, dup: false }) : err(a); },
+        tajammo_duel_members: () => ok([]),
+        tajammo_friend_requests_count: () => ok(0)
+      };
+      try {
+        // (١) TOO_SOON وبعدها ينجح
+        window.__rpcCalls = []; answers = ['TOO_SOON', 'ok'];
+        await __t.fakeEnd({ me: 'guest-me', gid: 'ssssssssssssssssss01', players, scores });
+        await until(() => duel.rec && duel.rec.status === 'error', 3000, 'TOO_SOON');
+        out.wait = { text: txt(document.querySelector('.duel-rec')), retryBtn: !!document.querySelector('#duel-rec-retry'),
+                     timer: !!duel.recTimer, scheduled: scheduled.length };
+        await until(() => duel.rec && duel.rec.status === 'saved', 3000, 'الحفظ بعد الإعادة التلقائية');
+        const c1 = calls('tajammo_record_duel');
+        out.first = { n: c1.length, same: c1.length === 2 && JSON.stringify(c1[0]) === JSON.stringify(c1[1]),
+                      saved: txt(document.querySelector('.duel-rec')), fr: window.__sent.filter(m => m.event === 'fr').map(m => m.payload) };
+        // (٢) TOO_SOON مرتين: يعيد مرة وحدة بس
+        window.__rpcCalls = []; answers = ['TOO_SOON', 'TOO_SOON', 'ok']; scheduled.length = 0;
+        await __t.fakeEnd({ me: 'guest-me', gid: 'ssssssssssssssssss02', players, scores });
+        await until(() => calls('tajammo_record_duel').length === 2 && duel.rec && duel.rec.status === 'error' && !duel.recTimer, 3000, 'الإعادة الوحيدة');
+        await sleep(800);
+        out.twice = { n: calls('tajammo_record_duel').length, scheduled: scheduled.length,
+                      text: txt(document.querySelector('.duel-rec')), retryBtn: !!document.querySelector('#duel-rec-retry') };
+        // (٣) TOO_SOON وطلع من المبارزة قبل الإعادة
+        window.__rpcCalls = []; answers = ['TOO_SOON', 'ok'];
+        await __t.fakeEnd({ me: 'guest-me', gid: 'ssssssssssssssssss03', players, scores });
+        await until(() => duel.recTimer, 3000, 'مؤقت الإعادة (طلعة)');
+        duelHome();
+        await sleep(800);
+        out.left = { n: calls('tajammo_record_duel').length, timer: !!duel.recTimer };
+        // (٤) TOO_SOON وبدت جولة ثانية قبل الإعادة
+        window.__rpcCalls = []; answers = ['TOO_SOON', 'ok'];
+        await __t.fakeEnd({ me: 'guest-me', gid: 'ssssssssssssssssss04', players, scores });
+        await until(() => duel.recTimer, 3000, 'مؤقت الإعادة (جولة ثانية)');
+        duelBeginCountdown();
+        await sleep(800);
+        out.newRound = { n: calls('tajammo_record_duel').length, timer: !!duel.recTimer };
+      } finally { window.setTimeout = realST; }
+      leaveDuel(); state.user = null; goto('hub');
+      return out;
+    });
+    if (r.retryMs !== 16000) throw new Error('وقت الإعادة مو ١٦ ثانية (السيرفر يرفض خلال ١٥): ' + r.retryMs);
+    if (r.wait.text.indexOf('بعد شوية') === -1 || r.wait.retryBtn || !r.wait.timer || r.wait.scheduled !== 1)
+      throw new Error('وهو ينتظر الإعادة: ' + JSON.stringify(r.wait));
+    if (r.first.n !== 2 || !r.first.same) throw new Error('الإعادة التلقائية مو بنفس القيم (الجولة والرمز والخريطة): ' + JSON.stringify(r.first));
+    if (r.first.saved.indexOf('انحفظ سكورك') === -1 || JSON.stringify(r.first.fr) !== JSON.stringify([{ round: 1, to: 0 }]))
+      throw new Error('بعد الإعادة: ' + JSON.stringify(r.first));
+    if (r.twice.n !== 2 || r.twice.scheduled !== 1 || r.twice.retryBtn || r.twice.text.indexOf('ما انحفظت هاي الجولة') === -1 || r.twice.text.indexOf('بعد شوية') !== -1)
+      throw new Error('TOO_SOON مرتين: ' + JSON.stringify(r.twice));
+    if (r.left.n !== 1 || r.left.timer) throw new Error('عاد يحفظ بعد ما طلع: ' + JSON.stringify(r.left));
+    if (r.newRound.n !== 1 || r.newRound.timer) throw new Error('عاد يحفظ الجولة اللي فاتت بعد ما بدت ثانية: ' + JSON.stringify(r.newRound));
+  });
+
+  await step('حفظ السكور بلا إثبات: مكاني مو بالخريطة ← رسالة هادئة بلا حفظ؛ جهاز بلا crypto.subtle ← ولا شي', async () => {
+    const p = await getAdPage();
+    const r = await p.evaluate(async () => {
+      const { ok, calls, txt, sleep } = __t;
+      const players = [{ key: 'host-aa', slot: 1, look: null, acct: true }, { key: 'guest-me', slot: 2, look: null, acct: true },
+                       { key: 'guest-cc', slot: 3, look: null, acct: true }];
+      const scores = { 'host-aa': 100, 'guest-me': 300, 'guest-cc': 200 };
+      window.__rpcMock = { tajammo_record_duel: () => ok({ ok: true, dup: false }), tajammo_duel_members: () => ok([]),
+                           tajammo_friend_requests_count: () => ok(0) };
+      const snap = () => ({ n: calls('tajammo_record_duel').length, rec: duel.rec && duel.rec.status,
+                            text: txt(document.querySelector('.duel-rec')), signin: !!document.querySelector('#duel-signin'),
+                            pending: !!duel.pending });
+      const out = {};
+      window.__rpcCalls = [];
+      state.user = { uid: 'u-np', name: 'س', coins: 0, gamesPlayed: 0, totalPoints: 0 };
+      // قائمة البداية وصلت بلا بصمتي (الباقين عدهم)
+      await __t.fakeEnd({ me: 'guest-me', gid: 'nnnnnnnnnnnnnnnnnn01', players, scores, noSh: ['guest-me'] });
+      await sleep(200);
+      out.mineMissing = snap();
+      // قائمة البداية كلها بلا بصمات
+      await __t.fakeEnd({ me: 'guest-me', gid: 'nnnnnnnnnnnnnnnnnn02', players, scores, noSh: true });
+      await sleep(200);
+      out.allMissing = snap();
+      // بلا حساب ومكاني مو بالخريطة: مو «سجّل حسابك» (ما راح ينحفظ أصلاً)
+      state.user = null;
+      await __t.fakeEnd({ me: 'guest-me', gid: 'nnnnnnnnnnnnnnnnnn03', players, scores, noSh: ['guest-me'] });
+      await sleep(200);
+      out.signedOut = snap();
+      // جهاز بلا crypto.subtle: duelMakeProof ما تعطي رمز، والنهاية بلا أي سطر حفظ
+      const own = Object.getOwnPropertyDescriptor(window, 'crypto');
+      const real = window.crypto;
+      Object.defineProperty(window, 'crypto', { value: { getRandomValues: a => real.getRandomValues(a) }, configurable: true, writable: true });
+      try {
+        await duelMakeProof();
+        out.noSubtle = { nonce: duel.nonce, sh: duel.sh, meta: 'sh' in duelPresenceMeta('guest') };
+      } finally {
+        if (own) Object.defineProperty(window, 'crypto', own); else delete window.crypto;
+      }
+      out.restored = window.crypto === real && !!window.crypto.subtle;
+      state.user = { uid: 'u-np', name: 'س', coins: 0, gamesPlayed: 0, totalPoints: 0 };
+      await __t.fakeEnd({ me: 'guest-me', gid: 'nnnnnnnnnnnnnnnnnn04', players, scores, proof: false });
+      await sleep(200);
+      out.noCrypto = snap();
+      state.user = null;
+      await __t.fakeEnd({ me: 'guest-me', gid: 'nnnnnnnnnnnnnnnnnn05', players, scores, proof: false });
+      await sleep(200);
+      out.noCryptoGuest = snap();
+      leaveDuel(); duel.pending = null; goto('hub');
+      return out;
+    });
+    const neutral = 'ما ينحفظ';
+    for (const k of ['mineMissing', 'allMissing', 'signedOut']) {
+      const x = r[k];
+      if (x.n || x.text.indexOf(neutral) === -1 || x.signin || x.pending) throw new Error('بلا إثبات (' + k + '): ' + JSON.stringify(x));
+    }
+    if (r.noSubtle.nonce || r.noSubtle.sh || r.noSubtle.meta) throw new Error('بلا crypto.subtle طلع رمز أو بصمة: ' + JSON.stringify(r.noSubtle));
+    if (!r.restored) throw new Error('crypto ما رجع مثل ما جان');
+    for (const k of ['noCrypto', 'noCryptoGuest']) {
+      const x = r[k];
+      if (x.n || x.rec || x.text || x.signin || x.pending) throw new Error('جهاز بلا رمز (' + k + ') طلّع شي أو حاول يحفظ: ' + JSON.stringify(x));
+    }
+  });
+
+  await step('«fr لـ٠»: اللي يحفظ متأخر يخبّر الكل، والباقين يرجعون يسألون السيرفر (مرة وحدة لكذا تنبيه، ومو بلا حد)', async () => {
+    const p = await getAdPage();
+    const r = await p.evaluate(async () => {
+      const { until, ok, calls, sleep } = __t;
+      const players = [{ key: 'host-aa', slot: 1, look: null, acct: false }, { key: 'guest-me', slot: 2, look: null, acct: true }];
+      const scores = { 'host-aa': 100, 'guest-me': 300 };
+      state.user = { uid: 'u-fr0', name: 'س', coins: 0, gamesPlayed: 0, totalPoints: 0 };
+      let mc = 0, hostSaved = false, dup = false;
+      window.__rpcMock = {
+        tajammo_record_duel: () => ok({ ok: true, dup }),
+        /* صاحب الغرفة (بلا حساب لحظة البداية) يبين بس بعد ما يحفظ */
+        tajammo_duel_members: () => { mc++; return ok(hostSaved ? [{ slot: 1, status: 'none', request_id: null }] : []); },
+        tajammo_friend_requests_count: () => ok(0)
+      };
+      window.__rpcCalls = [];
+      await __t.fakeEnd({ me: 'guest-me', gid: 'ffffffffffffffffff01', players, scores });
+      await until(() => duel.rec && duel.rec.status === 'saved' && mc >= 1, 3000, 'الحفظ وأول سؤال');
+      await sleep(2500);                                   // صاحب الغرفة acct=false — ما نعيد نسأل عنه لحالنا
+      const out = { beforeFr: { mc, btn: !!document.querySelector('[data-fr-add="1"]') }, sent: window.__sent.filter(m => m.event === 'fr').map(m => m.payload) };
+      // صاحب الغرفة سجّل دخول من بطاقة النهاية وحفظ: «fr لـ٠» (ثلاث مرات ورا بعض = سؤال واحد)
+      hostSaved = true;
+      let m0 = mc;
+      duelOnFr({ round: 1, to: 0 }); duelOnFr({ round: 1, to: 0 }); duelOnFr({ round: 1, to: 0 });
+      await until(() => document.querySelector('[data-fr-add="1"]'), 3000, 'زر «➕ صداقة» للي حفظ متأخر');
+      await sleep(600);
+      out.afterFr = { fetches: mc - m0 };
+      // جولة قديمة: ينهمل
+      m0 = mc;
+      duelOnFr({ round: 0, to: 0 }); duelOnFr({ round: 7, to: 0 });
+      await sleep(700);
+      out.oldRound = mc - m0;
+      // السقف: بعد DUEL_FR_MAX_POKES تنبيه ما نسأل بعد
+      duel.frPokes = DUEL_FR_MAX_POKES;
+      m0 = mc;
+      duelOnFr({ round: 1, to: 0 });
+      await sleep(700);
+      out.capped = mc - m0;
+      // تكرار (dup): ما ندز «fr لـ٠»
+      dup = true;
+      await __t.fakeEnd({ me: 'guest-me', gid: 'ffffffffffffffffff02', players, scores });
+      await until(() => duel.rec && duel.rec.status === 'saved', 3000, 'حفظ مكرر');
+      await sleep(200);
+      out.dupFr = window.__sent.filter(m => m.event === 'fr').length;
+      // بلا حساب (سكوري ما انحفظ): «fr لـ٠» ما يخليني أسأل
+      state.user = null;
+      await __t.fakeEnd({ me: 'guest-me', gid: 'ffffffffffffffffff03', players, scores });
+      m0 = mc;
+      duelOnFr({ round: 1, to: 0 });
+      await sleep(700);
+      out.signedOut = mc - m0;
+      leaveDuel(); duel.pending = null; goto('hub');
+      return out;
+    });
+    if (JSON.stringify(r.sent) !== JSON.stringify([{ round: 1, to: 0 }])) throw new Error('بعد الحفظ ما انبعث «fr لـ٠» مرة وحدة: ' + JSON.stringify(r.sent));
+    if (r.beforeFr.btn || r.beforeFr.mc !== 1) throw new Error('قبل التنبيه: ' + JSON.stringify(r.beforeFr));
+    if (r.afterFr.fetches !== 1) throw new Error('ثلاث تنبيهات ورا بعض سألت السيرفر ' + r.afterFr.fetches + ' مرة');
+    if (r.oldRound) throw new Error('تنبيه من جولة ثانية خلاني أسأل');
+    if (r.capped) throw new Error('بعد السقف بقى يسأل السيرفر');
+    if (r.dupFr) throw new Error('الحفظ المكرر دز «fr»');
+    if (r.signedOut) throw new Error('بلا حساب سأل السيرفر بعد «fr لـ٠»');
+  });
+
+  await step('البصمة (sh): تمشي بالوجود والقائمة والبداية بالشكل الصحيح بس، والمكررة تنشال من الخريطة', async () => {
+    const p = await getAdPage();
+    const r = await p.evaluate(async () => {
+      const A = 'a'.repeat(64), B = 'b'.repeat(64), C = '0123456789abcdef'.repeat(4);
+      const out = {};
+      leaveDuel();
+      out.safe = duelSafePlayers([
+        { key: 'host-aa', slot: 1, sh: A }, { key: 'guest-bb', slot: 2, sh: 'A'.repeat(64) }, { key: 'guest-cc', slot: 3, sh: 'a'.repeat(63) },
+        { key: 'guest-dd', slot: 4, sh: 12345 }, { key: 'guest-ee', slot: 5, sh: B + 'x' }, { key: 'guest-ff', slot: 6, sh: { x: 1 } }, { key: 'guest-gg', slot: 7, sh: C }
+      ]).map(x => ('sh' in x) ? x.sh : null);
+      out.map = duelMapFrom([{ slot: 1, sh: A }, { slot: 2, sh: A }, { slot: 3, sh: B }, { slot: 4 }, { slot: 5, sh: C }]);
+      // وجودي: البصمة بس إذا عندي، والرمز نفسه ما يطلع أبداً
+      await duelMakeProof();
+      const meta = duelPresenceMeta('guest');
+      out.meta = { sh: meta.sh === duel.sh, ok: duel.sh === await __t.sha(duel.nonce), nonceLeak: JSON.stringify(meta).indexOf(duel.nonce) !== -1 };
+      const n1 = duel.nonce;
+      await duelMakeProof();
+      out.fresh = n1 !== duel.nonce && /^[0-9a-f]{32}$/.test(duel.nonce);
+      duel.nonce = ''; duel.sh = '';
+      out.metaNone = 'sh' in duelPresenceMeta('guest');
+      // وجود الباقين: البصمة الغلط تصير فاضية
+      duel.channel = { presenceState: () => ({ 'guest-xx': [{ role: 'guest', sh: 'zz' }], 'guest-yy': [{ role: 'guest', sh: B }] }) };
+      out.others = duelOthers().map(o => o.key + ':' + (o.sh ? o.sh.slice(0, 4) : '-')).sort().join();
+      duel.channel = null;
+      // البداية عند الضيف: الخريطة من القائمة (البصمة الغلط ما تدخل)
+      duel.role = 'guest'; duel.myKey = 'guest-me1';
+      duelOnStart({ round: 1, gid: 'abcdefghijklmnopqrst', qs: [], section: 'general', capacity: 3, seconds: 5,
+                    players: [{ key: 'host-aa', slot: 1, acct: true, sh: A }, { key: 'guest-me1', slot: 2, acct: true, sh: B },
+                              { key: 'guest-zz', slot: 3, acct: true, sh: 'NOT-HEX' }] });
+      out.startMap = duel.roundMap;
+      out.startSh = duel.players.map(x => x.sh || null);
+      // القائمة (roster) عند الضيف
+      leaveDuel();
+      duel.role = 'guest'; duel.myKey = 'guest-me1'; duel.phase = 'connecting'; state.screen = 'duel-wait';
+      duelOnRoster({ players: [{ key: 'host-aa', slot: 1, sh: A }, { key: 'guest-me1', slot: 2, sh: 'bad' }], capacity: 2, seconds: 5, gone: [] });
+      out.roster = duel.players.map(x => x.sh || null);
+      leaveDuel(); goto('hub');
+      return out;
+    });
+    const A = 'a'.repeat(64), B = 'b'.repeat(64), C = '0123456789abcdef'.repeat(4);
+    if (JSON.stringify(r.safe) !== JSON.stringify([A, null, null, null, null, null, C])) throw new Error('تنظيف البصمات: ' + JSON.stringify(r.safe));
+    if (JSON.stringify(r.map) !== JSON.stringify({ 3: B, 5: C })) throw new Error('خريطة بصمات مكررة/ناقصة: ' + JSON.stringify(r.map));
+    if (!r.meta.sh || !r.meta.ok || r.meta.nonceLeak) throw new Error('بصمتي بالوجود: ' + JSON.stringify(r.meta));
+    if (!r.fresh) throw new Error('الرمز ما يتجدد بكل دخلة');
+    if (r.metaNone) throw new Error('وجودي بيه sh وأنا بلا رمز');
+    if (r.others !== 'guest-xx:-,guest-yy:bbbb') throw new Error('بصمات الباقين بالوجود: ' + r.others);
+    if (JSON.stringify(r.startMap) !== JSON.stringify({ 1: A, 2: B }) || JSON.stringify(r.startSh) !== JSON.stringify([A, B, null]))
+      throw new Error('خريطة البداية: ' + JSON.stringify([r.startMap, r.startSh]));
+    if (JSON.stringify(r.roster) !== JSON.stringify([A, null])) throw new Error('بصمات القائمة: ' + JSON.stringify(r.roster));
+  });
+
+  await step('البصمة عند صاحب الغرفة: كل بصمة لأول واحد أعلنها — اللي ينسخها (بدخلته أو بعدين) يبقى بلا بصمة، وصاحبها يبقى بالخريطة', async () => {
+    const p = await getAdPage();
+    const r = await p.evaluate(async () => {
+      const B = 'b'.repeat(64), F = 'f'.repeat(64), G = '0123456789abcdef'.repeat(4);
+      const out = {};
+      leaveDuel();
+      /* قناة مزيّفة: الوجود من pres، واللي ينبعث ينحفظ بـsent */
+      let pres = {};
+      const sent = [];
+      duel.channel = {
+        presenceState: () => JSON.parse(JSON.stringify(pres)),
+        send: m => { sent.push(JSON.parse(JSON.stringify(m))); return Promise.resolve('ok'); },
+        track: () => Promise.resolve('ok'), untrack: () => Promise.resolve('ok')
+      };
+      duel.role = 'host'; duel.myKey = 'host-aa'; duel.code = '4321'; duel.capacity = 6; duel.section = 'general'; duel.round = 0;
+      await duelMakeProof();
+      const A = duel.sh;
+      duel.players = [duelMyEntry(1)];
+      duel.phase = 'waiting'; state.screen = 'duel-wait';
+      const g = (at, sh) => [Object.assign({ role: 'guest', at, acct: 1 }, sh ? { sh } : {})];
+      const shs = () => { const o = {}; duel.players.forEach(x => { o[x.key] = x.sh ? x.sh.slice(0, 1) : '-'; }); return o; };
+      const slotOf = k => (duelPlayer(k) || {}).slot;
+      const lastRoster = () => { const m = sent.filter(x => x.event === 'roster').pop(); return m ? m.payload.players : []; };
+      const dupes = list => { const s = list.filter(x => x.sh).map(x => x.sh); return s.length - new Set(s).size; };
+      // ١) bb دخل ببصمته؛ وبعدين cc ينسخ بصمة bb، وdd ينسخ بصمة صاحب الغرفة
+      pres = { 'guest-bb': g(1, B) };
+      duelOnPresence();
+      pres = { 'guest-bb': g(1, B), 'guest-cc': g(2, B), 'guest-dd': g(3, A) };
+      duelOnPresence();
+      out.copy = shs();
+      out.copyDupes = dupes(lastRoster());
+      out.copyMapOk = JSON.stringify(duelMapFrom(duel.players)) === JSON.stringify({ 1: A, [slotOf('guest-bb')]: B });
+      // ٢) ee دخل ببصمته، وبعدين بدّل وجوده لبصمة bb: تبقى بصمته الأولى، وbb ما ينشال
+      pres['guest-ee'] = g(4, F);
+      duelOnPresence();
+      pres['guest-ee'] = g(4, B);
+      duelOnPresence();
+      out.swap = shs();
+      // ٣) cc (دخل ببصمة مأخوذة) يعلن بعدين بصمة جديدة: ما ياخذها (بصمة المفتاح تنقرر أول مرة)
+      pres['guest-cc'] = g(2, G);
+      duelOnPresence();
+      out.late = shs()['guest-cc'];
+      // ٤) bb انقطع: ff جديد يحاول ياخذ بصمته بغيابه وما ياخذها؛ bb يرجع بنفس المفتاح وياخذ بصمته نفسها
+      delete pres['guest-bb'];
+      duelOnPresence();
+      out.bbGone = !duelPlayer('guest-bb');
+      pres['guest-ff'] = g(5, B);
+      duelOnPresence();
+      out.ffWhileGone = shs()['guest-ff'];
+      pres['guest-bb'] = g(6, B);
+      duelOnPresence();                       // صاروا ٦ = السعة ← الجولة تبدي
+      out.back = shs();
+      const start = sent.filter(x => x.event === 'start').pop();
+      out.started = !!start && duel.phase === 'countdown';
+      const want = { 1: A, [slotOf('guest-bb')]: B, [slotOf('guest-ee')]: F };
+      out.startMapOk = !!start && JSON.stringify(duelMapFrom(start.payload.players)) === JSON.stringify(want);
+      out.roundMapOk = JSON.stringify(duel.roundMap) === JSON.stringify(want);
+      out.startDupes = start ? dupes(start.payload.players) : -1;
+      out.keys = duel.shOfKey.size;
+      // الطلعة تصفّر السجل: الغرفة الجاية كل بصمة من جديد
+      leaveDuel();
+      out.reset = duel.shOfKey.size + duel.keyOfSh.size;
+      goto('hub');
+      return out;
+    });
+    if (r.copy['guest-bb'] !== 'b' || r.copy['guest-cc'] !== '-' || r.copy['guest-dd'] !== '-' || r.copy['host-aa'] === '-')
+      throw new Error('النسخ بالدخول: ' + JSON.stringify(r.copy));
+    if (r.copyDupes) throw new Error('القائمة اللي انبعثت بيها بصمة مكررة: ' + r.copyDupes);
+    if (!r.copyMapOk) throw new Error('الخريطة شالت بصمة صاحبها (bb أو صاحب الغرفة)');
+    if (r.swap['guest-ee'] !== 'f' || r.swap['guest-bb'] !== 'b') throw new Error('تبديل البصمة بعد الدخول: ' + JSON.stringify(r.swap));
+    if (r.late !== '-') throw new Error('اللي دخل ببصمة مأخوذة أخذ بصمة بعدين: ' + r.late);
+    if (!r.bbGone) throw new Error('اللي طلع قبل البداية بقى بالقائمة');
+    if (r.ffWhileGone !== '-') throw new Error('واحد أخذ بصمة اللي انقطع بغيابه: ' + r.ffWhileGone);
+    if (r.back['guest-bb'] !== 'b') throw new Error('اللي رجع بنفس المفتاح ما رجعت بصمته: ' + JSON.stringify(r.back));
+    if (!r.started) throw new Error('الجولة ما بدت لمن اكتمل العدد');
+    if (!r.startMapOk || !r.roundMapOk || r.startDupes) throw new Error('خريطة البداية ما بيها الضحية أو بيها مكرر: ' + JSON.stringify(r));
+    if (r.keys !== 6) throw new Error('سجل البصمات: ' + r.keys);
+    if (r.reset) throw new Error('الطلعة ما صفّرت سجل البصمات: ' + r.reset);
+  });
+
+  await step('ضيفين جداد بنفس التحديث: يترتبون بالمفتاح — مو بـat اللي يكتبه الجهاز ولا بترتيب الوجود', async () => {
+    const p = await getAdPage();
+    const r = await p.evaluate(async () => {
+      const H = 'c'.repeat(64);
+      /* غرفة جديدة، وصاحب البصمة (hh) والناسخ (zz، at أصغر وأول بالوجود) يطلعون سوا */
+      const room = async pres => {
+        leaveDuel();
+        duel.channel = { presenceState: () => JSON.parse(JSON.stringify(pres)), send: () => Promise.resolve('ok'),
+                         track: () => Promise.resolve('ok'), untrack: () => Promise.resolve('ok') };
+        duel.role = 'host'; duel.myKey = 'host-aa'; duel.code = '4321'; duel.capacity = 4; duel.section = 'general'; duel.round = 0;
+        await duelMakeProof();
+        duel.players = [duelMyEntry(1)];
+        duel.phase = 'waiting'; state.screen = 'duel-wait';
+        duelOnPresence();
+        return duel.players.map(x => x.key + ':' + x.slot + ':' + (x.sh === H ? 'H' : '-')).join();
+      };
+      const a = await room({ 'guest-zz': [{ role: 'guest', at: 1, acct: 1, sh: H }], 'guest-hh': [{ role: 'guest', at: 999, acct: 1, sh: H }] });
+      const b = await room({ 'guest-hh': [{ role: 'guest', at: 5, acct: 1, sh: H }], 'guest-zz': [{ role: 'guest', at: 4, acct: 1, sh: H }] });
+      leaveDuel(); goto('hub');
+      return { a, b };
+    });
+    const want = 'host-aa:1:-,guest-hh:2:H,guest-zz:3:-';
+    if (r.a !== want || r.b !== want) throw new Error('ترتيب الضيوف الجداد: ' + JSON.stringify(r));
+  });
+
+  await step('نافذة الدخول من نهاية المبارزة: اللي كتبه يبقى لو المبارزة رسمت الشاشة أو انتهت إله بالنهاية، وتنسد لمن تبدي جولة أو يطلع', async () => {
+    const p = await getAdPage();
+    const r = await p.evaluate(async () => {
+      const { ok, txt } = __t;
+      const players = [{ key: 'host-aa', slot: 1, look: null, acct: true }, { key: 'guest-me', slot: 2, look: null, acct: true }];
+      const scores = { 'host-aa': 100, 'guest-me': 300 };
+      window.__rpcMock = { tajammo_friend_requests_count: () => ok(0) };
+      const set = (sel, v) => { const e = document.querySelector(sel); e.focus(); e.value = v; e.dispatchEvent(new Event('input', { bubbles: true })); };
+      const vals = () => ({ e: (document.querySelector('#auth-email') || {}).value, p: (document.querySelector('#auth-password') || {}).value,
+                            p2: (document.querySelector('#auth-password2') || {}).value, focus: document.activeElement && document.activeElement.id });
+      const out = {};
+      state.user = null;
+      await __t.fakeEnd({ me: 'guest-me', round: 2, gid: 'aaaaaaaaaaaaaaaaaa01', players, scores });
+      document.querySelector('#duel-signin').click();
+      out.open = { show: state.showAuthModal, fromDuel: state.authFromDuel };
+      set('#auth-email', 'player@example.test'); set('#auth-password', 'test-only-pass-1');
+      /* صاحب الغرفة عاد دز النهاية (واحد رجع بعد انقطاع) — المبارزة ترسم الشاشة كلها */
+      duelOnEnd({ round: 2, scores, gone: [] });
+      out.afterDuelRender = vals();
+      out.noAttr = document.querySelector('#auth-password').getAttribute('value') === null
+        && document.getElementById('app').innerHTML.indexOf('test-only-pass-1') === -1;
+      document.querySelector('#tab-signup').click();
+      set('#auth-password2', 'test-only-pass-1');
+      render(); render();
+      out.signup = vals();
+      /* صاحب الغرفة بدا جولة ثانية: النافذة تنسد واللي بيها ينمسح، والسكور يبقى ينتظر */
+      duelOnStart({ round: 3, gid: 'aaaaaaaaaaaaaaaaaa02', qs: [], section: 'general', capacity: 2, seconds: 5,
+                    players: players.map(x => ({ key: x.key, slot: x.slot, acct: true })) });
+      out.rematch = { show: state.showAuthModal, draft: state.authDraft, fromDuel: state.authFromDuel, dom: !!document.querySelector('#auth-email'),
+                      phase: duel.phase, pending: duel.pending && duel.pending.gid };
+      /* طلعة (leaveDuel) تسدها */
+      await __t.fakeEnd({ me: 'guest-me', round: 4, gid: 'aaaaaaaaaaaaaaaaaa03', players, scores });
+      document.querySelector('#duel-signin').click();
+      set('#auth-email', 'x@example.test');
+      duelHome();
+      out.leave = { show: state.showAuthModal, draft: state.authDraft, fromDuel: state.authFromDuel };
+      /* انتهاء اللعبة إلي (duelEndForMe) وإحنا بالنهاية: البطاقة تبقى والسكور اللي ينتظر
+         بعده صالح — فالنافذة تبقى باللي كتبه (والمؤشر)، والسبب يطلع لمن يسدها */
+      await __t.fakeEnd({ me: 'guest-me', round: 5, gid: 'aaaaaaaaaaaaaaaaaa04', players, scores });
+      document.querySelector('#duel-signin').click();
+      set('#auth-email', 'end@example.test'); set('#auth-password', 'test-only-pass-2');
+      duelEndForMe('صاحب الغرفة طلع — انتهت المبارزة');
+      out.endForMe = Object.assign({ show: state.showAuthModal, fromDuel: state.authFromDuel, phase: duel.phase, reason: duel.endReason,
+                                     pending: duel.pending && duel.pending.gid, draft: state.authDraft && state.authDraft.email }, vals());
+      document.querySelector('#auth-close').click();
+      out.endClosed = { reason: txt(document.querySelector('#app')).indexOf('صاحب الغرفة طلع — انتهت المبارزة') !== -1,
+                        signin: !!document.querySelector('#duel-signin'), screen: state.screen, phase: duel.phase };
+      /* بنص جولة (مو النهاية — مثلاً العد التنازلي مال جولة ثانية): الشاشة تتبدّل فالنافذة تنسد واللي بيها ينمسح */
+      await __t.fakeEnd({ me: 'guest-me', round: 6, gid: 'aaaaaaaaaaaaaaaaaa06', players, scores });
+      document.querySelector('#duel-signin').click();
+      set('#auth-email', 'mid@example.test');
+      duel.phase = 'countdown';
+      duelEndForMe('صاحب الغرفة طلع — انتهت المبارزة');
+      out.endMidRound = { show: state.showAuthModal, draft: state.authDraft, fromDuel: state.authFromDuel, dom: !!document.querySelector('#auth-email'),
+                          phase: duel.phase, pending: duel.pending && duel.pending.gid };
+      /* نافذة انفتحت من مكان ثاني (مو بطاقة النهاية): المبارزة ما تسدها — حتى بنص جولة */
+      await __t.fakeEnd({ me: 'guest-me', round: 7, gid: 'aaaaaaaaaaaaaaaaaa05', players, scores });
+      state.showAuthModal = true; state.authMode = 'signin'; state.authFromDuel = false; render();
+      duel.phase = 'countdown';
+      duelEndForMe('x');
+      out.notFromDuel = state.showAuthModal;
+      document.querySelector('#auth-close').click();
+      leaveDuel(); duel.pending = null;
+      /* بالرئيسية (الإصلاح عام): اللي مكتوب يبقى بعد رسم، وينمسح لمن تنسد */
+      goto('hub');
+      document.querySelector('#hub-login').click();
+      set('#auth-email', 'hub@example.test');
+      render();
+      out.hub = { kept: document.querySelector('#auth-email').value, fromDuel: state.authFromDuel };
+      document.querySelector('#auth-close').click();
+      document.querySelector('#hub-login').click();
+      out.hubReopen = document.querySelector('#auth-email').value;
+      document.querySelector('#auth-close').click();
+      return out;
+    });
+    if (!r.open.show || !r.open.fromDuel) throw new Error('فتح النافذة من البطاقة: ' + JSON.stringify(r.open));
+    const a = r.afterDuelRender;
+    if (a.e !== 'player@example.test' || a.p !== 'test-only-pass-1' || a.focus !== 'auth-password') throw new Error('رسم المبارزة مسح اللي مكتوب: ' + JSON.stringify(a));
+    if (!r.noAttr) throw new Error('الرمز السري انكتب بالـHTML');
+    if (r.signup.e !== 'player@example.test' || r.signup.p !== 'test-only-pass-1' || r.signup.p2 !== 'test-only-pass-1') throw new Error('إنشاء حساب: ' + JSON.stringify(r.signup));
+    const m = r.rematch;
+    if (m.show || m.draft || m.fromDuel || m.dom || m.phase !== 'countdown') throw new Error('الجولة الثانية بدت والنافذة بعدها: ' + JSON.stringify(m));
+    if (m.pending !== 'aaaaaaaaaaaaaaaaaa01') throw new Error('السكور اللي ينتظر ضاع بالجولة الثانية: ' + m.pending);
+    if (r.leave.show || r.leave.draft || r.leave.fromDuel) throw new Error('الطلعة ما سدّت النافذة: ' + JSON.stringify(r.leave));
+    const ef = r.endForMe;
+    if (!ef.show || !ef.fromDuel || ef.phase !== 'end' || ef.reason !== 'صاحب الغرفة طلع — انتهت المبارزة')
+      throw new Error('انتهاء اللعبة بالنهاية سدّ النافذة أو غيّر الحالة: ' + JSON.stringify(ef));
+    if (ef.e !== 'end@example.test' || ef.p !== 'test-only-pass-2' || ef.draft !== 'end@example.test' || ef.focus !== 'auth-password')
+      throw new Error('انتهاء اللعبة بالنهاية مسح اللي مكتوب أو المؤشر: ' + JSON.stringify(ef));
+    if (ef.pending !== 'aaaaaaaaaaaaaaaaaa04') throw new Error('السكور اللي ينتظر ضاع بانتهاء اللعبة: ' + ef.pending);
+    if (!r.endClosed.reason || !r.endClosed.signin || r.endClosed.screen !== 'duel-end' || r.endClosed.phase !== 'end')
+      throw new Error('بعد ما سدّ النافذة (السبب وزر التسجيل): ' + JSON.stringify(r.endClosed));
+    const mr = r.endMidRound;
+    if (mr.show || mr.draft || mr.fromDuel || mr.dom || mr.phase !== 'left') throw new Error('انتهاء اللعبة بنص جولة ما سدّ النافذة: ' + JSON.stringify(mr));
+    if (mr.pending !== 'aaaaaaaaaaaaaaaaaa06') throw new Error('السكور اللي ينتظر ضاع لمن انسدت النافذة: ' + mr.pending);
+    if (!r.notFromDuel) throw new Error('المبارزة سدّت نافذة دخول مو منها');
+    if (r.hub.kept !== 'hub@example.test' || r.hub.fromDuel) throw new Error('الرئيسية: ' + JSON.stringify(r.hub));
+    if (r.hubReopen !== '') throw new Error('اللي مكتوب بقى بعد ما انسدت: ' + r.hubReopen);
+  });
+
+  await step('«➕ صداقة» بلا اسم: الشروط أول، بعدها نافذة الاسم (تبقى لو المبارزة رسمت)، رسالة لكل رمز، وبعد الحفظ يعيد الطلب', async () => {
+    const p = await getAdPage();
+    const r = await p.evaluate(async () => {
+      const { ok, err, until, calls, txt, sleep } = __t;
+      const players = [{ key: 'host-aa', slot: 1, look: null, acct: true }, { key: 'guest-me', slot: 2, look: null, acct: true }];
+      const scores = { 'host-aa': 100, 'guest-me': 300 };
+      window.__profileRow = null; window.__profileUpdated = false;
+      window.__rpcCalls = [];
+      state.user = { uid: 'u-name', name: 'emailpart', coins: 0, gamesPlayed: 0, totalPoints: 0, termsAcceptedAt: null };
+      let named = false;
+      const serverSays = { 'سيرفر': 'NAME_LENGTH', 'رموز': 'NAME_CHARS', 'تلفون': 'NAME_CONTACT', 'كلام': 'NAME_OFFENSIVE', 'هواية': 'TOO_MANY' };
+      window.__rpcMock = {
+        tajammo_record_duel: () => ok({ ok: true, dup: false }),
+        tajammo_duel_members: () => ok([{ slot: 1, status: 'none', request_id: null }]),
+        tajammo_friend_requests_count: () => ok(0),
+        tajammo_send_friend_request: () => named ? ok({ status: 'outgoing' }) : err('NAME_REQUIRED'),
+        tajammo_set_friend_name: q => serverSays[q.p_name] ? err(serverSays[q.p_name]) : (named = true, ok({ name: q.p_name }))
+      };
+      const out = {};
+      await __t.fakeEnd({ me: 'guest-me', gid: 'nmnmnmnmnmnmnmnmnm01', players, scores });
+      await until(() => document.querySelector('[data-fr-add="1"]'), 3000, 'زر ➕ صداقة');
+      document.querySelector('[data-fr-add="1"]').click();
+      await until(() => state.showTermsModal && document.querySelector('#terms-ok'), 3000, 'نافذة الشروط');
+      out.terms = { title: txt(document.querySelector('.q-modal .section-title')), body: txt(document.querySelector('.q-modal')),
+                    ok: txt(document.querySelector('#terms-ok')), nameModal: !!document.querySelector('#frname-in'),
+                    frMsg: duel.frMsg, sends: calls('tajammo_send_friend_request').length };
+      document.querySelector('#terms-ok').click();
+      await until(() => document.querySelector('#frname-in'), 3000, 'نافذة الاسم بعد الشروط');
+      out.accepted = { terms: !!state.user.termsAcceptedAt, saved: window.__profileUpdated, termsOpen: state.showTermsModal };
+      out.modal = { title: txt(document.querySelector('.q-modal .section-title')), body: txt(document.querySelector('.q-modal')) };
+      const type = v => { const i = document.querySelector('#frname-in'); i.focus(); i.value = v; i.dispatchEvent(new Event('input', { bubbles: true })); };
+      const save = async () => {
+        const n0 = calls('tajammo_set_friend_name').length;
+        document.querySelector('#frname-save').click();
+        await sleep(30);
+        await until(() => !friends.nameModal || !friends.nameModal.busy, 3000, 'جواب السيرفر للاسم');
+        return { called: calls('tajammo_set_friend_name').length - n0, text: txt(document.querySelector('.q-modal')) };
+      };
+      // الطول نفحصه قبل السيرفر
+      type('  ك  '); out.short = await save();
+      type('أ'.repeat(21)); out.long = await save();
+      // رموز السيرفر
+      out.codes = {};
+      for (const name of Object.keys(serverSays)) { type(name); out.codes[serverSays[name]] = await save(); }
+      // المبارزة رسمت الشاشة وهو يكتب: الاسم والمؤشر يبقون
+      type('أبو  علي');
+      duelOnEnd({ round: 1, scores, gone: [] });
+      render();
+      out.kept = { v: document.querySelector('#frname-in') && document.querySelector('#frname-in').value,
+                   focus: document.activeElement && document.activeElement.id };
+      document.querySelector('#frname-save').click();
+      await until(() => calls('tajammo_send_friend_request').length === 2 && !duel.frBusy[1], 3000, 'إعادة طلب الصداقة بعد الاسم');
+      out.after = { set: calls('tajammo_set_friend_name').map(c => c.p_name), modal: !!friends.nameModal, dom: !!document.querySelector('#frname-in'),
+                    row: txt(document.querySelector('.duel-fr')), frMsg: duel.frMsg, sends: calls('tajammo_send_friend_request') };
+      leaveDuel(); state.user = null; goto('hub');
+      return out;
+    });
+    if (r.terms.title !== 'قبل ما تختار اسمك' || r.terms.ok !== 'أوافق وكمّل' || r.terms.nameModal) throw new Error('نافذة الشروط: ' + JSON.stringify(r.terms));
+    for (const s of ['كلام مسيء', 'رقم تلفون أو رابط', 'تنتحل', 'ينوقف', 'يبلّغ'])
+      if (r.terms.body.indexOf(s) === -1) throw new Error('شروط الاسم ناقصة «' + s + '»: ' + r.terms.body);
+    if (r.terms.frMsg) throw new Error('NAME_REQUIRED طلّع رسالة خطأ بدل نافذة الاسم: ' + r.terms.frMsg);
+    if (!r.accepted.terms || !r.accepted.saved || r.accepted.termsOpen) throw new Error('الموافقة: ' + JSON.stringify(r.accepted));
+    if (r.modal.title !== 'اختار اسم يشوفه أصدقاؤك') throw new Error('عنوان نافذة الاسم: ' + r.modal.title);
+    for (const s of ['من ٢ لـ٢٠ حرف', 'بلا أرقام تلفون أو روابط أو كلام مسيء', 'بالمبارزة نفسها ما يطلع'])
+      if (r.modal.body.indexOf(s) === -1) throw new Error('نافذة الاسم ناقصة «' + s + '»: ' + r.modal.body);
+    /* (سطر القواعد بالنافذة بيه «من ٢ لـ٢٠» دايماً — فنفحص نص الخطأ نفسه) */
+    if (r.short.called || r.short.text.indexOf('الاسم لازم يكون من ٢ لـ٢٠') === -1) throw new Error('اسم قصير: ' + JSON.stringify(r.short));
+    if (r.long.called || r.long.text.indexOf('الاسم لازم يكون من ٢ لـ٢٠') === -1) throw new Error('اسم طويل: ' + JSON.stringify(r.long));
+    const want = { NAME_LENGTH: 'الاسم لازم يكون من ٢ لـ٢٠', NAME_CHARS: 'بلا رموز أو إيموجي', NAME_CONTACT: 'لا تكتب رقم تلفون أو رابط',
+                   NAME_OFFENSIVE: 'غير لائقة', TOO_MANY: 'غيّرت اسمك هواية' };
+    for (const c of Object.keys(want)) {
+      const x = r.codes[c];
+      if (!x || x.called !== 1 || x.text.indexOf(want[c]) === -1) throw new Error('رسالة ' + c + ': ' + JSON.stringify(x));
+      if (x.text.indexOf('تأكد من الإنترنت') !== -1) throw new Error(c + ' طلع رسالة النت العامة');
+    }
+    if (r.kept.v !== 'أبو  علي' || r.kept.focus !== 'frname-in') throw new Error('رسم المبارزة مسح الاسم أو المؤشر: ' + JSON.stringify(r.kept));
+    const a = r.after;
+    if (a.set[a.set.length - 1] !== 'أبو علي') throw new Error('الاسم ما انرسل مرتّب (مسافة وحدة): ' + JSON.stringify(a.set));
+    if (a.modal || a.dom || a.row !== '⏳ انرسل' || a.frMsg) throw new Error('بعد حفظ الاسم: ' + JSON.stringify(a));
+    if (JSON.stringify(a.sends[1]) !== JSON.stringify({ p_game_id: 'nmnmnmnmnmnmnmnmnm01', p_slot: 1 })) throw new Error('إعادة الطلب: ' + JSON.stringify(a.sends));
+  });
+
+  await step('«قبول» بالمبارزة بلا اسم والاسم موقوف: نافذة «اسمك موقوف»، وجولة ثانية تسدها؛ والسيرفر يكول TERMS_REQUIRED ← الشروط ترجع', async () => {
+    const p = await getAdPage();
+    const r = await p.evaluate(async () => {
+      const { ok, err, until, calls, txt, sleep } = __t;
+      const players = [{ key: 'host-aa', slot: 1, look: null, acct: true }, { key: 'guest-me', slot: 2, look: null, acct: true }];
+      const scores = { 'host-aa': 100, 'guest-me': 300 };
+      const REQ = 'a1b2c3d4-0000-4000-8000-00000000c0de';
+      window.__profileRow = null;
+      state.user = { uid: 'u-lock', name: 'x', coins: 0, gamesPlayed: 0, totalPoints: 0, termsAcceptedAt: '2026-01-01T00:00:00Z' };
+      window.__rpcCalls = [];
+      window.__rpcMock = {
+        tajammo_record_duel: () => ok({ ok: true, dup: false }),
+        tajammo_duel_members: () => ok([{ slot: 1, status: 'incoming', request_id: REQ }]),
+        tajammo_friend_requests_count: () => ok(0),
+        tajammo_respond_friend_request: () => err('NAME_REQUIRED'),
+        tajammo_set_friend_name: () => err('NAME_LOCKED')
+      };
+      const out = {};
+      await __t.fakeEnd({ me: 'guest-me', gid: 'lklklklklklklklklk01', players, scores });
+      await until(() => document.querySelector('[data-fr-yes="1"]'), 3000, 'زر قبول');
+      document.querySelector('[data-fr-yes="1"]').click();
+      await until(() => document.querySelector('#frname-in'), 3000, 'نافذة الاسم');
+      out.noTerms = !state.showTermsModal;
+      const i = document.querySelector('#frname-in'); i.value = 'سارة'; i.dispatchEvent(new Event('input', { bubbles: true }));
+      document.querySelector('#frname-save').click();
+      await until(() => document.querySelector('#frname-close'), 3000, 'نافذة «اسمك موقوف»');
+      out.locked = { text: txt(document.querySelector('.q-modal')), input: !!document.querySelector('#frname-in'), responds: calls('tajammo_respond_friend_request').length };
+      duelOnStart({ round: 2, gid: 'lklklklklklklklklk02', qs: [], section: 'general', capacity: 2, seconds: 5,
+                    players: players.map(x => ({ key: x.key, slot: x.slot, acct: true })) });
+      out.rematch = { modal: !!friends.nameModal, dom: !!document.querySelector('#frname-close'), phase: duel.phase };
+
+      // السيرفر ما عنده موافقتي (TERMS_REQUIRED): نرجع للشروط، وبعدها نفس الاسم ونفس الشغلة
+      let termsOk = false;
+      window.__rpcMock.tajammo_set_friend_name = q => termsOk ? ok({ name: q.p_name }) : err('TERMS_REQUIRED');
+      window.__rpcMock.tajammo_send_friend_request = () => termsOk ? ok({ status: 'outgoing' }) : err('NAME_REQUIRED');
+      window.__rpcMock.tajammo_duel_members = () => ok([{ slot: 1, status: 'none', request_id: null }]);
+      await __t.fakeEnd({ me: 'guest-me', gid: 'lklklklklklklklklk03', players, scores });
+      await until(() => document.querySelector('[data-fr-add="1"]'), 3000, 'زر ➕ صداقة');
+      window.__rpcCalls = [];
+      document.querySelector('[data-fr-add="1"]').click();
+      await until(() => document.querySelector('#frname-in'), 3000, 'نافذة الاسم (TERMS_REQUIRED)');
+      const j = document.querySelector('#frname-in'); j.value = 'حيدر'; j.dispatchEvent(new Event('input', { bubbles: true }));
+      document.querySelector('#frname-save').click();
+      await until(() => state.showTermsModal && document.querySelector('#terms-ok'), 3000, 'الشروط ترجع بعد TERMS_REQUIRED');
+      out.termsAgain = { title: txt(document.querySelector('.q-modal .section-title')), local: state.user.termsAcceptedAt, err: txt(document.querySelector('.duel-error')) };
+      termsOk = true;
+      document.querySelector('#terms-ok').click();
+      await until(() => document.querySelector('#frname-in'), 3000, 'نافذة الاسم بعد الشروط');
+      out.keptName = document.querySelector('#frname-in').value;
+      document.querySelector('#frname-save').click();
+      await until(() => calls('tajammo_send_friend_request').length === 2 && !duel.frBusy[1], 3000, 'إعادة الطلب');
+      out.done = { row: txt(document.querySelector('.duel-fr')), set: calls('tajammo_set_friend_name').map(c => c.p_name) };
+      leaveDuel(); state.user = null; goto('hub');
+      return out;
+    });
+    if (!r.noTerms) throw new Error('طلب الشروط وهو موافق عليها');
+    if (r.locked.text.indexOf('موقوف') === -1 || r.locked.input || r.locked.responds !== 1) throw new Error('الاسم الموقوف: ' + JSON.stringify(r.locked));
+    if (r.rematch.modal || r.rematch.dom || r.rematch.phase !== 'countdown') throw new Error('الجولة الثانية بدت تحت نافذة الاسم: ' + JSON.stringify(r.rematch));
+    if (r.termsAgain.title !== 'قبل ما تختار اسمك' || r.termsAgain.local !== null || r.termsAgain.err) throw new Error('TERMS_REQUIRED: ' + JSON.stringify(r.termsAgain));
+    if (r.keptName !== 'حيدر') throw new Error('الاسم اللي كتبه ضاع بعد الشروط: ' + r.keptName);
+    if (r.done.row !== '⏳ انرسل' || JSON.stringify(r.done.set) !== JSON.stringify(['حيدر', 'حيدر'])) throw new Error('بعد الشروط: ' + JSON.stringify(r.done));
+  });
+
+  await step('اسمي موقوف (NAME_LOCKED) ببطاقة النهاية: «➕ صداقة» و«قبول» يطلعون «اسمك موقوف» بس — بلا نافذة اسم ولا شروط ولا إعادة', async () => {
+    const p = await getAdPage();
+    const r = await p.evaluate(async () => {
+      const { ok, err, until, calls, txt, sleep } = __t;
+      const players = [{ key: 'host-aa', slot: 1, look: null, acct: true }, { key: 'guest-me', slot: 2, look: null, acct: true },
+                       { key: 'guest-cc', slot: 3, look: null, acct: true }];
+      const scores = { 'host-aa': 100, 'guest-me': 300, 'guest-cc': 200 };
+      const REQ = 'a1b2c3d4-0000-4000-8000-00000000c0de';
+      window.__profileRow = null;
+      state.user = { uid: 'u-locked', name: 'x', coins: 0, gamesPlayed: 0, totalPoints: 0, termsAcceptedAt: '2026-01-01T00:00:00Z' };
+      friendsOnAuthChanged();
+      /* شاشة الأصدقاء محمّلة من قبل واسمه بعده مو موقوف عندنا — NAME_LOCKED لازم يعلّمه موقوف */
+      const unlocked = () => { friends.uid = 'u-locked';
+        friends.data = friendsSanitize({ me: { name: 'حيدر', has_name: true, locked: false }, friends: [], incoming: [], outgoing_count: 0, blocked: [] }); };
+      unlocked();
+      window.__rpcCalls = [];
+      window.__rpcMock = {
+        tajammo_record_duel: () => ok({ ok: true, dup: false }),
+        tajammo_duel_members: () => ok([{ slot: 1, status: 'none', request_id: null }, { slot: 3, status: 'incoming', request_id: REQ }]),
+        tajammo_friend_requests_count: () => ok(0),
+        tajammo_send_friend_request: () => err('NAME_LOCKED'),
+        tajammo_respond_friend_request: () => err('NAME_LOCKED'),
+        tajammo_set_friend_name: () => err('NAME_LOCKED')
+      };
+      const snap = slot => ({ msg: duel.frMsg, shown: txt(document.querySelector('.duel-error')),
+                              nameIn: !!document.querySelector('#frname-in'), lockedModal: !!document.querySelector('#frname-close'),
+                              nameModal: !!friends.nameModal, gate: friends.gateFrom, terms: !!state.showTermsModal,
+                              status: duel.members[slot] && duel.members[slot].status, busy: !!duel.frBusy[slot],
+                              sends: calls('tajammo_send_friend_request').length, responds: calls('tajammo_respond_friend_request').length,
+                              sets: calls('tajammo_set_friend_name').length, locked: !!(friends.data && friends.data.me && friends.data.me.locked) });
+      const out = {};
+      await __t.fakeEnd({ me: 'guest-me', gid: 'lnlnlnlnlnlnlnlnln01', players, scores });
+      await until(() => document.querySelector('[data-fr-add="1"]') && document.querySelector('[data-fr-yes="3"]'), 3000, 'زر ➕ صداقة وزر قبول');
+      // «➕ صداقة»
+      document.querySelector('[data-fr-add="1"]').click();
+      await until(() => calls('tajammo_send_friend_request').length === 1 && !duel.frBusy[1], 3000, 'جواب طلب الصداقة');
+      await sleep(150);
+      out.add = Object.assign(snap(1), { addBtn: !!document.querySelector('[data-fr-add="1"]'), sendArgs: calls('tajammo_send_friend_request')[0] });
+      // «قبول» (الاسم يرجع مو موقوف عندنا — حتى نشوف القبول هم يعلّمه)
+      unlocked();
+      document.querySelector('[data-fr-yes="3"]').click();
+      await until(() => calls('tajammo_respond_friend_request').length === 1 && !duel.frBusy[3], 3000, 'جواب القبول');
+      await sleep(150);
+      out.yes = Object.assign(snap(3), { yesBtn: !!document.querySelector('[data-fr-yes="3"]'), respArgs: calls('tajammo_respond_friend_request')[0] });
+      leaveDuel(); state.user = null; friendsOnAuthChanged(); goto('hub');
+      return out;
+    });
+    const MSG = 'اسمك موقوف لأنه خالف الشروط.';
+    for (const k of ['add', 'yes']) {
+      const x = r[k];
+      if (x.msg !== MSG || x.shown !== MSG) throw new Error(k + ': رسالة الاسم الموقوف: ' + JSON.stringify(x));
+      if (x.nameIn || x.lockedModal || x.nameModal || x.gate || x.terms) throw new Error(k + ': انفتحت نافذة (اسم/شروط) مع NAME_LOCKED: ' + JSON.stringify(x));
+      if (x.sets) throw new Error(k + ': نادى tajammo_set_friend_name مع NAME_LOCKED');
+      if (x.busy) throw new Error(k + ': الزر بقى مشغول');
+      if (!x.locked) throw new Error(k + ': ما تعلّم موقوف بشاشة الأصدقاء');
+    }
+    if (r.add.sends !== 1 || r.add.status !== 'none' || !r.add.addBtn) throw new Error('«➕ صداقة» بعد NAME_LOCKED: ' + JSON.stringify(r.add));
+    if (JSON.stringify(r.add.sendArgs) !== JSON.stringify({ p_game_id: 'lnlnlnlnlnlnlnlnln01', p_slot: 1 })) throw new Error('الطلب: ' + JSON.stringify(r.add.sendArgs));
+    if (r.yes.responds !== 1 || r.yes.sends !== 1 || r.yes.status !== 'incoming' || !r.yes.yesBtn) throw new Error('«قبول» بعد NAME_LOCKED: ' + JSON.stringify(r.yes));
+    if (JSON.stringify(r.yes.respArgs) !== JSON.stringify({ p_request_id: 'a1b2c3d4-0000-4000-8000-00000000c0de', p_accept: true })) throw new Error('القبول: ' + JSON.stringify(r.yes.respArgs));
+  });
+
+  let frPage = null;
+  const getFrPage = async () => frPage || (frPage = await mkDuelPage());
+
+  await step('الرئيسية: زر 👥 بعدد طلبات الصداقة، وما يسأل السيرفر بكل رسمة', async () => {
+    const p = await getFrPage();
+    const r = await p.evaluate(async () => {
+      const { until, ok, calls, txt, sleep } = __t;
+      window.__rpcCalls = [];
+      window.__rpcMock = { tajammo_friend_requests_count: () => ok(3) };
+      goto('hub');
+      const guestBtn = !!document.querySelector('#hub-friends');
+      state.user = { uid: 'u-fr', name: 'أمير', coins: 10, gamesPlayed: 4, duelGames: 4, duelWins: 2, duelBest: 900 };
+      render();
+      await until(() => txt(document.querySelector('#hub-friends .hub-badge')) === '3', 3000, 'شارة العدد');
+      for (let i = 0; i < 12; i++) render();
+      await sleep(200);
+      return { guestBtn, n: calls('tajammo_friend_requests_count').length,
+               label: document.querySelector('#hub-friends').getAttribute('aria-label') };
+    });
+    if (r.guestBtn) throw new Error('زر الأصدقاء طالع بلا حساب');
+    if (r.n !== 1) throw new Error('عدد الطلبات انسأل ' + r.n + ' مرة بدل وحدة');
+    if (r.label.indexOf('3') === -1) throw new Error('وصف الزر بلا العدد: ' + r.label);
+  });
+
+  await step('شاشة أصدقائي: اسمي، الطلبات، الأصدقاء بشكلهم وإحصائياتهم، والمحظورين — والأسماء نص بس', async () => {
+    const p = await getFrPage();
+    const r = await p.evaluate(async ids => {
+      const { until, ok, calls, txt } = __t;
+      window.__xss = 0;
+      window.__frData = {
+        me: { name: 'أمير' },
+        friends: [
+          { id: ids.f1, name: '<b>x</b>', avatar: 'avatar_lion', frame: 'frame_gold', title: 'title_brain', duel_games: 5, duel_wins: 3, duel_best: 870, since: '2026-12-01T10:00:00Z' },
+          { id: ids.f2, name: 'سارة', avatar: null, frame: null, title: null, duel_games: 1, duel_wins: 0, duel_best: 300, since: '2026-12-02T10:00:00Z' }
+        ],
+        incoming: [{ request_id: ids.req1, id: ids.in1, name: 'علي <img src=x onerror="window.__xss=1">', avatar: null, frame: null, title: null, created_at: '2026-12-13T10:00:00Z' }],
+        outgoing_count: 2,
+        blocked: [{ id: ids.b1, name: 'محظور <i>y</i>' }]
+      };
+      window.__rpcMock.tajammo_my_friends = () => ok(JSON.parse(JSON.stringify(window.__frData)));
+      window.__rpcCalls = [];
+      document.querySelector('#hub-friends').click();
+      await until(() => state.screen === 'friends' && document.querySelector('.fr-row') && !friends.loading, 3000, 'شاشة الأصدقاء');
+      const rows = [...document.querySelectorAll('.fr-row')];
+      const byName = n => rows.find(rw => rw.querySelector('.fr-name').textContent === n);
+      const f1 = byName('<b>x</b>'), inc = byName('علي <img src=x onerror="window.__xss=1">');
+      const meEl = document.querySelector('.fr-me');
+      return {
+        loads: calls('tajammo_my_friends').length,
+        head: txt(meEl && meEl.closest('.panel')),
+        me: txt(meEl),
+        names: rows.map(rw => rw.querySelector('.fr-name').textContent),
+        injected: document.querySelectorAll('.fr-name b, .fr-row img, .fr-blocked i').length,
+        xss: window.__xss,
+        f1: f1 && { face: txt(f1.querySelector('.duel-face')), gold: !!f1.querySelector('.avatar.frame-gold'),
+                    title: txt(f1.querySelector('.user-title')), stats: txt(f1.querySelector('.fr-stats')),
+                    btns: [...f1.querySelectorAll('button')].map(txt) },
+        inc: inc && { stats: txt(inc.querySelector('.fr-stats')), btns: [...inc.querySelectorAll('button')].map(txt) },
+        blocked: [...document.querySelectorAll('.fr-blocked')].map(txt),
+        body: txt(document.querySelector('#app') || document.body),
+        badge: friendsBadgeCount()
+      };
+    }, T_FR);
+    if (r.loads !== 1) throw new Error('القائمة انطلبت ' + r.loads + ' مرة');
+    if (r.head.indexOf('اسمك اللي يشوفه أصدقاؤك') === -1 || r.me !== 'أمير') throw new Error('اسمي: ' + r.head);
+    if (r.head.indexOf('لعبت ٤ · فزت ٢ · أعلى سكور ٩٠٠') === -1) throw new Error('إحصائياتي: ' + r.head);
+    if (JSON.stringify(r.names) !== JSON.stringify(['علي <img src=x onerror="window.__xss=1">', '<b>x</b>', 'سارة'])) throw new Error('الأسماء: ' + JSON.stringify(r.names));
+    if (r.injected || r.xss) throw new Error('اسم انقرا كـHTML (' + r.injected + ' عنصر، xss=' + r.xss + ')');
+    if (!r.f1 || r.f1.face.indexOf('🦁') === -1 || !r.f1.gold || r.f1.title !== 'عقل التجمّع') throw new Error('شكل الصديق: ' + JSON.stringify(r.f1));
+    if (r.f1.stats.indexOf('لعب ٥ · فاز ٣ · أعلى سكور ٨٧٠') === -1) throw new Error('إحصائيات الصديق: ' + r.f1.stats);
+    if (r.f1.btns.join() !== 'إزالة,حظر,بلاغ') throw new Error('أزرار الصديق: ' + r.f1.btns.join());
+    if (!r.inc || r.inc.btns.join() !== 'قبول,رفض,حظر,بلاغ' || r.inc.stats.indexOf('يريد يضيفك') === -1) throw new Error('الطلب الواصل: ' + JSON.stringify(r.inc));
+    if (r.blocked.length !== 1 || r.blocked[0].indexOf('محظور <i>y</i>') === -1 || r.blocked[0].indexOf('إلغاء الحظر') === -1) throw new Error('المحظورين: ' + JSON.stringify(r.blocked));
+    for (const s of ['طلبات صداقة (١)', 'أصدقائك (٢)', 'طلبات دزّيتها وتنتظر الموافقة: ٢', 'المحظورين (١)'])
+      if (r.body.indexOf(s) === -1) throw new Error('ناقص: «' + s + '»');
+    if (r.badge !== 1) throw new Error('عدد الطلبات ما تحدّث من القائمة: ' + r.badge);
+  });
+
+  await step('شاشة أصدقائي: قبول، رفض، إزالة، حظر، بلاغ، وإلغاء حظر — كل زر ينادي دالته', async () => {
+    const p = await getFrPage();
+    const r = await p.evaluate(async ids => {
+      const { until, ok, err, calls, txt } = __t;
+      Object.assign(window.__rpcMock, {
+        tajammo_respond_friend_request: q => ok({ status: q.p_accept ? 'friends' : 'declined' }),
+        tajammo_remove_friend: () => ok({ ok: true }),
+        tajammo_block_user: () => ok({ ok: true }),
+        tajammo_unblock_user: () => ok({ ok: true }),
+        tajammo_report_user: () => ok({ ok: true })
+      });
+      window.__rpcCalls = [];
+      const row = n => [...document.querySelectorAll('.fr-row')].find(rw => rw.querySelector('.fr-name').textContent === n);
+      const press = (root, label) => {
+        const b = root && [...root.querySelectorAll('button')].find(x => txt(x) === label);
+        if (!b) throw new Error('ماكو زر «' + label + '»');
+        b.click();
+      };
+      const settle = (name, n, what) => until(() => calls(name).length === n && !friends.loading && !Object.keys(friends.busy).length, 3000, what);
+      const INC = 'علي <img src=x onerror="window.__xss=1">';
+      const out = {};
+      press(row(INC), 'قبول');
+      await settle('tajammo_respond_friend_request', 1, 'قبول');
+      out.accept = calls('tajammo_respond_friend_request')[0];
+      out.acceptMsg = txt(document.querySelector('.fr-msg'));
+      press(row(INC), 'رفض');
+      await settle('tajammo_respond_friend_request', 2, 'رفض');
+      out.decline = calls('tajammo_respond_friend_request')[1];
+      // إزالة: تأكيد بنفس السطر — «لا» تلغي، «إي» تنفّذ
+      press(row('<b>x</b>'), 'إزالة');
+      out.confirmText = txt(row('<b>x</b>').querySelector('.fr-confirm'));
+      press(row('<b>x</b>'), 'لا');
+      out.afterNo = { calls: calls('tajammo_remove_friend').length, btns: [...row('<b>x</b>').querySelectorAll('button')].map(txt).join() };
+      press(row('<b>x</b>'), 'إزالة');
+      press(row('<b>x</b>'), 'إي');
+      await settle('tajammo_remove_friend', 1, 'إزالة');
+      out.remove = calls('tajammo_remove_friend')[0];
+      // حظر صديق
+      press(row('سارة'), 'حظر');
+      out.blockConfirm = txt(row('سارة').querySelector('.fr-confirm'));
+      press(row('سارة'), 'إي');
+      await settle('tajammo_block_user', 1, 'حظر');
+      out.block = calls('tajammo_block_user')[0];
+      // بلاغ: بلا سبب ما ينرسل؛ بسبب وملاحظة ينرسل
+      press(row('سارة'), 'بلاغ');
+      await until(() => document.querySelector('#frep-send'), 2000, 'نافذة البلاغ');
+      out.reportWho = txt(document.querySelector('.q-modal .section-sub'));
+      document.querySelector('#frep-send').click();
+      out.noReason = { text: txt(document.querySelector('.q-modal')), calls: calls('tajammo_report_user').length };
+      out.reasons = [...document.querySelectorAll('#frep-reasons button')].map(txt).join();
+      press(document.querySelector('#frep-reasons'), 'اسم مسيء');
+      const note = document.querySelector('#frep-note');
+      note.value = 'ملاحظة للاختبار'; note.dispatchEvent(new Event('input', { bubbles: true }));
+      document.querySelector('#frep-send').click();
+      await until(() => calls('tajammo_report_user').length === 1 && friends.report && friends.report.done, 3000, 'إرسال البلاغ');
+      out.report = calls('tajammo_report_user')[0];
+      out.reportDone = txt(document.querySelector('.q-modal'));
+      out.blocksAfterReport = calls('tajammo_block_user').length;      // ما اختار «احظره هم»
+      document.querySelector('#frep-close').click();
+      // بلاغ ويّا «احظره هم» على صاحب الطلب
+      press(row(INC), 'بلاغ');
+      press(document.querySelector('#frep-reasons'), 'غير ذلك');
+      const cb = document.querySelector('#frep-block'); cb.checked = true; cb.dispatchEvent(new Event('change', { bubbles: true }));
+      document.querySelector('#frep-send').click();
+      await until(() => friends.report && friends.report.done, 3000, 'البلاغ ويّا الحظر');
+      out.report2 = calls('tajammo_report_user')[1];
+      out.block2 = calls('tajammo_block_user')[1];
+      document.querySelector('#frep-close').click();
+      await until(() => !friends.report && !friends.loading, 3000, 'سد نافذة البلاغ');
+      // إلغاء الحظر
+      press(document.querySelector('.fr-blocked'), 'إلغاء الحظر');
+      await settle('tajammo_unblock_user', 1, 'إلغاء الحظر');
+      out.unblock = calls('tajammo_unblock_user')[0];
+      // خطأ من السيرفر: رسالة مفهومة
+      window.__rpcMock.tajammo_remove_friend = () => err('NOT_FOUND');
+      press(row('<b>x</b>'), 'إزالة'); press(row('<b>x</b>'), 'إي');
+      await settle('tajammo_remove_friend', 2, 'إزالة فاشلة');
+      out.errMsg = txt(document.querySelector('.fr-msg.err'));
+      out.reloads = calls('tajammo_my_friends').length;
+      return out;
+    }, T_FR);
+    const eq = (a, b, what) => { if (JSON.stringify(a) !== JSON.stringify(b)) throw new Error(what + ': ' + JSON.stringify(a)); };
+    eq(r.accept, { p_request_id: T_FR.req1, p_accept: true }, 'قيم القبول');
+    if (r.acceptMsg.indexOf('صرتوا أصدقاء') === -1) throw new Error('رسالة القبول: ' + r.acceptMsg);
+    eq(r.decline, { p_request_id: T_FR.req1, p_accept: false }, 'قيم الرفض');
+    if (r.confirmText.indexOf('تشيله من أصدقائك') === -1) throw new Error('تأكيد الإزالة: ' + r.confirmText);
+    if (r.afterNo.calls || r.afterNo.btns !== 'إزالة,حظر,بلاغ') throw new Error('«لا» ما لغت: ' + JSON.stringify(r.afterNo));
+    eq(r.remove, { p_user: T_FR.f1 }, 'قيم الإزالة');
+    if (r.blockConfirm.indexOf('تحظره') === -1) throw new Error('تأكيد الحظر: ' + r.blockConfirm);
+    eq(r.block, { p_user: T_FR.f2 }, 'قيم الحظر');
+    if (r.reportWho.indexOf('سارة') === -1) throw new Error('نافذة البلاغ مو على الشخص الصح: ' + r.reportWho);
+    if (r.noReason.calls || r.noReason.text.indexOf('اختار سبب البلاغ') === -1) throw new Error('البلاغ انرسل بلا سبب: ' + JSON.stringify(r.noReason));
+    if (r.reasons !== 'اسم مسيء,إساءة,غير ذلك') throw new Error('أسباب البلاغ: ' + r.reasons);
+    eq(r.report, { p_user: T_FR.f2, p_reason: 'name', p_note: 'ملاحظة للاختبار' }, 'قيم البلاغ');
+    if (r.reportDone.indexOf('وصلنا بلاغك') === -1) throw new Error('بعد البلاغ: ' + r.reportDone);
+    if (r.blocksAfterReport !== 1) throw new Error('البلاغ حظر بلا ما يختار «احظره هم»');
+    eq(r.report2, { p_user: T_FR.in1, p_reason: 'other', p_note: null }, 'قيم البلاغ الثاني');
+    eq(r.block2, { p_user: T_FR.in1 }, 'الحظر ويّا البلاغ');
+    eq(r.unblock, { p_user: T_FR.b1 }, 'قيم إلغاء الحظر');
+    if (r.errMsg.indexOf('ما لكيناه') === -1) throw new Error('رسالة NOT_FOUND: ' + r.errMsg);
+    if (r.reloads < 6) throw new Error('القائمة ما تتحدث من السيرفر بعد كل عملية: ' + r.reloads);
+  });
+
+  await step('شاشة أصدقائي فاضية: تشرح إن الأصدقاء ينضافون من نهاية المبارزة', async () => {
+    const p = await getFrPage();
+    const r = await p.evaluate(async () => {
+      const { ok, txt } = __t;
+      window.__rpcMock.tajammo_my_friends = () => ok({ me: { name: 'أمير' }, friends: [], incoming: [], outgoing_count: 0, blocked: [] });
+      await friendsLoad();
+      const empty = txt(document.querySelector('.fr-empty'));
+      const rows = document.querySelectorAll('.fr-row').length;
+      const blocked = document.querySelectorAll('.fr-blocked').length;
+      document.querySelector('#fr-duel').click();
+      const screen = state.screen;
+      goto('hub');
+      return { empty, rows, blocked, screen };
+    });
+    if (r.rows || r.blocked) throw new Error('بقت صفوف بالقائمة الفاضية');
+    for (const s of ['ماعندك أصدقاء بعد', 'نهاية أي مبارزة', '➕ صداقة'])
+      if (r.empty.indexOf(s) === -1) throw new Error('الشرح ناقص «' + s + '»: ' + r.empty);
+    if (r.screen !== 'duel-home') throw new Error('زر «العب مبارزة» فتح: ' + r.screen);
+  });
+
+  await step('شاشة أصدقائي: سطر «اسم الأصدقاء» (ما اختار / اسمه ويّا غيّر / موقوف)، والنص تحت، وبلا اسم الحساب', async () => {
+    const p = await getFrPage();
+    const r = await p.evaluate(async () => {
+      const { ok, until, txt, calls } = __t;
+      window.__profileRow = null;
+      state.user = { uid: 'u-hdr', name: 'emailpart77', coins: 0, gamesPlayed: 0, termsAcceptedAt: '2026-01-01T00:00:00Z', duelGames: 0 };
+      friendsOnAuthChanged();
+      const load = async me => {
+        window.__rpcMock = { tajammo_friend_requests_count: () => ok(0),
+          tajammo_my_friends: () => ok({ me, friends: [], incoming: [], outgoing_count: 0, blocked: [] }),
+          tajammo_set_friend_name: q => ok({ name: q.p_name }) };
+        openFriends();
+        await until(() => !friends.loading && friends.data, 3000, 'تحميل القائمة');
+        const panel = document.querySelector('.fr-name-line').closest('.panel');
+        return { line: txt(document.querySelector('.fr-name-line')), btn: txt(document.querySelector('#fr-name-edit')),
+                 me: txt(document.querySelector('.fr-me')), panel: txt(panel) };
+      };
+      const out = {};
+      out.none = await load({ name: null, has_name: false, locked: false });
+      out.named = await load({ name: 'حيدر', has_name: true, locked: false });
+      window.__rpcCalls = [];
+      document.querySelector('#fr-name-edit').click();
+      out.prefill = document.querySelector('#frname-in').value;
+      const i = document.querySelector('#frname-in'); i.value = 'حيدر الكاظمي'; i.dispatchEvent(new Event('input', { bubbles: true }));
+      document.querySelector('#frname-save').click();
+      await until(() => !friends.nameModal, 3000, 'حفظ الاسم');
+      out.afterSave = { me: txt(document.querySelector('.fr-me')), msg: txt(document.querySelector('.fr-msg')), set: calls('tajammo_set_friend_name') };
+      out.locked = await load({ name: null, has_name: false, locked: true });
+      out.lockedName = await load({ name: 'اسم موقوف', has_name: true, locked: true });
+      out.footer = [...document.querySelectorAll('.section-sub')].map(txt).pop();
+      out.leak = [...document.querySelectorAll('#app .panel, #app .section-sub')].some(e => e.textContent.indexOf('emailpart77') !== -1);
+      goto('hub');
+      return out;
+    });
+    if (r.none.line.indexOf('ما اخترت اسم بعد — أصدقاؤك يشوفونك «لاعب»') === -1 || r.none.btn !== 'اختار اسم' || r.none.me)
+      throw new Error('بلا اسم: ' + JSON.stringify(r.none));
+    if (r.named.line.indexOf('اسمك اللي يشوفه أصدقاؤك') === -1 || r.named.me !== 'حيدر' || r.named.btn !== '✏️ غيّر') throw new Error('باسم: ' + JSON.stringify(r.named));
+    if (r.prefill !== 'حيدر') throw new Error('«غيّر» ما عبّا الاسم الحالي: ' + r.prefill);
+    if (r.afterSave.me !== 'حيدر الكاظمي' || r.afterSave.msg.indexOf('انحفظ اسمك') === -1 ||
+        JSON.stringify(r.afterSave.set) !== JSON.stringify([{ p_name: 'حيدر الكاظمي' }])) throw new Error('بعد «غيّر»: ' + JSON.stringify(r.afterSave));
+    for (const k of ['locked', 'lockedName']) {
+      const x = r[k];
+      if (x.line.indexOf('اسمك موقوف لأنه خالف الشروط') === -1 || x.btn || x.me || x.panel.indexOf('اسم موقوف') !== -1)
+        throw new Error('موقوف (' + k + '): ' + JSON.stringify(x));
+    }
+    if (r.footer !== 'اسمك يطلع بس لأصدقائك وللي تدزله طلب — وبالمبارزة نفسها ماكو أسماء، بس أصدقائك يعرفون أي لاعب إنت.')
+      throw new Error('النص تحت الشاشة: ' + r.footer);
+    if (r.leak) throw new Error('اسم الحساب (من الإيميل) طلع بشاشة الأصدقاء');
+  });
+
+  await step('شاشة أصدقائي: «قبول» بلا اسم ← نافذة الاسم بلا رسالة خطأ، وبعد الحفظ يعيد القبول؛ «رفض» ما يحتاج اسم', async () => {
+    const p = await getFrPage();
+    const r = await p.evaluate(async ids => {
+      const { ok, err, until, calls, txt } = __t;
+      window.__profileRow = null;
+      state.user = { uid: 'u-acc', name: 'x', coins: 0, gamesPlayed: 0, termsAcceptedAt: '2026-01-01T00:00:00Z' };
+      friendsOnAuthChanged();
+      window.__rpcCalls = [];
+      let named = false;
+      window.__rpcMock = { tajammo_friend_requests_count: () => ok(0),
+        tajammo_my_friends: () => ok({ me: { name: named ? 'سارة' : null, has_name: named, locked: false }, friends: [],
+          incoming: [{ request_id: ids.req1, id: ids.in1, name: 'علي' }], outgoing_count: 0, blocked: [] }),
+        tajammo_respond_friend_request: q => (q.p_accept && !named) ? err('NAME_REQUIRED') : ok({ status: q.p_accept ? 'friends' : 'declined' }),
+        tajammo_set_friend_name: q => (named = true, ok({ name: q.p_name })) };
+      openFriends();
+      await until(() => document.querySelector('.fr-row') && !friends.loading, 3000, 'الطلب الواصل');
+      const press = label => [...document.querySelectorAll('.fr-row button')].find(b => txt(b) === label).click();
+      press('قبول');
+      await until(() => document.querySelector('#frname-in'), 3000, 'نافذة الاسم');
+      const out = { msgBefore: friends.msg, title: txt(document.querySelector('.q-modal .section-title')) };
+      /* شاشة الأصدقاء تنرسم (تحديث القائمة) وهو يكتب: الاسم يبقى */
+      const i = document.querySelector('#frname-in'); i.focus(); i.value = 'سارة'; i.dispatchEvent(new Event('input', { bubbles: true }));
+      render();
+      out.kept = document.querySelector('#frname-in').value;
+      document.querySelector('#frname-save').click();
+      await until(() => calls('tajammo_respond_friend_request').length === 2 && !Object.keys(friends.busy).length && !friends.loading, 3000, 'إعادة القبول');
+      out.resp = calls('tajammo_respond_friend_request');
+      out.msg = friends.msg && friends.msg.text;
+      out.me = txt(document.querySelector('.fr-me'));
+      // الرفض بلا اسم: يمشي على طول (السيرفر ما يطلب اسم للرفض)
+      named = false;
+      await friendsLoad();
+      window.__rpcCalls = [];
+      press('رفض');
+      await until(() => calls('tajammo_respond_friend_request').length === 1 && !Object.keys(friends.busy).length && !friends.loading, 3000, 'الرفض');
+      out.decline = { calls: calls('tajammo_respond_friend_request'), modal: !!friends.nameModal, sets: calls('tajammo_set_friend_name').length };
+      goto('hub');
+      return out;
+    }, T_FR);
+    if (r.msgBefore) throw new Error('NAME_REQUIRED طلّع رسالة بدل نافذة الاسم: ' + JSON.stringify(r.msgBefore));
+    if (r.title !== 'اختار اسم يشوفه أصدقاؤك') throw new Error('عنوان النافذة: ' + r.title);
+    if (r.kept !== 'سارة') throw new Error('الرسم مسح الاسم: ' + r.kept);
+    if (r.resp.length !== 2 || JSON.stringify(r.resp[1]) !== JSON.stringify({ p_request_id: T_FR.req1, p_accept: true })) throw new Error('إعادة القبول: ' + JSON.stringify(r.resp));
+    if ((r.msg || '').indexOf('صرتوا أصدقاء') === -1) throw new Error('رسالة القبول: ' + r.msg);
+    if (r.me !== 'سارة') throw new Error('اسمي ما تحدّث: ' + r.me);
+    if (JSON.stringify(r.decline.calls) !== JSON.stringify([{ p_request_id: T_FR.req1, p_accept: false }]) || r.decline.modal || r.decline.sets)
+      throw new Error('الرفض: ' + JSON.stringify(r.decline));
+  });
+
+  await step('شاشة أصدقائي: «قبول» واسمي موقوف (NAME_LOCKED) ← «اسمك موقوف» بس، بلا نافذة الاسم، والطلب يبقى', async () => {
+    const p = await getFrPage();
+    const r = await p.evaluate(async ids => {
+      const { ok, err, until, calls, txt, sleep } = __t;
+      window.__profileRow = null;
+      state.user = { uid: 'u-lkd', name: 'x', coins: 0, gamesPlayed: 0, termsAcceptedAt: '2026-01-01T00:00:00Z' };
+      friendsOnAuthChanged();
+      window.__rpcCalls = [];
+      /* التحميل الأول: اسمه بعده مو موقوف عندنا. بعد الضغط التحديث يفشل — فاللي
+         يطلع بسطر الاسم من NAME_LOCKED نفسه (friendsMarkLocked)، مو من السيرفر */
+      let reloadFails = false;
+      window.__rpcMock = { tajammo_friend_requests_count: () => ok(1),
+        tajammo_my_friends: () => reloadFails ? err('NETWORK')
+          : ok({ me: { name: 'سارة', has_name: true, locked: false }, friends: [],
+                 incoming: [{ request_id: ids.req1, id: ids.in1, name: 'علي' }], outgoing_count: 0, blocked: [] }),
+        tajammo_respond_friend_request: () => err('NAME_LOCKED'),
+        tajammo_set_friend_name: () => err('NAME_LOCKED') };
+      openFriends();
+      await until(() => document.querySelector('.fr-row') && !friends.loading && friends.data, 3000, 'الطلب الواصل');
+      const lineBefore = txt(document.querySelector('.fr-name-line'));
+      reloadFails = true;
+      const press = label => [...document.querySelectorAll('.fr-row button')].find(b => txt(b) === label).click();
+      press('قبول');
+      await until(() => calls('tajammo_respond_friend_request').length === 1 && !Object.keys(friends.busy).length && !friends.loading, 3000, 'جواب القبول');
+      await sleep(150);
+      const out = { lineBefore, msg: friends.msg, shown: txt(document.querySelector('.fr-msg')), errCls: !!document.querySelector('.fr-msg.err'),
+                    nameIn: !!document.querySelector('#frname-in'), lockedModal: !!document.querySelector('#frname-close'),
+                    nameModal: !!friends.nameModal, terms: !!state.showTermsModal, sets: calls('tajammo_set_friend_name').length,
+                    responds: calls('tajammo_respond_friend_request'), line: txt(document.querySelector('.fr-name-line')),
+                    editBtn: !!document.querySelector('#fr-name-edit'),
+                    stillThere: [...document.querySelectorAll('.fr-row button')].some(b => txt(b) === 'قبول') };
+      goto('hub');        // الحساب يبقى — الخطوة الجاية (نافذة الحساب) تحتاجه
+      return out;
+    }, T_FR);
+    const MSG = 'اسمك موقوف لأنه خالف الشروط.';
+    if (r.lineBefore.indexOf('موقوف') !== -1) throw new Error('موقوف من أول تحميل (الاختبار ما يفحص شي): ' + r.lineBefore);
+    if (!r.msg || r.msg.text !== MSG || !r.msg.err || r.shown !== MSG || !r.errCls) throw new Error('رسالة الاسم الموقوف: ' + JSON.stringify(r));
+    if (r.nameIn || r.lockedModal || r.nameModal || r.terms) throw new Error('انفتحت نافذة (اسم/شروط) مع NAME_LOCKED: ' + JSON.stringify(r));
+    if (r.sets) throw new Error('نادى tajammo_set_friend_name مع NAME_LOCKED');
+    if (r.responds.length !== 1 || JSON.stringify(r.responds[0]) !== JSON.stringify({ p_request_id: T_FR.req1, p_accept: true }))
+      throw new Error('القبول انعاد أو بغير شكل: ' + JSON.stringify(r.responds));
+    if (r.line.indexOf('اسمك موقوف لأنه خالف الشروط') === -1 || r.editBtn) throw new Error('سطر الاسم ما صار «موقوف»: ' + JSON.stringify({ line: r.line, edit: r.editBtn }));
+    if (!r.stillThere) throw new Error('الطلب الواصل اختفى بعد NAME_LOCKED');
+  });
+
+  await step('نافذة الحساب: زر «👥 أصدقائي» يفتح شاشة الأصدقاء', async () => {
+    const p = await getFrPage();
+    const r = await p.evaluate(async () => {
+      const { until, txt } = __t;
+      goto('hub');
+      openAccountModal();
+      const b = document.querySelector('#acc-friends');
+      const label = txt(b);
+      if (b) b.click();
+      await until(() => state.screen === 'friends', 2000, 'فتح الأصدقاء');
+      const out = { label, screen: state.screen, modal: !!state.showAccountModal };
+      goto('hub'); state.user = null; render();
+      return out;
+    });
+    if (r.label.indexOf('أصدقائي') === -1) throw new Error('الزر: ' + r.label);
+    if (r.screen !== 'friends' || r.modal) throw new Error('بعد الضغط: ' + JSON.stringify(r));
+  });
+
+  /* جولة حقيقية بين صفحتين (Realtime محاكى): الكل بحساب، والتطبيق «أصلي»
+     (إعلان ينسد لحاله). بالنهاية كل واحد يحفظ سكوره هو، وطلب الصداقة يوصل
+     للثاني بتنبيه fr (اللي يرجع يسأل السيرفر)، والجولة الثانية برقم جديد وبلا إعلان. */
+  await step('مبارزة حيّة بحسابين: إعلان قبل الدخول، كل واحد يحفظ سكوره، الصداقة توصل، والإعادة برقم جديد بلا إعلان', async () => {
+    const host = await mkDuelPage(), guest = await mkDuelPage();
+    try {
+      const setup = (p, uid, other, right) => p.evaluate(({ uid, other, req, right }) => {
+        const { ok } = __t;
+        state.user = { uid, name: 'اسم ' + uid, coins: 0, gamesPlayed: 0, totalPoints: 0, avatar: 'avatar_lion', frame: null, title: null };
+        window.__status = 'none';             // علاقتي بالثاني مثل ما يرجعها السيرفر
+        window.__rpcMock = {
+          tajammo_record_duel: q => ok({ ok: true, dup: false, duel_games: 1, duel_wins: q.p_place === 1 ? 1 : 0, duel_best: q.p_score, games_played: 1, total_points: q.p_score }),
+          tajammo_duel_members: () => ok([{ slot: other, status: window.__status, request_id: window.__status === 'incoming' ? req : null }]),
+          tajammo_send_friend_request: () => { window.__status = 'outgoing'; return ok({ status: 'outgoing' }); },
+          tajammo_respond_friend_request: q => { window.__status = q.p_accept ? 'friends' : 'none'; return ok({ status: q.p_accept ? 'friends' : 'declined' }); },
+          tajammo_friend_requests_count: () => ok(0)
+        };
+        window.__rpcCalls = [];
+        window.__auto = setInterval(() => {
+          if (duel.phase === 'question' && duel.myPick === null) { const q = duel.qs[duel.i]; duelPick(right ? q.c : (q.c + 1) % 3); }
+        }, 100);
+      }, { uid, other, req: T_REQ, right });
+      await stubNativeAd(host, 'auto'); await stubNativeAd(guest, 'auto');
+      await setup(host, 'uid-host', 2, true); await setup(guest, 'uid-guest', 1, false);
+
+      await host.evaluate(() => { openDuel(); duel.section = 'general'; duel.capacity = 2; duel.seconds = 5; render(); document.querySelector('#duel-host').click(); });
+      await host.waitForFunction(() => duel.phase === 'waiting' && duel.code, null, { timeout: 10000 });
+      const code = await host.evaluate(() => {
+        window.__starts = [];
+        const ch = duel.channel, orig = ch.send.bind(ch);
+        ch.send = m => { if (m.event === 'start') window.__starts.push(JSON.parse(JSON.stringify(m.payload))); return orig(m); };
+        return duel.code;
+      });
+      await guest.evaluate(c => { openDuel(); duel.joinInput = c; render(); document.querySelector('#duel-join').click(); }, code);
+      await host.waitForFunction(() => duel.phase === 'end', null, { timeout: 60000 });
+      await guest.waitForFunction(() => duel.phase === 'end', null, { timeout: 10000 });
+      for (const p of [host, guest])
+        await p.waitForFunction(() => /انحفظ سكورك/.test(document.body.innerText) && document.querySelector('[data-fr-add]'), null, { timeout: 6000 });
+      const snap = p => p.evaluate(async () => ({
+        rec: __t.calls('tajammo_record_duel'), proof: await __t.proofOk(__t.calls('tajammo_record_duel')[0]),
+        gid: duel.gid, myScore: duel.scores[duel.myKey], ads: __ad.show,
+        coins: __rpcCalls.some(c => c.name === 'award_game_coins'), user: { g: state.user.duelGames, w: state.user.duelWins, b: state.user.duelBest }
+      }));
+      const h1 = await snap(host), g1 = await snap(guest);
+      const starts = await host.evaluate(() => window.__starts);
+      if (starts.length !== 1 || !/^[a-z0-9]{16,32}$/.test(starts[0].gid || '')) throw new Error('رسالة البداية بلا رقم جولة صحيح: ' + JSON.stringify(starts.map(s => s.gid)));
+      if (!starts[0].players.every(x => x.acct === true)) throw new Error('acct باللاعبين: ' + JSON.stringify(starts[0].players.map(x => x.acct)));
+      if (h1.gid !== starts[0].gid || g1.gid !== starts[0].gid) throw new Error('رقم الجولة مختلف بين الجهازين');
+      if (h1.ads !== 1 || g1.ads !== 1) throw new Error('إعلانات الدخول: ' + h1.ads + '/' + g1.ads);
+      if (!(h1.myScore > 0) || g1.myScore !== 0) throw new Error('النقاط: ' + h1.myScore + '/' + g1.myScore);
+      const wantH = { p_game_id: starts[0].gid, p_slot: 1, p_score: h1.myScore, p_place: 1, p_players: 2 };
+      const wantG = { p_game_id: starts[0].gid, p_slot: 2, p_score: 0, p_place: 2, p_players: 2 };
+      const base = c => c && { p_game_id: c.p_game_id, p_slot: c.p_slot, p_score: c.p_score, p_place: c.p_place, p_players: c.p_players };
+      if (h1.rec.length !== 1 || JSON.stringify(base(h1.rec[0])) !== JSON.stringify(wantH) || h1.proof) throw new Error('حفظ صاحب الغرفة: ' + (h1.proof || '') + ' ' + JSON.stringify(h1.rec));
+      if (g1.rec.length !== 1 || JSON.stringify(base(g1.rec[0])) !== JSON.stringify(wantG) || g1.proof) throw new Error('حفظ الضيف: ' + (g1.proof || '') + ' ' + JSON.stringify(g1.rec));
+      /* نفس الخريطة بالجهازين (السيرفر يقارن بصمتها)، وكل واحد رمزه هو */
+      if (JSON.stringify(h1.rec[0].p_map) !== JSON.stringify(g1.rec[0].p_map)) throw new Error('الخريطة مختلفة بين الجهازين');
+      if (h1.rec[0].p_nonce === g1.rec[0].p_nonce) throw new Error('نفس الرمز بالجهازين');
+      if (!starts[0].players.every(x => /^[0-9a-f]{64}$/.test(x.sh || ''))) throw new Error('رسالة البداية بلا بصمات: ' + JSON.stringify(starts[0].players));
+      if (h1.coins || g1.coins) throw new Error('المبارزة نادت دالة الكوينز');
+      if (h1.user.w !== 1 || g1.user.w !== 0 || h1.user.b !== h1.myScore) throw new Error('أرقام الحساب بعد الحفظ: ' + JSON.stringify([h1.user, g1.user]));
+
+      // صاحب الغرفة يدز طلب، والضيف يشوف «قبول» بعد التنبيه (من السيرفر مو من التنبيه)
+      await guest.evaluate(() => { window.__status = 'incoming'; });
+      await host.evaluate(() => document.querySelector('[data-fr-add="2"]').click());
+      await guest.waitForSelector('[data-fr-yes="1"]', { timeout: 5000 });
+      const sent = await host.evaluate(() => __t.calls('tajammo_send_friend_request'));
+      if (JSON.stringify(sent) !== JSON.stringify([{ p_game_id: starts[0].gid, p_slot: 2 }])) throw new Error('طلب الصداقة: ' + JSON.stringify(sent));
+      await host.evaluate(() => { window.__status = 'friends'; });
+      await guest.evaluate(() => document.querySelector('[data-fr-yes="1"]').click());
+      await host.waitForFunction(() => /✓ صديقك/.test(__t.txt(document.querySelector('.duel-ranklist'))), null, { timeout: 5000 });
+      const resp = await guest.evaluate(() => ({ calls: __t.calls('tajammo_respond_friend_request'), friend: /✓ صديقك/.test(__t.txt(document.querySelector('.duel-ranklist'))) }));
+      if (JSON.stringify(resp.calls) !== JSON.stringify([{ p_request_id: T_REQ, p_accept: true }]) || !resp.friend) throw new Error('القبول: ' + JSON.stringify(resp));
+
+      // جولة ثانية: رقم جديد، والكل ياخذه، وبلا إعلان
+      await host.evaluate(() => document.querySelector('#duel-again').click());
+      await guest.waitForFunction(g => ['countdown', 'question'].indexOf(duel.phase) !== -1 && duel.gid && duel.gid !== g, starts[0].gid, { timeout: 8000 });
+      const re = {
+        starts: await host.evaluate(() => window.__starts.map(s => s.gid)),
+        host: await host.evaluate(() => ({ gid: duel.gid, ads: __ad.show, rec: duel.rec })),
+        guest: await guest.evaluate(() => ({ gid: duel.gid, ads: __ad.show, rec: duel.rec }))
+      };
+      if (re.starts.length !== 2 || !/^[a-z0-9]{16,32}$/.test(re.starts[1]) || re.starts[1] === re.starts[0]) throw new Error('رقم الجولة الثانية: ' + JSON.stringify(re.starts));
+      if (re.host.gid !== re.starts[1] || re.guest.gid !== re.starts[1]) throw new Error('الجهازين ما أخذوا الرقم الجديد: ' + JSON.stringify(re));
+      if (re.host.ads !== 1 || re.guest.ads !== 1) throw new Error('الجولة الثانية طلّعت إعلان: ' + re.host.ads + '/' + re.guest.ads);
+      if (re.host.rec || re.guest.rec) throw new Error('حالة الحفظ مال الجولة اللي فاتت بقت');
+      await Promise.all([host, guest].map(p => p.evaluate(() => { clearInterval(window.__auto); duelHome(); })));
+    } finally {
+      await host.close(); await guest.close();
+    }
+  });
+  /* جولة حقيقية ثانية: صاحب الغرفة بلا حساب لحظة البداية. البصمات تمشي
+     بالوجود والقائمة والبداية (والرمز نفسه ما يطلع)، الضيف يحفظ، وصاحب الغرفة
+     يسجّل دخول من بطاقة النهاية ويحفظ بنفس الخريطة بالضبط (السيرفر يقارنها) —
+     ويدز «fr لـ٠» فالضيف يرجع يسأل ويلكاه. وبالإعادة سطر صاحب الغرفة يتحدّث
+     (acct صح، نفس البصمة لأنها نفس الغرفة). */
+  await step('مبارزة حيّة: البصمة بالوجود والقائمة والبداية، اللي يحفظ متأخر بنفس الخريطة والباقين يلكونه، وصاحب الغرفة يتحدّث بالإعادة', async () => {
+    const host = await mkDuelPage(), guest = await mkDuelPage();
+    try {
+      await host.evaluate(() => {
+        const { ok } = __t;
+        state.user = null;
+        window.__rpcMock = {
+          tajammo_record_duel: q => ok({ ok: true, dup: false, duel_games: 1, duel_wins: 1, duel_best: q.p_score, games_played: 1, total_points: q.p_score }),
+          tajammo_duel_members: () => ok([{ slot: 2, status: 'none', request_id: null }]),
+          tajammo_friend_requests_count: () => ok(0)
+        };
+        window.__rpcCalls = [];
+        window.__auto = setInterval(() => { if (duel.phase === 'question' && duel.myPick === null) duelPick(duel.qs[duel.i].c); }, 100);
+      });
+      await guest.evaluate(() => {
+        const { ok } = __t;
+        state.user = { uid: 'uid-guest2', name: 'g', coins: 0, gamesPlayed: 0, totalPoints: 0 };
+        /* نسجّل كل «fr» يوصل، والسيرفر (المزيّف) يرجّع صاحب الغرفة بس بعد ما يوصل «fr لـ٠» بهاي الجولة */
+        window.__frIn = [];
+        const orig = duelOnFr;
+        window.duelOnFr = p => { window.__frIn.push(JSON.parse(JSON.stringify(p || null))); return orig(p); };
+        window.__mc = 0;
+        window.__rpcMock = {
+          tajammo_record_duel: () => ok({ ok: true, dup: false }),
+          tajammo_duel_members: () => { window.__mc++;
+            return ok(window.__frIn.some(x => x && x.to === 0 && x.round === duel.round) ? [{ slot: 1, status: 'none', request_id: null }] : []); },
+          tajammo_friend_requests_count: () => ok(0)
+        };
+        window.__rpcCalls = [];
+        window.__auto = setInterval(() => { if (duel.phase === 'question' && duel.myPick === null) duelPick((duel.qs[duel.i].c + 1) % 3); }, 100);
+      });
+
+      await host.evaluate(() => { openDuel(); duel.section = 'general'; duel.capacity = 2; duel.seconds = 5; render(); document.querySelector('#duel-host').click(); });
+      await host.waitForFunction(() => duel.phase === 'waiting' && duel.code, null, { timeout: 10000 });
+      const code = await host.evaluate(() => {
+        window.__out = { roster: [], start: [] };
+        const ch = duel.channel, orig = ch.send.bind(ch);
+        ch.send = m => { if (m.event === 'roster' || m.event === 'start') window.__out[m.event].push(JSON.parse(JSON.stringify(m.payload))); return orig(m); };
+        return duel.code;
+      });
+      await guest.evaluate(c => { openDuel(); duel.joinInput = c; render(); document.querySelector('#duel-join').click(); }, code);
+      await host.waitForFunction(() => duel.phase === 'end', null, { timeout: 60000 });
+      await guest.waitForFunction(() => duel.phase === 'end' && duel.rec && duel.rec.status === 'saved', null, { timeout: 10000 });
+      await new Promise(r => setTimeout(r, 2500));          // الضيف ما يعيد يسأل عن صاحب الغرفة لحاله (acct=false)
+
+      const g = await guest.evaluate(async () => ({
+        key: duel.myKey, sh: duel.sh, nonce: duel.nonce, shOk: duel.sh === await __t.sha(duel.nonce),
+        rec: __t.calls('tajammo_record_duel'), proof: await __t.proofOk(__t.calls('tajammo_record_duel')[0]),
+        mc: window.__mc, btn: !!document.querySelector('[data-fr-add="1"]'), hostAcct: duel.players.find(p => p.slot === 1).acct
+      }));
+      const h = await host.evaluate(gk => {
+        const st = duel.channel.presenceState();
+        const meta = (st[gk] && st[gk][0]) || {};
+        return { key: duel.myKey, sh: duel.sh, nonce: duel.nonce, guestMeta: { sh: meta.sh || '', json: JSON.stringify(st) },
+                 out: window.__out, rec: duel.rec && duel.rec.status, pending: !!(duel.pending && duel.pending.proof),
+                 signin: !!document.querySelector('#duel-signin'), calls: __t.calls('tajammo_record_duel').length };
+      }, g.key);
+
+      /* البصمات: الوجود، القائمة، البداية — والرمز نفسه ما يطلع من الجهاز */
+      if (!g.shOk || !/^[0-9a-f]{64}$/.test(h.sh)) throw new Error('بصمات الجهازين');
+      if (h.guestMeta.sh !== g.sh) throw new Error('وجود الضيف بلا بصمته: ' + h.guestMeta.sh);
+      if (h.guestMeta.json.indexOf(g.nonce) !== -1) throw new Error('رمز الضيف السري طلع بالوجود');
+      const rosterG = h.out.roster.map(x => (x.players.find(p => p.key === g.key) || {}).sh).filter(Boolean);
+      if (!rosterG.length || rosterG.some(s => s !== g.sh)) throw new Error('القائمة بلا بصمة الضيف: ' + JSON.stringify(h.out.roster));
+      const st1 = h.out.start[0];
+      const hostE = st1.players.find(p => p.key === h.key), guestE = st1.players.find(p => p.key === g.key);
+      if (!hostE || hostE.sh !== h.sh || hostE.acct !== false || !guestE || guestE.sh !== g.sh || guestE.acct !== true)
+        throw new Error('رسالة البداية: ' + JSON.stringify(st1.players));
+      if (JSON.stringify(st1).indexOf(g.nonce) !== -1 || JSON.stringify(st1).indexOf(h.nonce) !== -1) throw new Error('رمز سري طلع برسالة البداية');
+
+      /* الضيف حفظ؛ صاحب الغرفة (بلا حساب) ينتظر، والضيف ما يلكاه بعد */
+      if (g.rec.length !== 1 || g.proof) throw new Error('حفظ الضيف: ' + (g.proof || JSON.stringify(g.rec)));
+      if (h.rec !== 'signin' || !h.pending || !h.signin || h.calls) throw new Error('صاحب الغرفة بلا حساب: ' + JSON.stringify(h));
+      if (g.mc !== 1 || g.btn || g.hostAcct !== false) throw new Error('الضيف قبل ما يحفظ صاحب الغرفة: ' + JSON.stringify({ mc: g.mc, btn: g.btn, acct: g.hostAcct }));
+
+      /* صاحب الغرفة يسجّل دخول من بطاقة النهاية: يحفظ، ويخبّر، والضيف يلكاه */
+      await host.evaluate(() => {
+        state.user = { uid: 'uid-host2', name: 'h', coins: 0, gamesPlayed: 0, totalPoints: 0 };
+        duelOnAuthChanged();
+      });
+      await host.waitForFunction(() => duel.rec && duel.rec.status === 'saved', null, { timeout: 5000 });
+      await guest.waitForSelector('[data-fr-add="1"]', { timeout: 5000 });
+      await host.waitForSelector('[data-fr-add="2"]', { timeout: 5000 }).catch(() => {});
+      const h2 = await host.evaluate(async () => ({ rec: __t.calls('tajammo_record_duel'), proof: await __t.proofOk(__t.calls('tajammo_record_duel')[0]),
+                                                    addGuest: !!document.querySelector('[data-fr-add="2"]') }));
+      const g2 = await guest.evaluate(() => ({ fr: window.__frIn, mc: window.__mc }));
+      if (h2.rec.length !== 1 || h2.proof) throw new Error('حفظ صاحب الغرفة المتأخر: ' + (h2.proof || JSON.stringify(h2.rec)));
+      const sorted = m => JSON.stringify(Object.keys(m).sort().reduce((o, k) => (o[k] = m[k], o), {}));
+      if (sorted(h2.rec[0].p_map) !== sorted(g.rec[0].p_map)) throw new Error('الخريطة مختلفة بين الجهازين: ' + sorted(h2.rec[0].p_map) + ' / ' + sorted(g.rec[0].p_map));
+      if (h2.rec[0].p_game_id !== g.rec[0].p_game_id || h2.rec[0].p_slot !== 1 || g.rec[0].p_slot !== 2) throw new Error('رقم الجولة أو المكان');
+      if (!g2.fr.some(x => x && x.to === 0) || g2.mc < 2) throw new Error('الضيف ما رجع يسأل بعد «fr لـ٠»: ' + JSON.stringify(g2));
+      if (!h2.addGuest) throw new Error('صاحب الغرفة ما شاف «➕ صداقة» جنب الضيف');
+
+      /* الإعادة: سطر صاحب الغرفة بالبداية يتحدّث (acct) ونفس البصمة (نفس الغرفة) */
+      await host.evaluate(() => document.querySelector('#duel-again').click());
+      await guest.waitForFunction(gid => ['countdown', 'question'].indexOf(duel.phase) !== -1 && duel.gid && duel.gid !== gid, g.rec[0].p_game_id, { timeout: 8000 });
+      const re = await host.evaluate(() => ({ start: window.__out.start[1], key: duel.myKey, sh: duel.sh, nonce: duel.nonce }));
+      const gRe = await guest.evaluate(() => ({ hostAcct: duel.players.find(p => p.slot === 1).acct, map: duel.roundMap }));
+      const hostE2 = re.start && re.start.players.find(p => p.key === re.key);
+      if (!hostE2 || hostE2.acct !== true || hostE2.sh !== h.sh) throw new Error('سطر صاحب الغرفة بالإعادة: ' + JSON.stringify(re.start && re.start.players));
+      if (re.nonce !== h2.rec[0].p_nonce) throw new Error('الرمز تبدّل بنفس الغرفة');
+      if (gRe.hostAcct !== true || sorted(gRe.map) !== sorted(h2.rec[0].p_map)) throw new Error('الضيف بالإعادة: ' + JSON.stringify(gRe));
+      await Promise.all([host, guest].map(p => p.evaluate(() => { clearInterval(window.__auto); duelHome(); })));
+    } finally {
+      await host.close(); await guest.close();
+    }
+  });
+  await duelCtx.close();
 
   console.log('\nأخطاء جافاسكربت غير متوقعة');
   if (errors.length) { console.log('  ✗ ' + errors.join('\n  ')); fail++; }

@@ -102,6 +102,7 @@ async function saveCustomTopicToCloud() {
   // سياسة Google: موافقة صريحة على الشروط قبل نشر أي محتوى
   if (needsTermsAcceptance()) {
     state.showTermsModal = true;
+    state.termsFor = null;          // نافذة النشر (مو نافذة اسم الأصدقاء)
     state.termsError = '';
     render();
     return;
@@ -717,20 +718,32 @@ async function acceptTerms(){
   }
 }
 
+/* نفس نافذة الموافقة لشغلتين: نشر فئة خاصة (الافتراضي)، واختيار «اسم
+   الأصدقاء» (state.termsFor = 'friends' — js/friends.js) لأن الاسم نص
+   يكتبه اللاعب ويشوفه غيره. بعد الموافقة كل وحدة تكمل شغلتها. */
 function renderTermsOverlay(){
+  const forFriends = state.termsFor === 'friends';
   const overlay = el(`<div class="overlay"></div>`);
   const modal = el(`<div class="q-modal" style="max-width:460px; text-align:right;">
-    <div class="section-title">قبل ما تنشر فئتك</div>
+    <div class="section-title">${forFriends ? 'قبل ما تختار اسمك' : 'قبل ما تنشر فئتك'}</div>
     <div class="section-sub" style="margin-bottom:14px;">
-      فئتك راح تكون متاحة لأي شخص يوصله الكود. بالنشر إنت توافق على:
+      ${forFriends
+        ? 'اسمك راح يطلع لأصدقائك وللي تدزله طلب صداقة. بالموافقة إنت توافق على:'
+        : 'فئتك راح تكون متاحة لأي شخص يوصله الكود. بالنشر إنت توافق على:'}
     </div>
     <div class="panel" style="text-align:right; margin-bottom:16px;">
       <div style="color:var(--muted); font-size:13.5px; line-height:2.1;">
+        ${forFriends ? `
+        • اسمك ما بيه كلام مسيء أو جنسي أو يحرّض على الكراهية<br>
+        • ما بيه رقم تلفون أو رابط أو حساب سوشيال<br>
+        • ما تنتحل اسم شخص ثاني<br>
+        • الاسم المخالف ينوقف، والحساب المتكرر ينحظر<br>
+        • أي لاعب يكدر يبلّغ عنك أو يحظرك` : `
         • ما تنشر محتوى مسيء، جنسي، عنيف، أو يحرّض على الكراهية<br>
         • ما تنشر معلومات شخصية عن أحد بلا إذنه<br>
         • ما تنشر إعلانات أو سبام<br>
         • تتحمل مسؤولية المحتوى اللي تكتبه<br>
-        • المحتوى المخالف ينحذف، والحساب المتكرر ينحظر
+        • المحتوى المخالف ينحذف، والحساب المتكرر ينحظر`}
       </div>
     </div>
     <div style="margin-bottom:16px;">
@@ -739,27 +752,35 @@ function renderTermsOverlay(){
     </div>
     ${state.termsError ? `<div style="color:var(--rose); font-size:13px; margin-bottom:10px;">${escapeAttr(state.termsError)}</div>` : ''}
     <div class="btn-row" style="justify-content:center; margin-top:0;">
-      <button class="btn btn-gold" id="terms-ok">${state.termsBusy ? '...' : 'أوافق وانشر'}</button>
+      <button class="btn btn-gold" id="terms-ok">${state.termsBusy ? '...' : (forFriends ? 'أوافق وكمّل' : 'أوافق وانشر')}</button>
       <button class="btn btn-ghost" id="terms-no">رجوع</button>
     </div>
   </div>`);
 
   modal.querySelector('#terms-ok').disabled = state.termsBusy;
   modal.querySelector('#terms-ok').addEventListener('click', async ()=>{
+    const wasFor = state.termsFor;
     state.termsBusy = true; state.termsError = ''; render();
     const ok = await acceptTerms();
     state.termsBusy = false;
+    /* انسدت وهي تنتظر (مثلاً المبارزة بدت جولة ثانية) — ما نكمل شي */
+    if(!state.showTermsModal || state.termsFor !== wasFor){ render(); return; }
     if(ok){
       state.showTermsModal = false;
+      state.termsFor = null;
       render();
-      saveCustomTopicToCloud();     // نكمل الحفظ اللي وقفناه
+      if(wasFor === 'friends'){ if(typeof friendsAfterTerms === 'function') friendsAfterTerms(); }
+      else saveCustomTopicToCloud();     // نكمل الحفظ اللي وقفناه
     } else {
       state.termsError = 'تعذّر حفظ الموافقة — جرب مرة ثانية.';
       render();
     }
   });
   modal.querySelector('#terms-no').addEventListener('click', ()=>{
+    const wasFor = state.termsFor;
     state.showTermsModal = false;
+    state.termsFor = null;
+    if(wasFor === 'friends' && typeof friendsCancelTerms === 'function') friendsCancelTerms();
     render();
   });
 
