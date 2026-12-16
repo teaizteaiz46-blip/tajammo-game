@@ -2,7 +2,8 @@
  * اختبار تدفق الفئات المخصصة بمتصفح حقيقي.
  *
  * الشبكة الخارجية مقطوعة بهذي البيئة، فنعترض الطلبات:
- *   - سكربت unpkg  → نرجّع عميل Supabase مُحاكى يقلّد نفس صيغة {data, error}
+ *   - js/vendor/supabase.js → نرجّع عميل Supabase مُحاكى يقلّد نفس صيغة {data, error}
+ *     (المكتبة الحقيقية إلها تست لحالها بقسم «بلا نت»)
  *   - بنك الأسئلة  → أسئلة معلّبة
  * يعني اللي يُختبر هنا هو منطق الواجهة والحالة واللوح — وهذا المقصود،
  * لأن سلوك قاعدة البيانات نفسه انتُحقق منه بـ SQL بدور anon مباشرة.
@@ -84,6 +85,10 @@ window.supabase = {
         signOut: function(){}
       },
       rpc: async function(name, params){
+        /* قسم «بلا نت»: __netDown = 'offline' (يفشل فوراً مثل supabase-js بلا نت)
+           أو 'stuck' (متصل بس ماكو إنترنت — ما يرد أبداً) */
+        if(window.__netDown === 'stuck') return new Promise(function(){});
+        if(window.__netDown) return { data: null, error: { message: 'TypeError: Failed to fetch', code: '' } };
         window.__rpcCalls = window.__rpcCalls || [];
         window.__rpcCalls.push({ name: name, params: params });
         /* ردود لكل اختبار (المبارزة والأصدقاء): الدالة ترجع { data, error } */
@@ -239,6 +244,19 @@ window.supabase = {
       },
       removeChannel: function(ch){ if(ch && ch.__close) ch.__close(); return Promise.resolve('ok'); },
       from: function(table){
+        if(window.__netDown){
+          var res = function(){
+            return window.__netDown === 'stuck' ? new Promise(function(){})
+              : Promise.resolve({ data: null, error: { message: 'TypeError: Failed to fetch', code: '' }, status: 0 });
+          };
+          var dn = {
+            select: function(){ return dn; }, eq: function(){ return dn; }, order: function(){ return dn; },
+            insert: function(){ return dn; }, update: function(){ return dn; }, delete: function(){ return dn; },
+            limit: function(){ return res(); }, single: function(){ return res(); },
+            then: function(r, j){ return res().then(r, j); }
+          };
+          return dn;
+        }
         if(table === 'party_items'){
           var items = [];
           for(var s1=1;s1<=30;s1++) items.push({game:'spy', text:'مكان '+s1});
@@ -355,7 +373,8 @@ const CANNED_BANK = (() => {
   /* نفس الاعتراض لكل صفحة (ولصفحات المبارزة بسياق ثاني) */
   const routeAll = async route => {
     const url = route.request().url();
-    if (url.includes('unpkg.com') && url.includes('supabase')) {
+    /* supabase-js صار ويّا التطبيق (js/vendor) — بداله العميل المُحاكى */
+    if (url.startsWith(BASE) && url.includes('/js/vendor/supabase.js')) {
       return route.fulfill({ status: 200, contentType: 'application/javascript', body: SHIM });
     }
     if (url.includes('/rest/v1/category_questions')) {
@@ -953,21 +972,30 @@ const CANNED_BANK = (() => {
     if (!sel.includes('category_question_choices(decoys)')) throw new Error('الطلب ما يجيب الخيارات: ' + sel);
   });
 
-  await step('الكاش القديم للبنك ينمسح لمن ينحفظ الجديد', async () => {
-    const r = await page.evaluate(() => {
-      // الكاش الحقيقي ينحفظ ويرجع — تستات بعدين تعتمد عليه
-      const keep = localStorage.getItem(BANK_CACHE_KEY);
+  await step('البنك ينحفظ بـIndexedDB، ونسخ localStorage (القديمة وحتى نفس المفتاح) تنمسح', async () => {
+    const r = await page.evaluate(async () => {
+      /* الكاش الحقيقي (من أول تحميل) ينحفظ ويرجع — تستات بعدين تعتمد عليه */
+      let keep = null;
+      for (let i = 0; i < 50 && !keep; i++) {
+        keep = await bankIdbGet(BANK_CACHE_KEY);
+        if (!keep) await new Promise(res => setTimeout(res, 100));
+      }
+      if (!keep) return { noRealCache: true };
       try {
         localStorage.setItem('tajammo.bank.v2', '{"old":true}');
-        writeBankCache({ total: 1, topics: ['ت'], grouped: { 'ت': { 100:[], 200:[], 400:[], 600:[] } } });
-        return { old: localStorage.getItem('tajammo.bank.v2'), now: !!localStorage.getItem(BANK_CACHE_KEY) };
+        localStorage.setItem(BANK_CACHE_KEY, '{"old":true}');
+        const where = await writeBankCache({ total: 1, topics: ['ت'], grouped: { 'ت': { 100:[], 200:[], 400:[], 600:[] } } });
+        const back = parseBankCache(await bankIdbGet(BANK_CACHE_KEY));
+        return { where, old: localStorage.getItem('tajammo.bank.v2'), same: localStorage.getItem(BANK_CACHE_KEY),
+                 topics: back && back.topics };
       } finally {
-        if (keep) localStorage.setItem(BANK_CACHE_KEY, keep);
-        else localStorage.removeItem(BANK_CACHE_KEY);
+        await bankIdbReplace(BANK_CACHE_KEY, keep);
       }
     });
-    if (r.old !== null) throw new Error('الكاش القديم بقى ياكل مساحة');
-    if (!r.now) throw new Error('الكاش الجديد ما انحفظ');
+    if (r.noRealCache) throw new Error('أول تحميل للبنك ما انحفظ بـIndexedDB');
+    if (r.where !== 'idb') throw new Error('الحفظ ما راح لـIndexedDB: ' + r.where);
+    if (r.old !== null || r.same !== null) throw new Error('نسخ localStorage بقت تاكل المساحة');
+    if (JSON.stringify(r.topics) !== '["ت"]') throw new Error('اللي انقرا من IndexedDB مو اللي انحفظ: ' + JSON.stringify(r.topics));
   });
 
   /* الشاشات الثلاث القديمة (اختر المواضيع ← الفرق ← اختيار بالتناوب) صارت
@@ -1388,11 +1416,12 @@ const CANNED_BANK = (() => {
   });
 
   await step('البنك ينحفظ بالجهاز ويُستعمل بدل الشبكة بعد إعادة الفتح', async () => {
-    const saved = await page.evaluate(() => {
+    const saved = await page.evaluate(async () => {
       /* المفتاح ينقرأ من التطبيق نفسه، حتى رفع نسخة الكاش ما يكسر التست */
-      try { return !!localStorage.getItem(BANK_CACHE_KEY); } catch (e) { return false; }
+      return { idb: !!parseBankCache(await bankIdbGet(BANK_CACHE_KEY)), ls: !!localStorage.getItem(BANK_CACHE_KEY) };
     });
-    if (!saved) throw new Error('الكاش ما انحفظ بـ localStorage');
+    if (!saved.idb) throw new Error('الكاش ما انحفظ بـIndexedDB');
+    if (saved.ls) throw new Error('البنك بعده بـlocalStorage (سقف ٥ ميغا بالآيفون)');
 
     const before = pageRequests.length;
     await page.goto(BASE, { waitUntil: 'domcontentloaded' });
@@ -7093,6 +7122,283 @@ const CANNED_BANK = (() => {
     } finally { await p.close(); }
   });
   await duelCtx.close();
+
+  /* ============================ بلا نت — موبايل واحد ============================
+     سؤال زبون: «اللعبة تشتغل بلا نت؟». كل سياق هنا إله ذاكرة لحاله (localStorage
+     وIndexedDB) حتى ما يأثر على الصفحة الرئيسية للتست.
+     net: 'online' مثل باقي التستات؛ 'offline' = كل طلب برّا الجهاز يفشل فوراً
+     (وSupabase المُحاكى يرد «Failed to fetch» مثل المكتبة الحقيقية)؛ 'stuck' =
+     متصل بالواي فاي بس ماكو إنترنت — الطلبات ما ترد أبداً. */
+  console.log('\nبلا نت — موبايل واحد');
+  const pollUntil = async (fn, ms) => {
+    const t0 = Date.now();
+    let v = await fn();
+    while (!v.ok && Date.now() - t0 < ms) { await new Promise(r => setTimeout(r, 150)); v = await fn(); }
+    return v;
+  };
+  const shimFor = mode => (mode === 'online' ? '' : 'window.__netDown = ' + JSON.stringify(mode) + ';\n') + SHIM;
+
+  let net = 'online';
+  let offBankHits = 0;
+  const offCtx = await browser.newContext();
+  await offCtx.route('**/*', async route => {
+    const url = route.request().url();
+    if (url.startsWith(BASE) && url.includes('/js/vendor/supabase.js'))
+      return route.fulfill({ status: 200, contentType: 'application/javascript', body: shimFor(net) });
+    if (url.startsWith(BASE)) return route.continue();
+    if (url.includes('/rest/v1/category_questions')) offBankHits++;
+    if (net === 'offline') return route.abort('internetdisconnected');
+    return routeAll(route);
+  });
+  const op = await offCtx.newPage();
+  const offErrors = [];
+  op.on('pageerror', e => offErrors.push('offline: ' + e.message));
+
+  await step('أول فتحة بالنت: البنك (IndexedDB) وشخصيات «من أنا؟» وكلمات الدخيل/القنبلة تنحفظ بالجهاز', async () => {
+    net = 'online';
+    await op.goto(BASE, { waitUntil: 'domcontentloaded' });
+    await op.waitForSelector('#card-cat', { timeout: 10000 });
+    const r = await pollUntil(() => op.evaluate(async () => {
+      const v = {
+        bank: !!parseBankCache(await bankIdbGet(BANK_CACHE_KEY)),
+        bankLs: !!localStorage.getItem(BANK_CACHE_KEY),
+        whoami: ((JSON.parse(localStorage.getItem(WHOAMI_CACHE_KEY) || 'null') || {}).rows || []).length,
+        party: !!localStorage.getItem(PARTY_CACHE_KEY)
+      };
+      v.ok = v.bank && v.whoami > 0 && v.party;
+      return v;
+    }), 10000);
+    if (!r.bank) throw new Error('البنك ما انحفظ بـIndexedDB');
+    if (r.bankLs) throw new Error('البنك انحفظ بـlocalStorage (سقف ٥ ميغا بالآيفون)');
+    if (r.whoami !== 40) throw new Error('شخصيات «من أنا؟» ما انحفظت كلها: ' + r.whoami);
+    if (!r.party) throw new Error('كلمات الدخيل/القنبلة ما انحفظت');
+  });
+
+  let hitsWhenOffline = 0;
+  await step('بلا نت: التطبيق يفتح، و«من أنا؟» توزّع شخصيات من نسخة الجهاز', async () => {
+    net = 'offline';
+    hitsWhenOffline = offBankHits;
+    await op.goto(BASE, { waitUntil: 'domcontentloaded' });
+    await op.waitForSelector('#card-cat', { timeout: 10000 });
+    await op.evaluate(() => { state.whoamiPlayerCount = 4; state.whoamiError = ''; goto('whoami-setup'); });
+    await op.click('#wa-start');
+    await op.waitForFunction(() => state.screen === 'whoami-reveal' || !!state.whoamiError, null, { timeout: 5000 });
+    const r = await op.evaluate(() => ({ down: window.__netDown, screen: state.screen, err: state.whoamiError,
+      chars: state.whoamiPlayers.map(p => p.character),
+      text: document.getElementById('app').innerText }));
+    if (r.down !== 'offline') throw new Error('التست مو فعلاً بلا نت');
+    if (r.screen !== 'whoami-reveal') throw new Error('ما توزعت الشخصيات: ' + r.err);
+    if (r.chars.length !== 4 || !r.chars.every(c => /^شخصية \d+$/.test(c))) throw new Error('الشخصيات: ' + r.chars.join('، '));
+    if (new Set(r.chars).size !== 4) throw new Error('شخصية مكررة: ' + r.chars.join('، '));
+  });
+
+  await step('بلا نت: لعبة الفئات تفتح من IndexedDB بلا ولا طلب، والدخيل والقنبلة جاهزين', async () => {
+    await op.evaluate(() => { state.history = []; state.categoryDataError = ''; goto('hub'); });
+    await op.click('#card-cat');
+    await op.waitForFunction(() => state.screen === 'setup' || !!state.categoryDataError, null, { timeout: 5000 });
+    const r = await op.evaluate(t => ({ screen: state.screen, err: state.categoryDataError,
+      page2: CATEGORY_TOPICS.includes(t), spy: partyReady('spy'), bomb: partyReady('bomb') }), PAGE2_ONLY_TOPIC);
+    if (r.screen !== 'setup') throw new Error('الفئات ما انفتحت: ' + r.err);
+    if (!r.page2) throw new Error('البنك المحفوظ ناقص');
+    if (offBankHits !== hitsWhenOffline) throw new Error('حاول ينزّل البنك من النت مع إن نسخة الجهاز جديدة');
+    if (!r.spy || !r.bomb) throw new Error('الدخيل/القنبلة مو جاهزين بلا نت: ' + JSON.stringify(r));
+  });
+
+  await step('ترقية من النسخة القديمة (بلا نت): البنك بـlocalStorage ينقرا، ينتقل لـIndexedDB، وينمسح من localStorage', async () => {
+    await op.evaluate(async () => {
+      const raw = await bankIdbGet(BANK_CACHE_KEY);
+      localStorage.setItem(BANK_CACHE_KEY, raw);            // مثل جهاز عليه 3.4
+      await new Promise(res => { const d = indexedDB.deleteDatabase('tajammo'); d.onsuccess = d.onerror = d.onblocked = res; });
+    });
+    const hits = offBankHits;
+    await op.goto(BASE, { waitUntil: 'domcontentloaded' });
+    await op.waitForSelector('#card-cat', { timeout: 10000 });
+    const r = await pollUntil(() => op.evaluate(async t => {
+      const v = { topics: CATEGORY_TOPICS.includes(t),
+                  idb: !!parseBankCache(await bankIdbGet(BANK_CACHE_KEY)),
+                  ls: !!localStorage.getItem(BANK_CACHE_KEY) };
+      v.ok = v.topics && v.idb && !v.ls;
+      return v;
+    }, PAGE2_ONLY_TOPIC), 6000);
+    if (!r.topics) throw new Error('البنك القديم ما انقرا');
+    if (!r.idb) throw new Error('ما انتقل لـIndexedDB');
+    if (r.ls) throw new Error('النسخة القديمة بقت بـlocalStorage');
+    if (offBankHits !== hits) throw new Error('نزّل البنك من النت بدل ما ينقل النسخة القديمة');
+  });
+  await op.close();
+  await offCtx.close();
+
+  /* متصل بس ماكو إنترنت: كل طلب برّا الجهاز يعلّك (ما نرد عليه أبداً) */
+  const stuckCtx = await browser.newContext();
+  const stuckRoutes = [];
+  await stuckCtx.route('**/*', async route => {
+    const url = route.request().url();
+    if (url.startsWith(BASE) && url.includes('/js/vendor/supabase.js'))
+      return route.fulfill({ status: 200, contentType: 'application/javascript', body: shimFor('stuck') });
+    if (url.startsWith(BASE)) return route.continue();
+    stuckRoutes.push(route);
+  });
+  const sp = await stuckCtx.newPage();
+  sp.on('pageerror', e => offErrors.push('stuck: ' + e.message));
+
+  await step('نت عالق: الشاشة الرئيسية تنرسم (الخط والمكتبة ما يوكّفون الصفحة)', async () => {
+    const html = fs.readFileSync(path.join(WWW, 'index.html'), 'utf8');
+    if (/<script[^>]+src="https?:/i.test(html)) throw new Error('أكو سكربت من الإنترنت بـindex.html');
+    const blockingCss = [...html.matchAll(/<link[^>]*>/gi)].map(m => m[0])
+      .filter(t => /rel="stylesheet"/i.test(t) && /href="https?:/i.test(t));
+    if (blockingCss.length) throw new Error('stylesheet من الإنترنت يوكّف الصفحة: ' + blockingCss[0]);
+    await sp.goto(BASE, { waitUntil: 'commit' });
+    await sp.waitForSelector('#card-cat', { timeout: 5000 });
+    if (!stuckRoutes.some(r => r.request().url().includes('fonts.googleapis.com')))
+      throw new Error('الخط ما انطلب — التست ما يجرّب شي');
+  });
+
+  await step('نت عالق: الفئات و«من أنا؟» والدخيل يوكفون برسالة عربية بعد المهلة (مو «جاري التحميل» للأبد)', async () => {
+    const r = await sp.evaluate(async () => {
+      /* المهلة الحقيقية ٢٠ ثانية — نصغّرها، ونفكّ طلبات الإقلاع العالقة (بدت بالمهلة الطويلة) */
+      CONTENT_FETCH_TIMEOUT_MS = 300; CONTENT_BODY_TIMEOUT_MS = 300;
+      bankLoadPromise = null; whoamiFetching = null; partyFetching = null;
+      const until = async (f, ms) => { const t0 = Date.now(); while (!f() && Date.now() - t0 < ms) await new Promise(r => setTimeout(r, 50)); };
+      const out = {};
+      state.history = []; state.categoryDataError = ''; goto('hub');
+      const t0 = Date.now();
+      document.querySelector('#card-cat').click();
+      await until(() => !!state.categoryDataError, 4000);
+      out.cat = { err: state.categoryDataError, ms: Date.now() - t0, retry: !!document.querySelector('#retry-load') };
+      state.whoamiError = ''; goto('whoami-setup');
+      document.querySelector('#wa-start').click();
+      await until(() => !!state.whoamiError, 4000);
+      out.who = { err: state.whoamiError, screen: state.screen, loading: state.whoamiLoading };
+      out.spy = await ensurePartyItems('spy');
+      return out;
+    });
+    if (!r.cat.err) throw new Error('الفئات بقت «جاري التحميل» للأبد');
+    if (/[A-Za-z]{4,}/.test(r.cat.err)) throw new Error('رسالة بيها إنكليزي/خام: ' + r.cat.err);
+    if (!r.cat.err.includes('النت بطيء')) throw new Error('المهلة ما تكول «النت بطيء»: ' + r.cat.err);
+    if (!r.cat.retry) throw new Error('ماكو زر «حاول مرة ثانية»');
+    if (!r.who.err || r.who.screen !== 'whoami-setup' || r.who.loading) throw new Error('«من أنا؟» علّكت: ' + JSON.stringify(r.who));
+    if (r.spy !== false) throw new Error('الدخيل ما رجع false بعد المهلة');
+  });
+  stuckRoutes.forEach(rt => rt.abort().catch(() => {}));
+  await sp.close();
+  await stuckCtx.close();
+
+  /* supabase-js الحقيقية (مو المُحاكاة) ويّا كل طلب برّا الجهاز مقطوع */
+  const realCtx = await browser.newContext();
+  await realCtx.route('**/*', route => {
+    const url = route.request().url();
+    if (url.startsWith(BASE)) return route.continue();
+    return route.abort('internetdisconnected');
+  });
+  const rp = await realCtx.newPage();
+  rp.on('pageerror', e => offErrors.push('real: ' + e.message));
+
+  await step('supabase-js الحقيقية (محفوظة ويّا التطبيق) تنحمّل بلا نت، والشاشة الرئيسية تنرسم', async () => {
+    await rp.goto(BASE, { waitUntil: 'domcontentloaded' });
+    await rp.waitForSelector('#card-cat', { timeout: 10000 });
+    const r = await rp.evaluate(() => ({ lib: typeof supabase !== 'undefined' && typeof supabase.createClient === 'function',
+                                         sb: !!sb, shim: !!window.__rpcCalls || typeof window.__authCb !== 'undefined' }));
+    if (!r.lib || !r.sb) throw new Error('المكتبة ما اشتغلت: ' + JSON.stringify(r));
+    if (r.shim) throw new Error('انحمّلت المُحاكاة مو المكتبة الحقيقية');
+  });
+
+  await step('supabase-js الحقيقية بلا نت: «من أنا؟» تشتغل من نسخة الجهاز', async () => {
+    await rp.evaluate(() => localStorage.setItem(WHOAMI_CACHE_KEY, JSON.stringify({
+      rows: [...Array(12)].map((_, i) => ({ name: 'محفوظة ' + i, pack: null })), at: Date.now() })));
+    await rp.goto(BASE, { waitUntil: 'domcontentloaded' });
+    await rp.waitForSelector('#card-cat', { timeout: 10000 });
+    const r = await rp.evaluate(async () => {
+      state.whoamiPlayerCount = 3; state.whoamiError = ''; goto('whoami-setup');
+      document.querySelector('#wa-start').click();
+      const t0 = Date.now();
+      while (state.screen !== 'whoami-reveal' && !state.whoamiError && Date.now() - t0 < 8000) await new Promise(r => setTimeout(r, 50));
+      return { screen: state.screen, err: state.whoamiError, chars: state.whoamiPlayers.map(p => p.character) };
+    });
+    if (r.screen !== 'whoami-reveal') throw new Error('ما توزعت: ' + r.err);
+    if (r.chars.length !== 3 || !r.chars.every(c => c.startsWith('محفوظة '))) throw new Error('الشخصيات: ' + r.chars.join('، '));
+  });
+
+  await step('بلا شبكة أصلاً (وضع الطيران): المبارزة تكول «تحتاج إنترنت» فوراً، والأغنية «ماكو اتصال» مو «بطيء»', async () => {
+    await realCtx.setOffline(true);
+    let r;
+    try {
+      r = await rp.evaluate(async () => {
+        const out = { online: navigator.onLine };
+        duel.busy = false; duel.error = '';
+        await duelHost();
+        out.duel = duel.error;
+        out.duelBusy = duel.busy;
+        const modal = document.createElement('div');
+        modal.innerHTML = '<div id="song-player"></div>';
+        wireSongPlayer(modal, { mediaType: 'song', image: 'أغنية', answer: 'يا طيور - مطرب' });
+        out.song = modal.querySelector('#song-player').innerText;
+        out.retry = !!modal.querySelector('#song-retry');
+        return out;
+      });
+    } finally { await realCtx.setOffline(false); }
+    if (r.online !== false) throw new Error('navigator.onLine مو false — التست ما يجرّب شي');
+    if (r.duel !== 'المبارزة تحتاج إنترنت' || r.duelBusy) throw new Error('المبارزة: ' + JSON.stringify(r));
+    if (!r.song.includes('ماكو اتصال') || r.song.includes('بطيء')) throw new Error('الأغنية: ' + r.song);
+    if (!r.song.includes('منو يغني «يا طيور»')) throw new Error('ما عطى السؤال كنص بدال المقطع: ' + r.song);
+    if (!r.retry) throw new Error('ماكو زر «حاول مرة ثانية» للأغنية');
+  });
+
+  await step('الأغنية: متصل بس الطلب لآبل فشل ← «ماكو اتصال»؛ المهلة بس ← «النت بطيء»', async () => {
+    const r = await rp.evaluate(async () => {
+      const realFetch = window.fetch, realT = SONG_SEARCH_TIMEOUT_MS;
+      const q = { mediaType: 'song', image: 'أغنية', answer: 'يا طيور - مطرب' };
+      const run = async () => {
+        const modal = document.createElement('div');
+        modal.innerHTML = '<div id="song-player"></div>';
+        wireSongPlayer(modal, q);
+        await new Promise(res => setTimeout(res, 200));
+        return modal.querySelector('#song-player').innerText;
+      };
+      try {
+        window.fetch = () => Promise.reject(new TypeError('Failed to fetch'));
+        const failed = await run();
+        window.fetch = () => new Promise(() => {});
+        SONG_SEARCH_TIMEOUT_MS = 80;
+        const slow = await run();
+        return { failed, slow };
+      } finally { window.fetch = realFetch; SONG_SEARCH_TIMEOUT_MS = realT; }
+    });
+    if (!r.failed.includes('ماكو اتصال')) throw new Error('الطلب فشل بس الرسالة: ' + r.failed);
+    if (!r.slow.includes('النت بطيء')) throw new Error('المهلة بس الرسالة: ' + r.slow);
+  });
+
+  await step('بنك أكبر من سقف localStorage (٦ مليون حرف ≈ ١٢ ميغا) ينحفظ بـIndexedDB وينقرا', async () => {
+    const r = await rp.evaluate(async () => {
+      const big = 'س'.repeat(6000000);
+      const where = await writeBankCache({ total: 1, topics: ['كبير'],
+        grouped: { 'كبير': { 100: [{ text: big, answer: 'ج' }], 200: [], 400: [], 600: [] } } });
+      const back = await readBankCache();
+      return { where, len: back && back.data['كبير'][100][0].text.length, ls: !!localStorage.getItem(BANK_CACHE_KEY) };
+    });
+    if (r.where !== 'idb') throw new Error('ما انحفظ بـIndexedDB: ' + r.where);
+    if (r.len !== 6000000) throw new Error('اللي انقرا ناقص: ' + r.len);
+    if (r.ls) throw new Error('انكتب بـlocalStorage هم');
+  });
+
+  await step('IndexedDB عاطل بالجهاز: البنك ينحفظ بـlocalStorage مثل قبل، وينقرا منه', async () => {
+    const r = await rp.evaluate(async () => {
+      const realOpen = IDBFactory.prototype.open;
+      IDBFactory.prototype.open = function () { throw new Error('IndexedDB معطّل للتست'); };
+      try {
+        const where = await writeBankCache({ total: 1, topics: ['صغير'], grouped: { 'صغير': { 100: [], 200: [], 400: [], 600: [] } } });
+        const back = await readBankCache();
+        return { where, topics: back && back.topics };
+      } finally { IDBFactory.prototype.open = realOpen; localStorage.removeItem(BANK_CACHE_KEY); }
+    });
+    if (r.where !== 'ls') throw new Error('ما رجع لـlocalStorage: ' + r.where);
+    if (JSON.stringify(r.topics) !== '["صغير"]') throw new Error('ما انقرا من localStorage: ' + JSON.stringify(r.topics));
+  });
+  await rp.close();
+  await realCtx.close();
+
+  await step('ماكو أخطاء جافاسكربت بصفحات «بلا نت»', async () => {
+    if (offErrors.length) throw new Error(offErrors.join(' | '));
+  });
 
   console.log('\nأخطاء جافاسكربت غير متوقعة');
   if (errors.length) { console.log('  ✗ ' + errors.join('\n  ')); fail++; }

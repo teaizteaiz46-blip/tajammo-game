@@ -48,11 +48,13 @@ async function fetchPartyItems(){
   if(partyFetching) return partyFetching;
   partyFetching = (async ()=>{
     try{
-      const { data, error } = await sb
+      /* إله مهلة (CONTENT_FETCH_TIMEOUT_MS بـdb-and-supabase.js): بنت عالق
+         ensurePartyItems چان ينتظر للأبد وزر «ابدأ» يبقى ما يسوي شي */
+      const { data, error } = await withTimeout(sb
         .from('party_items')
         .select('game,text,examples,pack')
         .eq('is_active', true)
-        .limit(2000);
+        .limit(2000), CONTENT_FETCH_TIMEOUT_MS);
       if(error) throw error;
       const fresh = { spy: [], bomb: [], packs: {} };
       (data||[]).forEach(r=>{

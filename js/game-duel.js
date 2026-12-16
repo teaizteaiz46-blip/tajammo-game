@@ -1007,7 +1007,7 @@ function duelHome(){
 
 async function duelHost(){
   if(duel.busy) return;                          // ضغطتين ورا بعض = غرفة وحدة
-  if(!sb){ duel.error = 'المبارزة تحتاج إنترنت'; render(); return; }
+  if(noInternet()){ duel.error = 'المبارزة تحتاج إنترنت'; render(); return; }
   duel.busy = true; duel.error = ''; render();
   try{
     await ensureCategoryDatabase();
@@ -1206,7 +1206,7 @@ async function duelJoin(){
   const code = (duel.joinInput || '').replace(/[^0-9٠-٩]/g, '')
     .replace(/[٠-٩]/g, d => String('٠١٢٣٤٥٦٧٨٩'.indexOf(d)));
   if(code.length !== 4){ duel.error = 'الكود ٤ أرقام'; render(); return; }
-  if(!sb){ duel.error = 'المبارزة تحتاج إنترنت'; render(); return; }
+  if(noInternet()){ duel.error = 'المبارزة تحتاج إنترنت'; render(); return; }
   duel.error = '';
   /* الأسئلة توصل أرقام وكل جهاز يقراها من بنكه — فلازم بنكنا جاهز قبل الدخول */
   duel.busy = true; render();
@@ -1978,7 +1978,7 @@ function duelRecHtml(){
    (نفس المهلة والفحص)، بعدين البحث */
 async function duelRandom(){
   if(duel.busy) return;                          // ضغطتين ورا بعض = بحث واحد
-  if(!sb){ duel.error = 'المبارزة تحتاج إنترنت'; render(); return; }
+  if(noInternet()){ duel.error = 'المبارزة تحتاج إنترنت'; render(); return; }
   duel.busy = true; duel.busyRandom = true; duel.error = ''; render();
   try{
     await ensureCategoryDatabase();
@@ -2012,7 +2012,7 @@ function duelNewTicket(){
    بحث جديد. ترجع البحث، أو null إذا ماكو اتصال */
 function duelSearchOpen(phase, note, carry){
   leaveDuel();                                   // غرفة قديمة («bye») أو بحث قديم (نطلع من الطابور)
-  if(!sb){ duel.error = 'المبارزة تحتاج إنترنت'; duelHome(); return null; }
+  if(noInternet()){ duel.error = 'المبارزة تحتاج إنترنت'; duelHome(); return null; }
   const now = Date.now();
   const startedAt = carry ? carry.since : now;
   const wideAt = (carry && carry.wideAt) || 0;
