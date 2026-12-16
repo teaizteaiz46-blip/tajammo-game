@@ -873,9 +873,16 @@
     background:linear-gradient(180deg, color-mix(in srgb, var(--gold) 12%, transparent), transparent 70%), var(--panel);}
   .duel-random-btn{width:100%; font-size:17px; padding:15px 22px;}
   .duel-random-note{margin:10px 0 0;}
-  .duel-search-icon{font-size:56px; line-height:1; margin:6px 0 12px;}
-  .duel-search-icon.roll{display:inline-block; animation:duelRoll 1.6s ease-in-out infinite;}
+  /* المكعب: بـline-height:1 راسه چان ينكص بالآيفون — إيموجي آبل أطول من حجم
+     الخط، والدوران يخلّيه طبقة بحجم الصندوق بالضبط فاللي يطلع برّاه ينكص.
+     فالصندوق مربع أكبر من الإيموجي (١٫٥ مرة) والإيموجي بنصه */
+  .duel-search-icon{font-size:56px; line-height:1.5; height:1.5em; margin:0 0 4px; overflow:visible;}
+  .duel-search-icon.roll{display:inline-block; width:1.5em; vertical-align:top; text-align:center;
+    animation:duelRoll 1.6s ease-in-out infinite;}
   @keyframes duelRoll{0%,100%{transform:rotate(0)}50%{transform:rotate(180deg) scale(1.08)}}
+  /* بطاقة النتيجة وإعلان بين اللعبات دا يطلع: مقفولة لحد ما يخلص */
+  .duel-adwait{pointer-events:none;}
+  .duel-adwait .btn-row{opacity:.55;}
   .duel-search-secs{font-size:44px; font-weight:800; color:var(--gold); margin:6px 0 10px;}
   .duel-search-note{color:var(--ivory);}
   .duel-search-btns{margin-top:12px;}

@@ -3861,9 +3861,13 @@ const CANNED_BANK = (() => {
         fakeEnd: async o => {
           leaveDuel();
           window.__sent = [];
+          /* الوجود: window.__presence ({مفتاح: [meta]})، وكل track ينحفظ بـwindow.__tracked */
+          window.__tracked = [];
           duel.channel = {
             send: m => { window.__sent.push(JSON.parse(JSON.stringify(m))); return Promise.resolve('ok'); },
-            track: () => Promise.resolve('ok'), untrack: () => Promise.resolve('ok')
+            track: m => { window.__tracked.push(JSON.parse(JSON.stringify(m))); return Promise.resolve('ok'); },
+            untrack: () => Promise.resolve('ok'),
+            presenceState: () => window.__presence || {}
           };
           duel.role = o.role || 'guest';
           duel.myKey = o.me;
@@ -4104,6 +4108,293 @@ const CANNED_BANK = (() => {
       throw new Error('طلع وهو ينتظر الإعلان: ' + JSON.stringify(h));
     const b = r.beforeAd;
     if (b.show || b.attemptAt || b.screen !== 'hub' || b.role || b.busyAd) throw new Error('طلع قبل الإعلان: ' + JSON.stringify(b));
+  });
+
+  await step('إعلان بين اللعبات: كل ٣ لعبات خلصت (محمّل وصالح، بمهلة الـ٣ دقايق، والسيرفر أكد «عندي إعلان»)، البطاقة مقفولة وهو يطلع، التحميل من بداية الثالثة، الضيف بس ويّا صاحب غرفة ينتظر ويخبّره بقراره، وصاحب الغرفة ينتظر القرار والإعلان قبل «جولة ثانية»', async () => {
+    const p = await getAdPage();
+    await stubNativeAd(p, 'manual');
+    const r = await p.evaluate(async () => {
+      const { until, sleep, txt } = __t;
+      const out = {};
+      const players = [{ key: 'host-me1', slot: 1, look: null, acct: false }, { key: 'guest-aa1', slot: 2, look: null, acct: false }];
+      let g = 0;
+      /* track بالقناة المزيّفة: نسجّل وياه كم إعلان طلع لحظتها (__show)، وجوابه من __trackResult ('hang' = ما يرد) */
+      window.__trackResult = 'ok';
+      /* fakeEnd ينادي duelShowEnd قبل ما نبدّل track — فالنهاية الحقيقية نعيدها بعد التبديل */
+      const endT = async (role, same) => {
+        if (!same) g++;
+        const me = role === 'host' ? 'host-me1' : 'guest-aa1';
+        const realShow = window.duelShowEnd;
+        window.duelShowEnd = () => {};
+        try { await __t.fakeEnd({ me, role, players, round: g, scores: { 'host-me1': 100, 'guest-aa1': 50 }, gid: 'gidtest' + String(g).padStart(12, '0') }); }
+        finally { window.duelShowEnd = realShow; }
+        duel.channel.track = m => {
+          window.__tracked.push(Object.assign(JSON.parse(JSON.stringify(m)), { __show: __ad.show }));
+          const res = window.__trackResult;
+          return res === 'hang' ? new Promise(() => {}) : Promise.resolve(res);
+        };
+        duelShowEnd();
+        await sleep(40);
+      };
+      const snap = () => ({ show: __ad.show, games: duelGamesSinceAd, inAd: duel.inAd, at: duelEntryAdAt });
+      const card = () => { const b = document.querySelector('#duel-again'); return { locked: !!document.querySelector('.panel.duel-adwait'), again: !!(b && !b.disabled) }; };
+      const loaded = async () => { interstitialPreload = null; await preloadInterstitialAd(); };
+      const realStart = window.duelStartRound;
+      let started = 0;
+      state.user = null;
+      duelEntryAdAt = 0; duelGamesSinceAd = 0; duelCountedGame = '';
+      window.__presence = { 'guest-aa1': [{ role: 'guest', adw: 1 }] };
+      await loaded();
+      try {
+        window.duelStartRound = () => { started++; };
+
+        /* (١) صاحب الغرفة: اللعبة ١ و٢ بلا إعلان، ونفس النهاية مرتين تنحسب وحدة */
+        await endT('host'); out.g1 = snap();
+        await endT('host', true); out.g1again = snap();
+        await endT('host'); out.g2 = snap();
+        /* (٢) الثالثة: «عندي إعلان» تطلع قبل الإعلان، والبطاقة مقفولة وهو طالع */
+        await endT('host');
+        await until(() => __ad.show === 1, 2000, 'إعلان اللعبة الثالثة');
+        const adTrack = window.__tracked.find(m => m.ad === 1);
+        out.g3 = Object.assign(snap(), card(), { adTrackShow: adTrack ? adTrack.__show : null, adw: window.__tracked.every(m => m.adw === 1),
+                                                 endr: adTrack && adTrack.endr, screen: state.screen });
+        await duelAgain();                                  // وإعلاني طالع: ولا شي
+        out.g3again = started;
+        __ad.fire('interstitialAdDismissed');
+        await until(() => !duel.inAd, 2000, 'الإعلان ينسد');
+        out.g3after = Object.assign(snap(), card(), { lastAd: (window.__tracked.slice(-1)[0] || {}).ad, listeners: __ad.live() });
+
+        /* (٣) المهلة: لعبات ثانية خلال ٣ دقايق = بلا إعلان، والعداد يبقى. فاتت = يطلع */
+        await endT('host'); await endT('host'); await endT('host'); await endT('host');
+        out.cool = Object.assign(snap(), card());
+        duelEntryAdAt = Date.now() - DUEL_AD_COOLDOWN_MS - 1000;
+        await endT('host');
+        await until(() => __ad.show === 2, 2000, 'الإعلان بعد المهلة');
+        __ad.fire('interstitialAdDismissed');
+        await until(() => !duel.inAd, 2000, 'ينسد');
+        out.afterCool = snap();
+
+        /* (٤) مو محمّل (يتحمّل ببطء): ما ننتظره ولا يطلع متأخر فوق النتيجة، والعداد ما
+           ينصفّر — والنهاية اللي بعدها (انحمّل) يطلع */
+        duelGamesSinceAd = 5; duelEntryAdAt = 1; __ad.delay = 600; interstitialPreload = null;
+        const prep0 = __ad.prepare;
+        await endT('host');
+        await sleep(1000);                                  // التحميل خلص بالخلفية
+        out.slow = Object.assign(snap(), card(), { prepared: __ad.prepare - prep0, nowLoaded: !!(interstitialPreload && interstitialPreload.loaded) });
+        __ad.delay = 0;
+        await endT('host');
+        await until(() => __ad.show === 3, 2000, 'الإعلان بعد ما انحمّل');
+        __ad.fire('interstitialAdDismissed');
+        await until(() => !duel.inAd, 2000, 'ينسد');
+        /* محمّل بس قديم (فات عمره): مثل مو محمّل، ويبدي تحميل جديد */
+        duelGamesSinceAd = 5; duelEntryAdAt = 1;
+        interstitialPreload = { loaded: true, loading: false, at: Date.now() - INTERSTITIAL_MAX_AGE_MS - 1000, promise: Promise.resolve(true) };
+        const prep1 = __ad.prepare;
+        await endT('host');
+        out.stale = Object.assign(snap(), { prepared: __ad.prepare - prep1 });
+
+        /* (٥) السيرفر ما أكد «عندي إعلان»: بلا إعلان، والعداد والمهلة ما يتأثرون، والبطاقة تنفتح */
+        await loaded(); duelGamesSinceAd = 5; duelEntryAdAt = 1;
+        window.__trackResult = 'timed out';
+        await endT('host');
+        out.noAck = Object.assign(snap(), card());
+        window.__trackResult = 'hang';                     // ما يرد أبداً: بعد ١٫٥ ثانية بلا إعلان
+        await endT('host');
+        out.hangDuring = Object.assign(snap(), card());
+        await sleep(1700);
+        out.hangAfter = Object.assign(snap(), card());
+        window.__trackResult = 'ok';
+
+        /* (٥ب) نافذة فاتحها اللاعب (دخول/حساب/شروط/اسم): ما نطلّع إعلان فوقها، والعداد يبقى */
+        const ov = {};
+        state.showAuthModal = true; ov.auth = duelOverlayOpen(); state.showAuthModal = false;
+        state.showTermsModal = true; ov.terms = duelOverlayOpen(); state.showTermsModal = false;
+        const gf0 = friends.gateFrom;
+        friends.gateFrom = 'duel'; friends.nameModal = { value: '' }; ov.name = duelOverlayOpen();
+        friends.gateFrom = 'friends'; ov.hiddenName = duelOverlayOpen();     // بقت من شاشة الأصدقاء (مخفية هنا)
+        friends.nameModal = null; friends.gateFrom = gf0;
+        state.showAccountModal = true; ov.accountNoUser = duelOverlayOpen(); state.showAccountModal = false;
+        ov.none = duelOverlayOpen();
+        /* نافذة الاسم ما تنفتح وصاحب الغرفة ينتظر «جولة ثانية» — رسالة بس */
+        const realEnsure = window.friendsEnsureName;
+        let ensured = 0;
+        window.friendsEnsureName = () => { ensured++; };
+        try {
+          duel.frMsg = ''; duel.againWait = true;
+          duelAskFriendName(duel.gid, () => {});
+          ov.askWaiting = { ensured, msg: !!duel.frMsg };
+          duel.againWait = false;
+          duelAskFriendName(duel.gid, () => {});
+          ov.askNormal = ensured;
+        } finally { window.friendsEnsureName = realEnsure; duel.againWait = false; duel.frMsg = ''; }
+        await loaded(); duelGamesSinceAd = 5; duelEntryAdAt = 1;
+        const realOv = window.duelOverlayOpen;
+        window.duelOverlayOpen = () => true;
+        try { await endT('host'); } finally { window.duelOverlayOpen = realOv; }
+        out.overlay = Object.assign(snap(), card(), ov);
+
+        /* (٦) الضيف: صاحب غرفة بلا adw = بلا إعلان (بس يخبّر بقراره)؛ ويّا adw = يطلع */
+        await loaded(); duelGamesSinceAd = 5; duelEntryAdAt = 1;
+        window.__presence = { 'host-me1': [{ role: 'host' }] };
+        await endT('guest');
+        const lastG = window.__tracked.slice(-1)[0] || {};
+        out.oldHost = Object.assign(snap(), { endr: lastG.endr, ad: lastG.ad, round: g });
+        window.__presence = { 'host-me1': [{ role: 'host', adw: 1 }] };
+        await endT('guest');
+        await until(() => __ad.show === 4, 2000, 'إعلان الضيف');
+        const gAd = window.__tracked.find(m => m.ad === 1 && m.endr === g);
+        out.newHost = Object.assign(snap(), { flagged: !!gAd, flaggedBefore: gAd ? gAd.__show === 3 : false });
+        __ad.fire('interstitialAdDismissed');
+        await until(() => !duel.inAd, 2000, 'ينسد');
+        out.guestMeta = duelPresenceMeta('guest');
+
+        /* (٧) «جولة ثانية» عند صاحب الغرفة (ولا إعلان عنده هو) */
+        duelEntryAdAt = Date.now();
+        const press = () => { const b = document.querySelector('#duel-again'); if (b) b.click(); };
+        /* أ. الضيف بإعلان: ننتظر، و«...لحظة»، والضغطة الثانية تنهمل */
+        started = 0;
+        await endT('host');
+        window.__presence = { 'guest-aa1': [{ role: 'guest', adw: 1, endr: g, ad: 1 }] };
+        press();
+        await sleep(150);
+        const b1 = document.querySelector('#duel-again');
+        const btns = [...document.querySelectorAll('#app .panel button')];
+        out.adWait = { started, againWait: duel.againWait, disabled: !!(b1 && b1.disabled), label: txt(b1),
+                       othersLocked: btns.filter(b => b.id !== 'duel-quit').every(b => b.disabled), quitOpen: !!btns.find(b => b.id === 'duel-quit' && !b.disabled),
+                       n: btns.length };
+        duelAgain();                                       // مباشرة، وهو ينتظر — تنهمل
+        await sleep(2500);
+        out.adWait2 = { started, againWait: duel.againWait };
+        window.__presence = { 'guest-aa1': [{ role: 'guest', adw: 1, endr: g }] };
+        await until(() => started > 0, 1500, 'تبدي بعد ما خلص إعلان الضيف');
+        await sleep(400);
+        out.adGo = { started, againWait: duel.againWait };
+        /* ب. الضيف بعده ما خبّر بقراره: ننتظره، ويخبّر (بلا إعلان) = تبدي على طول */
+        started = 0;
+        await endT('host');
+        window.__presence = { 'guest-aa1': [{ role: 'guest', adw: 1, endr: g - 1 }] };
+        let t1 = Date.now();
+        press();
+        await sleep(600);
+        out.decide = { started };
+        window.__presence = { 'guest-aa1': [{ role: 'guest', adw: 1, endr: g }] };
+        await until(() => started > 0, 1500, 'تبدي بعد ما خبّر');
+        out.decideMs = Date.now() - t1;
+        /* ج. ما خبّر أبداً: ننتظر لحد ٤ ثواني من النهاية بس */
+        started = 0;
+        await endT('host');
+        const end0 = duel.endAt;
+        window.__presence = { 'guest-aa1': [{ role: 'guest', adw: 1 }] };
+        press();
+        await until(() => started > 0, 6000, 'تبدي بعد مهلة القرار');
+        out.capMs = Date.now() - end0;
+        /* د. ضيف نسخة قديمة (بلا adw): ما ننتظره */
+        started = 0;
+        await endT('host');
+        window.__presence = { 'guest-aa1': [{ role: 'guest' }] };
+        press();
+        out.oldGuest = started;
+        /* هـ. نسختين وجود لنفس الضيف (رجع اتصاله): الأحدث (أكبر n) هي اللي تقرر */
+        started = 0;
+        await endT('host');
+        window.__presence = { 'guest-aa1': [{ role: 'guest', adw: 1, n: 3, endr: g }, { role: 'guest', adw: 1, n: 9, endr: g, ad: 1 }] };
+        press();
+        await sleep(300);
+        out.freshAd = started;
+        window.__presence = { 'guest-aa1': [{ role: 'guest', adw: 1, n: 3, endr: g, ad: 1 }, { role: 'guest', adw: 1, n: 9, endr: g }] };
+        await until(() => started > 0, 1500, 'الأحدث بلا إعلان');
+        /* ز. الضيف غايب لحظة عن الوجود (بعده ما انعلّم «طلع»): ننتظره يرجع */
+        started = 0;
+        await endT('host');
+        window.__presence = {};
+        press();
+        await sleep(600);
+        out.absent = started;
+        window.__presence = { 'guest-aa1': [{ role: 'guest', adw: 1, endr: g }] };
+        await until(() => started > 0, 1500, 'رجع الغايب');
+        /* ح. رجعنا دزّينا النهاية لضيف رجع: مهلة قراره من الإعادة، مو من نهايتنا */
+        started = 0;
+        await endT('host');
+        duel.endAt = Date.now() - 10000;
+        duel.endSentAt['guest-aa1'] = Date.now();
+        window.__presence = { 'guest-aa1': [{ role: 'guest', adw: 1, endr: g - 1 }] };
+        press();
+        await sleep(500);
+        out.resent = started;
+        window.__presence = { 'guest-aa1': [{ role: 'guest', adw: 1, endr: g }] };
+        await until(() => started > 0, 1500, 'قرار اللي رجع');
+        /* و. الغرفة انتهت وهو ينتظر (اللاعبين بعدهم بالقائمة): ما تبدي */
+        started = 0;
+        await endT('host');
+        window.__presence = { 'guest-aa1': [{ role: 'guest', adw: 1, endr: g, ad: 1 }] };
+        press();
+        await sleep(200);
+        duel.phase = 'left';
+        window.__presence = {};
+        await sleep(600);
+        out.left = { started, againWait: duel.againWait, players: duel.players.length };
+      } finally { window.duelStartRound = realStart; window.__trackResult = 'ok'; }
+
+      /* (٨) التحميل من بداية اللعبة اللي تكمّل الـ٣ (ضد الكمبيوتر): العداد ٢ = يتحمّل، ٠ = لا */
+      duelHome();
+      duelGamesSinceAd = 2; interstitialPreload = null;
+      let n0 = __ad.prepare;
+      duelBotStart();
+      await sleep(60);                                     // prepareInterstitial ينادى بـthen (مو بنفس اللحظة)
+      out.preload2 = __ad.prepare - n0;
+      duelHome();
+      duelGamesSinceAd = 0; interstitialPreload = null;
+      n0 = __ad.prepare;
+      duelBotStart();
+      await sleep(60);
+      out.preload0 = __ad.prepare - n0;
+      duelHome();
+
+      /* (٩) بالمتصفح: ولا إعلان ولا علامة، حتى لو أكو إعلان «محمّل» — والعداد يكمل والمهلة ما تبدي */
+      window.Capacitor = undefined; admobReady = false;
+      interstitialPreload = { loaded: true, loading: false, at: Date.now(), promise: Promise.resolve(true) };
+      duelGamesSinceAd = 9; duelEntryAdAt = 0;
+      await endT('host');
+      out.web = Object.assign(snap(), card(), { adTracks: window.__tracked.filter(m => m.ad === 1).length });
+      interstitialPreload = null;
+      duelHome();
+      return out;
+    });
+    const j = JSON.stringify;
+    if (r.g1.show || r.g1.games !== 1 || r.g1again.games !== 1 || r.g2.show || r.g2.games !== 2) throw new Error('اللعبة ١ و٢: ' + j([r.g1, r.g1again, r.g2]));
+    const g3 = r.g3;
+    if (g3.show !== 1 || !g3.inAd || g3.games !== 0 || !g3.at || g3.screen !== 'duel-end' || !g3.adw) throw new Error('اللعبة الثالثة: ' + j(g3));
+    if (g3.adTrackShow !== 0) throw new Error('«عندي إعلان» لازم تطلع قبل الإعلان: ' + j(g3));
+    if (!g3.locked || g3.again) throw new Error('البطاقة مو مقفولة والإعلان طالع: ' + j(g3));
+    if (r.g3again) throw new Error('«جولة ثانية» بدت وإعلاني طالع');
+    if (r.g3after.inAd || r.g3after.lastAd || r.g3after.listeners || r.g3after.locked || !r.g3after.again) throw new Error('بعد ما انسد: ' + j(r.g3after));
+    if (r.cool.show !== 1 || r.cool.games !== 4 || r.cool.locked) throw new Error('خلال المهلة: ' + j(r.cool));
+    if (r.afterCool.show !== 2 || r.afterCool.games !== 0) throw new Error('بعد المهلة: ' + j(r.afterCool));
+    if (r.slow.show !== 2 || r.slow.games !== 6 || r.slow.at !== 1 || r.slow.locked || !r.slow.prepared || !r.slow.nowLoaded) throw new Error('مو محمّل (طلع متأخر؟): ' + j(r.slow));
+    if (r.stale.show !== 3 || r.stale.games !== 6 || r.stale.at !== 1 || r.stale.prepared !== 1) throw new Error('محمّل قديم: ' + j(r.stale));
+    if (r.noAck.show !== 3 || r.noAck.games !== 6 || r.noAck.at !== 1 || r.noAck.inAd || r.noAck.locked) throw new Error('السيرفر ما أكد: ' + j(r.noAck));
+    if (!r.hangDuring.locked || r.hangAfter.show !== 3 || r.hangAfter.games !== 7 || r.hangAfter.at !== 1 || r.hangAfter.inAd || r.hangAfter.locked)
+      throw new Error('السيرفر ما رد: ' + j([r.hangDuring, r.hangAfter]));
+    if (r.oldHost.show !== 3 || r.oldHost.games < 3 || r.oldHost.endr !== r.oldHost.round || r.oldHost.ad) throw new Error('ضيف ويّا صاحب غرفة قديم: ' + j(r.oldHost));
+    if (r.newHost.show !== 4 || r.newHost.games !== 0 || !r.newHost.flagged || !r.newHost.flaggedBefore) throw new Error('ضيف ويّا صاحب غرفة جديد: ' + j(r.newHost));
+    if (r.guestMeta.adw !== 1 || r.guestMeta.ad || !Number.isInteger(r.guestMeta.endr) || !(r.guestMeta.n > 0)) throw new Error('وجود الضيف: ' + j(r.guestMeta));
+    if (r.adWait.started || !r.adWait.againWait || !r.adWait.disabled || r.adWait.label !== '...لحظة') throw new Error('ما انتظر الضيف اللي بإعلان: ' + j(r.adWait));
+    if (!r.adWait.othersLocked || !r.adWait.quitOpen || r.adWait.n < 3) throw new Error('وقت الانتظار: كل الأزرار مقفولة إلا «طلعة»: ' + j(r.adWait));
+    if (r.absent) throw new Error('بدت والضيف غايب لحظة (بعده ما انعلّم «طلع»)');
+    if (r.resent) throw new Error('مهلة قرار اللي رجع انحسبت من نهايتنا مو من الإعادة');
+    const o = r.overlay;
+    if (!o.auth || !o.terms || !o.name || o.none || o.hiddenName || o.accountNoUser) throw new Error('duelOverlayOpen: ' + j(o));
+    if (o.askWaiting.ensured || !o.askWaiting.msg || o.askNormal !== 1) throw new Error('نافذة الاسم وقت الانتظار: ' + j([o.askWaiting, o.askNormal]));
+    if (o.show !== 3 || o.games !== 6 || o.at !== 1 || o.inAd || o.locked) throw new Error('نافذة مفتوحة وطلع إعلان أو انقفلت البطاقة: ' + j(o));
+    if (r.adWait2.started || !r.adWait2.againWait) throw new Error('بدت والضيف بعده بالإعلان: ' + j(r.adWait2));
+    if (r.adGo.started !== 1 || r.adGo.againWait) throw new Error('بعد إعلان الضيف (لازم تبدي مرة وحدة): ' + j(r.adGo));
+    if (r.decide.started || r.decideMs > 1500) throw new Error('انتظار قرار الضيف: ' + j([r.decide, r.decideMs]));
+    if (r.capMs < 3800 || r.capMs > 5000) throw new Error('مهلة القرار (٤ ثواني من النهاية): ' + r.capMs);
+    if (r.oldGuest !== 1) throw new Error('ضيف قديم انتظرناه: ' + r.oldGuest);
+    if (r.freshAd) throw new Error('النسخة الأحدث بيها إعلان وما انتظرنا');
+    if (r.left.started || r.left.againWait || !r.left.players) throw new Error('الغرفة انتهت وهو ينتظر: ' + j(r.left));
+    if (r.preload2 !== 1 || r.preload0 !== 0) throw new Error('التحميل من بداية اللعبة: ' + j([r.preload2, r.preload0]));
+    if (r.web.show !== 4 || r.web.inAd || r.web.games !== 10 || r.web.at !== 0 || r.web.adTracks !== 0 || r.web.locked) throw new Error('بالمتصفح: ' + j(r.web));
   });
 
   await step('رقم الجولة: عشوائي ٢٠ حرف، والضيف يقبل بس الشكل الصحيح، و«عنده حساب» صح/غلط بس', async () => {

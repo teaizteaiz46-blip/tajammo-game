@@ -105,7 +105,8 @@
  * من وقت السؤال (بس مو أبكر من ٠٫٨ ثانية، ودايماً قبل ما يخلص الوقت بـ٠٫٣ ثانية
  * على الأقل — حتى بالـ٥ ثواني)، صح باحتمال ينختار لكل جولة (٦٥٪–٨٥٪ — شاطر
  * بس ينغلب)، ونقاطه بنفس الحساب. وما ينحفظ سكور، ولا صداقة، ولا «سجّل
- * حسابك»، ولا إعلان قبله.
+ * حسابك»، ولا إعلان قبله (بس لعباته تنحسب بإعلان «كل ٣ لعبات» — شوف
+ * «إعلان بين اللعبات»).
  *
  * الخطر اللي قبلناه ويّا العشوائي (زايد على اللي فوق):
  *  - الغريب اللي ينطابق ويّاك يدز على قناتكم، فيكدر يخربط لعبتكم أنتم
@@ -170,13 +171,27 @@ const DUEL_AD_CAP_MS = 45000;
 /* بعد إعلان دخول (طلع أو حاولنا نطلّعه) ما نطلّع غيره هالكثر — حتى الكود
    الغلط، الغرفة المليانة، أو «حاول مرة ثانية» ما يصير كل ضغطة إعلان */
 const DUEL_AD_COOLDOWN_MS = 3 * 60 * 1000;
+/* إعلان بين اللعبات: بعد كل هالكثر لعبات مبارزة خلصت (شوف «إعلان بين اللعبات») */
+const DUEL_AD_EVERY_GAMES = 3;
+/* صاحب الغرفة: «جولة ثانية» تنتظر كل ضيف يعرف الإعلانات (adw) يخبّر بقراره
+   لهاي الجولة (endr، ويّا ad إذا عنده إعلان) — بس لحد هالكثر من النهاية
+   (ضيف نته ضعيف أو ما وصلته النهاية ما يعلّك الغرفة) */
+const DUEL_AD_DECIDE_MS = 4000;
+const DUEL_AD_POLL_MS = 250;
+/* الضيف ينتظر السيرفر يأكد علامة «عندي إعلان» هالكثر — ما أكد = بلا إعلان */
+const DUEL_AD_TRACK_MS = 1500;
 /* بصمة رمز اللاعب (sha256 بالـhex) — أي شكل غيره ينهمل */
 const DUEL_SH_RE = /^[0-9a-f]{64}$/;
 const DUEL_NONCE_BYTES = 16;       // ٣٢ حرف hex
 /* السيرفر يرفض حفظ مبارزتين خلال ١٥ ثانية (TOO_SOON) — نعيد مرة وحدة بعد هالكثر */
 const DUEL_TOO_SOON_RETRY_MS = 16000;
-/* آخر مرة حاولنا نطلّع إعلان دخول (على مستوى التطبيق، مو الغرفة) */
+/* آخر مرة حاولنا نطلّع إعلان بالمبارزة — دخول أو بين اللعبات (على مستوى
+   التطبيق، مو الغرفة). المهلة وحدة للاثنين: ما يطلع إعلانين خلال ٣ دقايق */
 let duelEntryAdAt = 0;
+/* كم لعبة خلصت من آخر محاولة إعلان، وآخر لعبة انحسبت (حتى نفس النهاية ما
+   تنحسب مرتين) */
+let duelGamesSinceAd = 0;
+let duelCountedGame = '';
 /* ---- لاعب عشوائي (شوف فوق) ---- */
 const DUEL_PROTO_VER = 1;                // السيرفر يطابق بس النسخ المتساوية
 const DUEL_STRICT_MS = 20 * 1000;        // أول هالكثر ندوّر بس على اللي اختار نفس الوقت، وبعدها نعرض «وسّع البحث»
@@ -243,6 +258,12 @@ const duel = {
   timers: [],
   trackAt: 0,
   busyAd: false,       // ننتظر إعلان الدخول (الزر يكول «لحظة»)
+  inAd: false,         // إعلان بين اللعبات قرّرناه أو طالع هسه — يطلع بوجودي (ad) حتى صاحب الغرفة ينتظرني، وبطاقة النتيجة مقفولة
+  adRound: 0,          // آخر جولة خلصت عندي وقرّرت بيها الإعلان — تطلع بوجودي (endr)
+  trackSeq: 0,         // تسلسل كل track — إذا عند لاعب أكثر من نسخة وجود، الأحدث أكبر n
+  againWait: false,    // صاحب الغرفة ضغط «جولة ثانية» وينتظر اللي بإعلان يخلص
+  endAt: 0,            // وكت ما خلصت الجولة الحالية
+  endSentAt: {},       // صاحب الغرفة: key ← وكت ما رجعنا دزّينا النهاية للي رجع (مهلة قراره تبدي من هناك)
   // ---- إثبات المكان (شوف فوق) — جديد بكل دخلة غرفة ----
   nonce: '',           // رمزي السري (٣٢ hex) — ما يطلع من الجهاز إلا لدالة الحفظ
   sh: '',              // بصمته (sha256) — هاي اللي تنبعث ويّا وجودي
@@ -317,7 +338,25 @@ function duelPresenceMeta(role){
   const meta = { role, at: duel.trackAt, look: duelMyLook() };
   if(state.user) meta.acct = 1;
   if(duel.sh) meta.sh = duel.sh;
+  /* إعلان بين اللعبات (شوف هناك): adw = هذا الجهاز يعرف هاي العلامات — صاحب
+     الغرفة ينتظر، والضيف يطلّع الإعلان بس إذا صاحب غرفته بيه هاي. endr = آخر
+     جولة خلصت عندي وقرّرت بيها، ad = عندي إعلان هسه. n = تسلسل (الأحدث أكبر) */
+  meta.n = ++duel.trackSeq;
+  meta.adw = 1;
+  if(duel.adRound) meta.endr = duel.adRound;
+  if(duel.inAd) meta.ad = 1;
   return meta;
+}
+
+/* مثل duelTrack بس ننتظر جواب السيرفر (أقصى شي DUEL_AD_TRACK_MS) — علامة
+   «عندي إعلان» لازم توصل قبل ما يغطي الإعلان الشاشة. ترجع 'ok' بس إذا السيرفر
+   أكدها؛ بلا قناة (ضد الكمبيوتر) ماكو أحد نخبّره = 'ok' */
+function duelTrackNow(){
+  if(!duel.channel || !duel.role) return Promise.resolve('ok');
+  let p;
+  try{ p = Promise.resolve(duel.channel.track(duelPresenceMeta(duel.role))).catch(()=> 'error'); }
+  catch(e){ return Promise.resolve('error'); }
+  return Promise.race([p, new Promise(r => setTimeout(()=> r('timed out'), DUEL_AD_TRACK_MS))]);
 }
 
 /* ---------------- إثبات المكان ---------------- */
@@ -490,7 +529,8 @@ function openDuel(){
 
 /* ---------------- إعلان الدخول ----------------
    قبل ما يدخل غرفة («افتح غرفة» أو «ادخل») يطلع إعلان بيني — بالتطبيق بس.
-   الجولة الثانية بنفس الغرفة بلا إعلان. نحمّله مسبقاً من تنفتح شاشة
+   الجولة الثانية بنفس الغرفة بلا إعلان دخول (بس تنحسب بـ«إعلان بين
+   اللعبات» تحت). نحمّله مسبقاً من تنفتح شاشة
    المبارزة، وإذا ما لحق أو فشل أو ماكو إعلان، اللاعب يدخل على طول — الإعلان
    ما يوقف الدخول أبداً (showInterstitialAndWait ترجع دايماً، وعدها سقف).
    وبعد أي محاولة إعلان، ما نطلّع غيره ٣ دقايق (DUEL_AD_COOLDOWN_MS): الكود
@@ -508,6 +548,7 @@ async function duelEntryAd(stillWanted){
   if(duelEntryAdAt && Date.now() - duelEntryAdAt < DUEL_AD_COOLDOWN_MS) return;
   const wanted = typeof stillWanted === 'function' ? stillWanted : () => state.screen === 'duel-home';
   duelEntryAdAt = Date.now();                               // ينحسب من المحاولة، طلع لو ما طلع
+  duelGamesSinceAd = 0;                                     // «كل ٣ لعبات» تبدي من هنا
   duel.busyAd = true;
   if(wanted()) render();
   try{
@@ -518,6 +559,134 @@ async function duelEntryAd(stillWanted){
     });
   }catch(e){ /* ما يصير — بس احتياط: نكمل */ }
   duel.busyAd = false;
+}
+
+/* ---------------- إعلان بين اللعبات ----------------
+   بلا هذا، اللاعب يشوف إعلان الدخول بس ويكمل «جولة ثانية» بنفس الغرفة (أو
+   ضد الكمبيوتر) عشرات اللعبات بلا إعلان. فكل DUEL_AD_EVERY_GAMES لعبات
+   خلصت (بنفس الغرفة، غرف ورا بعض، أو ضد الكمبيوتر) يطلع إعلان بيني أول ما
+   تخلص اللعبة — فاصل طبيعي، مو بنص سؤال. الشروط:
+   - بالتطبيق بس، وفاتت مهلة الـ٣ دقايق من آخر إعلان (دخول أو هذا).
+   - الإعلان **محمّل من قبل وبعده صالح** (نحمّله من تبدي اللعبة اللي دوره
+     بيها): ما ننتظره يتحمّل، حتى ما يطلع متأخر فوق النتيجة. إذا مو جاهز
+     نحاول بنهاية اللعبة الجاية (العداد ما ينصفّر).
+   - الضيف بغرفة: بس إذا صاحب الغرفة يعلن adw (ينتظر) — صاحب غرفة بنسخة
+     قديمة ممكن يبدي الجولة والضيف بعده بالإعلان فيفوته سؤال.
+   القرار ينأخذ **قبل ما نرسم النتيجة** (duelEndAd)، فإذا أكو إعلان بطاقة
+   النتيجة تنرسم مقفولة من أول لحظة (ولا زر ينضغط بالغلط والإعلان دا يطلع)
+   وتنفتح لمن يخلص. والضيف يخبّر صاحب الغرفة بقراره لكل جولة (endr، ويّا ad
+   إذا عنده إعلان) — صاحب الغرفة ما يبدي «جولة ثانية» قبل ما يعرف (duelAgain).
+   وما نطلّع الإعلان إلا إذا السيرفر أكد العلامة؛ ما أكد = بلا إعلان هالمرة. */
+
+/* لعبة خلصت لهذا الجهاز (مرة وحدة لكل جولة) */
+function duelCountGame(){
+  const id = duel.gid || (duel.myKey + ':' + duel.round);
+  if(id === duelCountedGame) return;
+  duelCountedGame = id;
+  duelGamesSinceAd++;
+}
+
+/* اللعبة اللي بدت هسه راح تكمّل «كل ٣» — نحمّل الإعلان من هسه حتى يكون جاهز بالنهاية */
+function duelPreloadBreakAd(){
+  if(duelGamesSinceAd + 1 >= DUEL_AD_EVERY_GAMES) duelPreloadAd();
+}
+
+/* الإعلان المحمّل جاهز وبعده صالح؟ (إعلانات كوكل تنتهي — نفس عمر preloadInterstitialAd) */
+function duelAdReady(){
+  const pre = (typeof interstitialPreload !== 'undefined') ? interstitialPreload : null;
+  const maxAge = (typeof INTERSTITIAL_MAX_AGE_MS === 'number') ? INTERSTITIAL_MAX_AGE_MS : 50 * 60 * 1000;
+  return !!(pre && pre.loaded && Date.now() - pre.at < maxAge);
+}
+
+/* نافذة فاتحها اللاعب (دخول، حساب، شروط، اسم الأصدقاء) — ما نطلّع إعلان فوقها
+   وهو دا يكتب. نحاول باللعبة الجاية */
+function duelOverlayOpen(){
+  if(state.showAuthModal || state.showTermsModal || (state.showAccountModal && state.user)) return true;
+  /* نافذة الاسم تنرسم بس على شاشتها (renderFriendsOverlay) — اللي بقت مفتوحة من شاشة
+     الأصدقاء (رجوع الأندرويد ما يسدها) مخفية هنا، فما تنحسب وإلا توقف الإعلان للأبد */
+  return typeof friends !== 'undefined' && !!friends && !!friends.nameModal &&
+         friends.gateFrom === 'duel' && state.screen === 'duel-end';
+}
+
+/* إعلان بين اللعبات دوره هسه؟ (بدون أي انتظار). إذا مو محمّل نبدي نحمّله للمرة الجاية */
+function duelBreakAdDue(){
+  if(typeof showInterstitialAndWait !== 'function') return false;
+  if(!(typeof isNativeApp === 'function' && isNativeApp())) return false;     // بالمتصفح ماكو إعلانات
+  if(duelGamesSinceAd < DUEL_AD_EVERY_GAMES) return false;
+  const ready = duelAdReady();
+  if(!ready) duelPreloadAd();
+  if(duelEntryAdAt && Date.now() - duelEntryAdAt < DUEL_AD_COOLDOWN_MS) return false;
+  if(duel.role === 'guest' && !duelOthers().some(o => o.role === 'host' && o.adw)) return false;
+  if(duelOverlayOpen()) return false;
+  return ready;
+}
+
+/* نهاية لعبة (من duelShowEnd، قبل ما ترتسم النتيجة): نحسبها ونقرر الإعلان.
+   ترجع true إذا راح نحاول نطلّعه — وقتها inAd = true فالبطاقة تنرسم مقفولة */
+function duelEndAd(){
+  duelCountGame();
+  duel.adRound = duel.round;
+  duel.inAd = duelBreakAdDue();
+  return duel.inAd;
+}
+
+async function duelBreakAd(){
+  const round = duel.round, gid = duel.gid;
+  /* بعده على نفس النتيجة؟ (طلع، أو بدت جولة ثانية): ما نطلّعه */
+  const wanted = () => state.screen === 'duel-end' && duel.phase === 'end' && duel.round === round && duel.gid === gid && !duelOverlayOpen();
+  const done = () => { duel.inAd = false; duelTrack(); duelRenderEnd(); };
+  let sent = 'error';
+  try{ sent = await duelTrackNow(); }catch(e){}
+  /* السيرفر ما أكد «عندي إعلان» (نت ضعيف): صاحب الغرفة ممكن ما ينتظرنا — فبلا
+     إعلان هالمرة، والعداد يبقى (نحاول باللعبة الجاية) */
+  if(sent !== 'ok' || !wanted()){ done(); return; }
+  duelEntryAdAt = Date.now();                    // المحاولة تنحسب، طلع لو ما طلع (مثل إعلان الدخول)
+  duelGamesSinceAd = 0;
+  try{
+    await showInterstitialAndWait({ loadWaitMs: 500, capMs: DUEL_AD_CAP_MS, stillWanted: wanted });
+  }catch(e){ /* ما يصير — بس احتياط */ }
+  done();
+}
+
+/* «جولة ثانية» (صاحب الغرفة): قبل ما نبدي ننتظر (١) أي لاعب بإعلان بين اللعبات
+   (ad بوجوده) لحد ما يخلص — وإلا يرجع يلكى الجولة بادية ويفوته سؤال؛ و(٢) أي
+   ضيف يعرف الإعلانات (adw) وبعده ما خبّرنا بقراره لهاي الجولة (endr) — لحد
+   DUEL_AD_DECIDE_MS من النهاية (أو من رجعنا دزّيناله النهاية) بس؛ و(٣) أي لاعب
+   بالجولة غايب لحظة عن الوجود وبعده ما انعلّم «طلع» (الإعلان ممكن يقطع اتصاله) —
+   لحد ما يرجع أو ينعلّم «طلع» (٥ ثواني). أقصى انتظار كله = سقف الإعلان + ٥ ثواني.
+   الضيوف بالنسخ القديمة ما ينتظَرون (ما يطلعلهم إعلان بالغرفة أصلاً). وإعلاني
+   أنا: البطاقة مقفولة وهو دا يطلع، فما توصل هنا (والشرط احتياط). ضد الكمبيوتر
+   ماكو أحد ننتظره */
+async function duelAgain(){
+  if(duel.role !== 'host' || duel.againWait || duel.inAd) return;
+  if(!duel.bot && duel.channel){
+    const round = duel.round;
+    const still = () => duel.role === 'host' && duel.phase === 'end' && duel.round === round && !!duel.channel;
+    const waitFor = () => {
+      const present = new Map(duelOthers().map(o => [o.key, o]));
+      const now = Date.now();
+      return duelActivePlayers().some(p => {
+        if(p.key === duel.myKey) return false;
+        const o = present.get(p.key);
+        if(!o || o.ad) return true;
+        const from = Math.max(duel.endAt || 0, duel.endSentAt[p.key] || 0);
+        return o.adw && o.endr !== round && now - from < DUEL_AD_DECIDE_MS;
+      });
+    };
+    if(waitFor()){
+      duel.againWait = true;
+      duelRenderEnd();
+      const t0 = Date.now(), cap = DUEL_AD_CAP_MS + 5000;
+      /* السقف من ضغطتي — أو من آخر واحد رجع ودزّيناله النهاية (يمكن يطلعله إعلان هسه)،
+         بس مو أكثر من ضعف السقف كله */
+      const until = () => Math.min(t0 + 2 * cap, Math.max(t0, ...Object.values(duel.endSentAt)) + cap);
+      while(still() && waitFor() && Date.now() < until()) await new Promise(r => setTimeout(r, DUEL_AD_POLL_MS));
+      duel.againWait = false;
+      if(!still()){ duelRenderEnd(); return; }  // طلع، أو انتهت الغرفة وهو ينتظر
+    }
+  }
+  if(duelActivePlayers().length >= DUEL_MIN_PLAYERS) duelStartRound();
+  else duelRenderEnd();                          // طلعوا وهو ينتظر: «ما بقى لاعبين»
 }
 
 /* ---------------- اختيار الأسئلة (صاحب الغرفة) ---------------- */
@@ -653,8 +822,14 @@ function duelOthers(){
   const out = [];
   Object.keys(st).forEach(k=>{
     if(k === duel.myKey || !DUEL_KEY_RE.test(k)) return;
-    const meta = (st[k] && st[k][0]) || {};
-    out.push({ key: k, role: meta.role, at: meta.at || 0, look: duelSafeLook(meta.look), acct: meta.acct === 1, sh: duelSafeSh(meta.sh) });
+    /* أكثر من نسخة لنفس اللاعب (رجع اتصاله والقديمة بعدها ما انشالت من
+       السيرفر): ناخذ الأحدث — أكبر n. العلامات اللي تتبدّل (ad، endr) لازم
+       تكون من آخر track. النسخ القديمة بلا n = الأولى مثل قبل */
+    const metas = Array.isArray(st[k]) ? st[k] : [];
+    const meta = metas.reduce((b, m) => (m && typeof m === 'object' && (Number(m.n) || 0) > (Number(b.n) || 0)) ? m : b,
+                              (metas[0] && typeof metas[0] === 'object') ? metas[0] : {});
+    out.push({ key: k, role: meta.role, at: meta.at || 0, look: duelSafeLook(meta.look), acct: meta.acct === 1, sh: duelSafeSh(meta.sh),
+               ad: meta.ad === 1, adw: meta.adw === 1, endr: Number.isInteger(meta.endr) ? meta.endr : 0 });
   });
   return out;
 }
@@ -687,6 +862,9 @@ function leaveDuel(){
   duel.hostMissingSince = 0;
   duel.busy = false;
   duel.busyAd = false;
+  duel.againWait = false;
+  duel.adRound = 0;          // أرقام الجولات تبدي من جديد بكل غرفة
+  duel.endSentAt = {};
   /* الرمز إله هاي الغرفة بس — الدخلة الجاية رمز جديد. النتيجة اللي تنتظر
      (duel.pending) عندها نسختها من الرمز والخريطة */
   duel.nonce = '';
@@ -967,7 +1145,7 @@ function duelHostOnPresence(others){
       if(duel.gone[p.key]){
         delete duel.gone[p.key];
         changed = true;
-        if(duel.phase === 'end') resendEnd = true;   // فاتته النهاية — ندزها مرة ثانية
+        if(duel.phase === 'end'){ resendEnd = true; duel.endSentAt[p.key] = now; }   // فاتته النهاية — ندزها مرة ثانية (ومهلة قراره بالإعلان من هسه)
       }
       return;
     }
@@ -1193,6 +1371,7 @@ function duelBeginCountdown(){
   duel.randomBudget = null;
   duel.phase = 'countdown';
   duel.countdownLeft = DUEL_COUNTDOWN;
+  duelPreloadBreakAd();
   partyAudio();
   if(state.screen !== 'duel-play') duelScreen('duel-play'); else render();
   duel.ticker = setInterval(()=>{
@@ -1378,11 +1557,19 @@ function duelOnEnd(p){
 function duelShowEnd(){
   duelClearTimers();
   duel.phase = 'end';
+  duel.endAt = Date.now();
+  duel.endSentAt = {};
+  duel.againWait = false;
   duel.endGone = Object.assign({}, duel.gone);
   duelResetRoundEnd();
   if(!duel.bot) duelStartRecord();             // ضد الكمبيوتر ما ينحسب بالإحصائيات
+  /* كل ٣ لعبات إعلان (شوف «إعلان بين اللعبات») — القرار قبل الرسم، حتى البطاقة
+     تنرسم مقفولة إذا أكو إعلان */
+  const ad = duelEndAd();
   duelScreen('duel-end');
   if(duelPlace(duelPlayer(duel.myKey)) === 1) playTick(1180);
+  if(ad) duelBreakAd();
+  else if(duel.role === 'guest') duelTrack();  // نخبّر صاحب الغرفة: خلصت وبلا إعلان (endr)
 }
 
 /* ============================ السكور والصداقة بالنهاية ============================
@@ -1677,6 +1864,9 @@ async function duelAddFriend(slot){
    نعيد الطلب — بس إذا بعدنا على نفس الجولة */
 function duelAskFriendName(gid, retry){
   if(typeof friendsEnsureName !== 'function'){ duel.frMsg = duelFrErrorText('NAME_REQUIRED'); return; }
+  /* صاحب الغرفة ضغط «جولة ثانية» وينتظر: نافذة الاسم (أو الشروط) تنسد لحالها أول ما
+     تبدي الجولة وهو دا يكتب — فرسالة بس، ويرجع يضغط «➕ صداقة» بعدين */
+  if(duel.againWait){ duel.frMsg = duelFrErrorText('NAME_REQUIRED'); return; }
   friendsEnsureName(()=>{ if(duelIsCurrent(gid) && state.screen === 'duel-end') retry(); }, 'duel');
 }
 
@@ -2537,7 +2727,7 @@ function renderDuelEnd(){
     : `طلعت بالمركز ${duelNum(myPlace)} 😅`;
   const canAgain = duel.role === 'host' && duelActivePlayers().length >= DUEL_MIN_PLAYERS;
   const againHtml = duel.role === 'host'
-    ? `<button class="btn btn-gold" id="duel-again" ${canAgain ? '' : 'disabled'}>${canAgain ? 'جولة ثانية' : 'ما بقى لاعبين'}</button>`
+    ? `<button class="btn btn-gold" id="duel-again" ${canAgain && !duel.againWait ? '' : 'disabled'}>${duel.againWait ? '...لحظة' : canAgain ? 'جولة ثانية' : 'ما بقى لاعبين'}</button>`
     : `<div class="section-sub" style="width:100%;">${duel.endReason ? escapeAttr(duel.endReason)
         : (duel.random ? 'اللاعب الثاني يكدر يبدي جولة ثانية' : 'صاحب الغرفة يكدر يبدي جولة ثانية') + ' <span class="duel-dots"></span>'}</div>`;
   /* ضد الكمبيوتر: بلا حفظ ولا صداقة ولا «سجّل حسابك» — سطر يوضّح ليش.
@@ -2555,8 +2745,19 @@ function renderDuelEnd(){
       <button class="btn btn-ghost" id="duel-quit">طلعة</button>
     </div>
   </div>`);
+  /* إعلان بين اللعبات دا يطلع: البطاقة كلها مقفولة لحد ما يخلص — ولا ضغطة
+     تروح للإعلان بالغلط، ولا «جولة ثانية» تبدي تحته */
+  if(duel.inAd){
+    wrap.classList.add('duel-adwait');
+    wrap.querySelectorAll('button').forEach(b => { b.disabled = true; });
+  } else if(duel.againWait){
+    /* صاحب الغرفة ضغط «جولة ثانية» وينتظر: ولا نافذة تنفتح (دخول، اسم الأصدقاء)
+       — الجولة تبدي وتسدها وهو دا يكتب. بس «طلعة» تبقى */
+    wrap.querySelectorAll('button:not(#duel-quit)').forEach(b => { b.disabled = true; });
+  }
   const again = wrap.querySelector('#duel-again');
-  if(again) again.addEventListener('click', ()=>{ if(canAgain) duelStartRound(); });   // ضد الكمبيوتر: لعبة جديدة بلا إعلان
+  /* ضد الكمبيوتر: لعبة جديدة بلا إعلان دخول (بس تنحسب بـ«كل ٣ لعبات») */
+  if(again) again.addEventListener('click', ()=>{ if(canAgain) duelAgain(); });
   const next = wrap.querySelector('#duel-next') || wrap.querySelector('#duel-bot-search');
   if(next) next.addEventListener('click', ()=>{ partyAudio(); duelSearchStart('', true); });
   wrap.querySelector('#duel-quit').addEventListener('click', duelHome);
