@@ -2012,7 +2012,10 @@ function duelNewTicket(){
    بحث جديد. ترجع البحث، أو null إذا ماكو اتصال */
 function duelSearchOpen(phase, note, carry){
   leaveDuel();                                   // غرفة قديمة («bye») أو بحث قديم (نطلع من الطابور)
-  if(noInternet()){ duel.error = 'المبارزة تحتاج إنترنت'; duelHome(); return null; }
+  /* !sb بس، مو noInternet(): مرحلة 'error' هي شاشة «تعذّر الاتصال» اللي بيها
+     «العب ضد الكمبيوتر» — لازم تطلع حتى لو الجهاز طفى النت بنص البحث.
+     الدخول للعشوائي نفسه (duelRandom) يفحص noInternet() */
+  if(!sb){ duel.error = 'المبارزة تحتاج إنترنت'; duelHome(); return null; }
   const now = Date.now();
   const startedAt = carry ? carry.since : now;
   const wideAt = (carry && carry.wideAt) || 0;
