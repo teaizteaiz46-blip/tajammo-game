@@ -1,0 +1,69 @@
+/* ============================ صفحة الفريق — فوق styles.css مال اللعبة ============================ */
+
+/* شاشتين: اللوحة (#staff) وقت الانتظار، واللعبة نفسها (#app) وقت المبارزة */
+body:not(.staff-game) #app{ display:none; }
+body.staff-game #staff{ display:none; }
+#staff, #staff-banner{ max-width:620px; margin:0 auto; }
+
+/* شي من اللعبة ما إله مكان بصفحة الفريق: الشريط العلوي (رجوع/الحساب/الشعار)،
+   البحث العام وزر «🎲 لاعب جديد»، الكمبيوتر، تسجيل الدخول وحفظ السكور، والصداقة.
+   (المنطق نفسه مقفول بـstaff.js — هذا بس حتى ما تبين أزرار ما تشتغل) */
+#app .topbar,
+#duel-random, #duel-next, #duel-bot-search, #duel-new, #duel-hub,
+#duel-signin, .duel-rec, .duel-rec-hint, .duel-fr,
+#open-auth{ display:none !important; }
+
+/* شريط «وضع الفريق» فوق اللعبة */
+#staff-banner{
+  display:flex; align-items:center; justify-content:space-between; gap:10px;
+  margin:0 auto 14px; padding:10px 14px; border-radius:14px;
+  background:rgba(212,168,87,.14); border:1px solid var(--gold-dim);
+  font-family:'Changa', sans-serif; font-weight:700; color:var(--gold);
+}
+#staff-banner[hidden]{ display:none; }
+/* «طلعة» انضغطت مرة: تنتظر التأكيد */
+#staff-quit.armed{ border-color:#c65050; color:#ffb2b2; background:rgba(198,80,80,.18); }
+.staff-screen{ margin-top:8px; }
+
+.staff-head{ display:flex; align-items:center; justify-content:space-between; gap:12px; margin-bottom:14px; }
+.staff-hello{ font-family:'Changa', sans-serif; font-weight:700; font-size:20px; color:var(--ivory); }
+.staff-card{ margin-bottom:14px; }
+.staff-card .section-title{ margin-bottom:8px; }
+.staff-duty{ font-family:'Changa', sans-serif; font-weight:700; font-size:17px; margin-bottom:10px; }
+.staff-chips{ display:flex; flex-wrap:wrap; gap:8px; }
+
+#staff label{ display:block; color:var(--muted); font-size:13px; margin:12px 0 6px; }
+#staff input[type=email], #staff input[type=password]{
+  width:100%; padding:12px; border-radius:10px; border:1px solid var(--line);
+  background:rgba(0,0,0,.25); color:var(--ivory); font-family:'Tajawal', sans-serif; font-size:15px;
+}
+#staff input:focus{ outline:none; border-color:var(--gold-dim); }
+
+.staff-mode{ display:flex; gap:8px; margin-bottom:8px; }
+.staff-mode button{
+  flex:1; padding:11px; border-radius:10px; cursor:pointer; font-family:'Tajawal', sans-serif; font-size:15px;
+  border:1px solid var(--line); background:rgba(0,0,0,.22); color:var(--muted);
+}
+.staff-mode button.on{ border-color:var(--gold); color:var(--ivory); background:rgba(212,168,87,.14); }
+
+.staff-wait{ list-style:none; margin:0; padding:0; }
+.staff-wait li{ padding:9px 12px; border-radius:10px; border:1px solid var(--line); margin-bottom:6px; font-size:14px; }
+.staff-wait li.ready{ border-color:var(--gold-dim); background:rgba(212,168,87,.08); }
+.staff-badge{ display:inline-block; margin-right:6px; padding:1px 8px; border-radius:999px; font-size:12px;
+  color:var(--gold); border:1px solid var(--gold-dim); }
+.staff-empty{ color:var(--muted); font-size:14px; }
+.staff-team{ display:flex; flex-direction:column; gap:4px; font-size:14px; }
+.staff-team .muted{ color:var(--muted); }
+.staff-today{ font-size:15px; }
+.staff-why{ font-size:13px; }
+.staff-warn{ margin-top:8px; padding:9px 12px; border-radius:10px; font-size:13.5px;
+  color:var(--gold); background:rgba(212,175,95,.12); border:1px solid var(--gold-dim); }
+
+.staff-note{ border-radius:10px; padding:10px 12px; font-size:14px; margin:4px 0 12px; }
+.staff-note:empty{ display:none; }
+.staff-note.ok{ background:rgba(122,168,116,.14); color:var(--sage); border:1px solid rgba(122,168,116,.35); }
+.staff-note.info{ background:rgba(0,0,0,.2); color:var(--ivory); border:1px solid var(--line); }
+.staff-note.warn{ background:rgba(212,175,95,.12); color:var(--gold); border:1px solid var(--gold-dim); }
+.staff-note.err{ background:rgba(198,80,80,.14); color:#ffb2b2; border:1px solid rgba(198,80,80,.4); }
+
+.staff-rules, .staff-tip{ color:var(--muted); font-size:12.5px; line-height:1.8; margin-top:10px; }

@@ -1,0 +1,60 @@
+<!DOCTYPE html>
+<html dir="rtl" lang="ar">
+<head>
+<meta charset="UTF-8">
+<!-- صفحة فريق تجمّع — خاصة، ما تنعرض بمحركات البحث، ومو جزء من التطبيق (build.js ما يشملها) -->
+<meta name="robots" content="noindex">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover, maximum-scale=1.0, user-scalable=no">
+<meta name="theme-color" content="#0F2B28">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="فريق تجمّع">
+<title>فريق تجمّع</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<link rel="icon" href="icon-192.png">
+<link rel="preconnect" href="https://unpkg.com" crossorigin>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Changa:wght@400;600;700;800&family=Tajawal:wght@400;500;700;900&display=swap" rel="stylesheet">
+<!-- ?v= بصمة الملف (sha1، ٨ حروف) — تتحدّث بـ `npm run stamp-staff` حتى المتصفح ما يقرا نسخة قديمة -->
+<link rel="stylesheet" href="../styles.css?v=b93d8e7c">
+<link rel="stylesheet" href="staff.css?v=eb163bc5">
+</head>
+<body>
+<div id="staff-banner" hidden>
+  <span>👔 وضع الفريق — العب طبيعي وبصدق</span>
+  <button class="btn btn-ghost btn-sm" id="staff-quit">طلعة</button>
+</div>
+<div id="staff"></div>
+<div class="wrap" id="app"></div>
+
+<!-- نفس مكتبة Supabase مال التطبيق -->
+<script src="https://unpkg.com/@supabase/supabase-js@2/dist/umd/supabase.js"></script>
+
+<!-- لازم قبل db-and-supabase.js: عميل اللعبة يصير بلا جلسة (عضو الفريق يلعب كضيف) -->
+<script src="pre.js?v=584fb137"></script>
+
+<!-- نفس ملفات اللعبة وبنفس الترتيب مال index.html — بلا main.js -->
+<script src="../js/admob.js?v=fcd58973"></script>
+<script src="../js/state-and-helpers.js?v=a9938bfb"></script>
+<script src="../js/db-and-supabase.js?v=fa50ef8a"></script>
+<script src="../js/render-core.js?v=1db80c1b"></script>
+<script src="../js/leaderboard.js?v=61cae1e6"></script>
+<script src="../js/rewards.js?v=4f7fc4f5"></script>
+<script src="../js/custom-topics.js?v=65f5ce91"></script>
+<script src="../js/game-categories.js?v=29c41d74"></script>
+<script src="../js/category-setup.js?v=7aa5730c"></script>
+<script src="../js/question-feedback.js?v=2d5e2285"></script>
+<script src="../js/game-whoami.js?v=c66b3494"></script>
+<script src="../js/game-secrethitler.js?v=d2166d91"></script>
+<script src="../js/party-data.js?v=25f81140"></script>
+<script src="../js/game-spy.js?v=59526fb2"></script>
+<script src="../js/game-bomb.js?v=85092a98"></script>
+<script src="../js/game-duel.js?v=0d3217bf"></script>
+<script src="../js/friends.js?v=b90f8fb2"></script>
+
+<!-- لوحة الفريق — تبدّل كم دالة باللعبة (شوف أول الملف) -->
+<script src="staff.js?v=8f2d3b98"></script>
+</body>
+</html>
