@@ -580,7 +580,17 @@ function duelLater(ms, fn){ duel.timers.push(setTimeout(fn, ms)); }
 
 /* تغيير شاشة داخل المبارزة بلا ما تنضاف للتاريخ — زر الرجوع من أي
    شاشة بالمبارزة يرجعك لشاشة البداية، مو لسؤال قديم. */
-function duelScreen(s){ state.screen = s; render(); }
+function duelScreen(s){
+  state.screen = s; render();
+  if(s !== 'duel-play') duelScrollBack();   // النهاية أو أي شاشة ثانية تبين من راسها
+}
+/* نزّلنا الصفحة بالكشف حتى تبين الأوقات (duelRevealIntoView): نرجع لفوق بالسؤال الجاي،
+   وبالنهاية، ولمن نطلع من اللعبة (حتى صفحة الفريق ترجع لوحتها من راسها) */
+function duelScrollBack(){
+  if(!duel.rvScrolled) return;
+  duel.rvScrolled = false;
+  window.scrollTo(0, 0);
+}
 
 function openDuel(){
   duel.error = '';
@@ -908,6 +918,7 @@ function duelDropChannel(){
 }
 
 function leaveDuel(){
+  duelScrollBack();
   duelSearchCancel();        // بحث عن لاعب شغّال: نوقفه ونطلع من الطابور
   duelClearTimers();
   /* طالع بقصد: نخبّر الباقين فوراً بدل ما ينتظرون مهلة الانقطاع */
@@ -1388,6 +1399,7 @@ function duelEndForMe(reason){
   duel.endReason = reason;
   if(state.screen !== 'duel-play' && state.screen !== 'duel-end') duelScreen('duel-play');
   else render();
+  duelScrollBack();          // «طلع/انقطع» يبين من راسه، مو نازل بنص الكشف
 }
 
 /* ---------------- مجرى الجولة ---------------- */
@@ -1509,8 +1521,7 @@ function duelShowQuestion(i){
   duel.myPts = 0;
   duel.qStartedAt = Date.now();
   if(state.screen !== 'duel-play') duelScreen('duel-play'); else render();
-  /* نزلنا بالكشف حتى تبين الأوقات (duelRevealIntoView): السؤال الجديد يبين من راسه */
-  if(duel.rvScrolled){ duel.rvScrolled = false; window.scrollTo(0, 0); }
+  duelScrollBack();          // نزلنا بالكشف: السؤال الجديد يبين من راسه
   duel.ticker = setInterval(duelTick, 100);
   duelLater(duelQMs(), ()=>{ if(duel.phase === 'question' && duel.myPick === null) duelPick(-1); });
   duelGuestWatchdog();

@@ -7351,6 +7351,16 @@ const CANNED_BANK = (() => {
         duelShowQuestion(1);
         out.next = { y: Math.round(scrollY), rv: duel.rvScrolled, phase: duel.phase };
         duelClearTimers();
+        /* وبعد آخر كشف (النهاية)، وإذا الباقين طلعوا، وإذا هو طلع (صفحة الفريق ترجع للوحتها): من الراس */
+        const downThen = async fn => {
+          guestReveal(10); await __t.sleep(1000);
+          const was = duel.rvScrolled && scrollY > 0;
+          fn(); duelClearTimers();
+          return { was, y: Math.round(scrollY), rv: duel.rvScrolled, screen: state.screen };
+        };
+        out.end = await downThen(() => { const u = state.user; state.user = null; duelShowEnd(); state.user = u; });
+        out.left = await downThen(() => duelEndForMe('اختبار'));
+        out.leave = await downThen(() => { leaveDuel(); goto('hub'); });
         guestReveal(2);
         await __t.sleep(700);
         out.small = { scrolled: duel.rvScrolled, y: Math.round(scrollY) };
@@ -7366,6 +7376,8 @@ const CANNED_BANK = (() => {
       if (!b.scrolled || !(b.y > 0) || !(b.listBottom <= b.vh + 2 || (b.optsTop >= 0 && b.optsTop <= 24)) || b.optsTop < -2)
         throw new Error('الكشف بـ١٠ لاعبين على ٣٧٥×٦٦٧ ما نزل لحد القائمة (أو غطّى الخيارات): ' + JSON.stringify(b));
       if (r.next.y !== 0 || r.next.rv || r.next.phase !== 'question') throw new Error('السؤال الجاي لازم يرجع لفوق: ' + JSON.stringify(r.next));
+      for (const [k, scr] of [['end', 'duel-end'], ['left', 'duel-play'], ['leave', 'hub']])
+        if (!r[k].was || r[k].y !== 0 || r[k].rv || r[k].screen !== scr) throw new Error('بعد الكشف النازل (' + k + ') لازم ترجع لفوق: ' + JSON.stringify(r[k]));
       if (r.small.scrolled || r.small.y !== 0) throw new Error('غرفة لاعبين ما لازم تتحرك: ' + JSON.stringify(r.small));
     } finally { await p.close(); }
   });
@@ -7803,6 +7815,7 @@ window.supabase = { createClient: function(){
       if (name === 'bank_topic_stats') return { data: [], error: null };
       if (name === 'tajammo_app_gate_get' || name === 'tajammo_app_gate_set') {
         if (window.__gateMissing) return { data: null, error: { code: 'PGRST202', message: 'Could not find the function public.' + name + ' in the schema cache' } };
+        if (name === 'tajammo_app_gate_get' && window.__gateDelay) await new Promise(r => setTimeout(r, window.__gateDelay));
         if (name === 'tajammo_app_gate_get') return { data: JSON.parse(JSON.stringify(window.__gateDb)), error: null };
         window.__gateDb[params.p_platform] = { force: params.p_force, min: params.p_min };
         return { data: { platform: params.p_platform, force: params.p_force, min: params.p_min, updated_at: '2026-12-17T00:00:00Z' }, error: null };
@@ -7902,6 +7915,45 @@ window.supabase = { createClient: function(){
       await p.waitForFunction(() => document.getElementById('u-msg').textContent.indexOf('force-update.sql') !== -1, null, { timeout: 3000 });
       const dis = await p.evaluate(() => [document.getElementById('u-save-android').disabled, document.getElementById('u-save-ios').disabled]);
       if (!dis[0] || !dis[1]) throw new Error('أزرار الحفظ لازم تنقفل إذا الدوال مو موجودة');
+    } finally { await p.close(); }
+  });
+
+  await step('لوحة الإدارة: «حفظ» مقفول لحد ما توصل الحالة (ما يطفّي إجبار مفعّل بالغلط)، ورقم يشبه رقم بناء (32) يطلب تأكيد زيادة', async () => {
+    const p = await mkAdminPage('admin');
+    const dialogs = [];
+    let answer = true;
+    p.on('dialog', d => { dialogs.push(d.message()); answer ? d.accept() : d.dismiss(); });
+    try {
+      await p.evaluate(() => { window.__gateDelay = 800; });
+      await p.click('#tab-btn-u');
+      const early = await p.evaluate(() => {
+        const out = { a: document.getElementById('u-save-android').disabled, i: document.getElementById('u-save-ios').disabled };
+        document.getElementById('u-save-ios').click();            // حتى لو انضغط (مقفول = ولا شي)
+        if (typeof saveGate === 'function') saveGate('ios');            // وحتى لو انطلب برمجياً
+        return out;
+      });
+      await p.waitForTimeout(150);
+      if (!early.a || !early.i || (await gateSetCalls(p)).length) throw new Error('قبل ما توصل الحالة: ' + JSON.stringify([early, await gateSetCalls(p)]));
+      await p.waitForFunction(() => document.getElementById('u-now-ios').textContent.indexOf('مفعّل') !== -1, null, { timeout: 3000 });
+      const after = await p.evaluate(() => ({ a: document.getElementById('u-save-android').disabled, i: document.getElementById('u-save-ios').disabled,
+        fi: document.getElementById('u-force-ios').checked, mi: document.getElementById('u-min-ios').value, db: window.__gateDb.ios }));
+      if (after.a || after.i || !after.fi || after.mi !== '3.4' || !after.db.force || after.db.min !== '3.4') throw new Error('بعد ما وصلت: ' + JSON.stringify(after));
+      /* رقم بناء: تأكيد زيادة؛ «إلغاء» ← ولا شي */
+      await p.check('#u-force-android');
+      await p.fill('#u-min-android', '32');
+      answer = false;
+      await p.click('#u-save-android');
+      await p.waitForTimeout(150);
+      if ((await gateSetCalls(p)).length || dialogs.length !== 1 || dialogs[0].indexOf('رقم بناء') === -1) throw new Error('رقم البناء: ' + JSON.stringify(dialogs));
+      /* وافق على الاثنين ← ينحفظ (التحذير العادي بعده يطلع) */
+      answer = true;
+      await p.click('#u-save-android');
+      await p.waitForFunction(() => document.getElementById('u-msg-android').textContent.indexOf('انحفظ') !== -1, null, { timeout: 3000 });
+      const c = await gateSetCalls(p);
+      if (dialogs.length !== 3 || dialogs[2].indexOf('Google Play') === -1 || JSON.stringify(c) !== JSON.stringify([{ p_platform: 'android', p_force: true, p_min: '32' }]))
+        throw new Error('بعد الموافقة: ' + JSON.stringify([dialogs, c]));
+      const hint = await p.textContent('#tab-u');
+      if (hint.indexOf('مو رقم البناء') === -1) throw new Error('الشرح ما يفرّق رقم النسخة عن رقم البناء');
     } finally { await p.close(); }
   });
 

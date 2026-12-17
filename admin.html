@@ -201,6 +201,7 @@
           <b>ولا تجبر على نسخة رفعت أقل نظام مدعوم</b> (هسه أندرويد ٧ / API 24، وiOS 15): الأجهزة الأقدم ما تكدر تنزّلها، فتنحبس للأبد.
           بلا نت أو إذا الفحص فشل، التطبيق ما يحجب أحد. النسخ ٣٫٣ و٣٫٤ ما بيها هذا الفحص، فما تتأثر.
           اللي يلعب هسه بنص لعبة (مبارزة مثلاً) يطلعله بعد ما يطلع منها.
+          «أقل نسخة» = <b>رقم النسخة اللي يبين بالمتجر</b> (مثل 3.5) — <b>مو رقم البناء</b> (AAB 31 أو بناء الآيفون 25): رقم بناء مثل 32 يحجب الكل، حتى أحدث نسخة.
         </div>
         <div class="msg" id="u-msg"></div>
       </div>
@@ -213,7 +214,7 @@
             <label for="u-min-android">أقل نسخة مسموحة</label>
             <input type="text" id="u-min-android" dir="ltr" inputmode="decimal" placeholder="3.5" autocomplete="off">
           </div></div>
-          <button class="btn btn-gold btn-sm" id="u-save-android" data-plat="android">حفظ</button>
+          <button class="btn btn-gold btn-sm" id="u-save-android" data-plat="android" disabled>حفظ</button>
           <div class="msg" id="u-msg-android"></div>
         </div>
         <div class="card" data-plat="ios">
@@ -224,7 +225,7 @@
             <label for="u-min-ios">أقل نسخة مسموحة</label>
             <input type="text" id="u-min-ios" dir="ltr" inputmode="decimal" placeholder="3.5" autocomplete="off">
           </div></div>
-          <button class="btn btn-gold btn-sm" id="u-save-ios" data-plat="ios">حفظ</button>
+          <button class="btn btn-gold btn-sm" id="u-save-ios" data-plat="ios" disabled>حفظ</button>
           <div class="msg" id="u-msg-ios"></div>
         </div>
       </div>
@@ -1126,7 +1127,8 @@ function gateRender(fill, only){
 
 async function loadGate(){
   say($('u-msg'), '', '');
-  Object.keys(GATE_PLATS).forEach(p => { $('u-now-' + p).textContent = '…'; say($('u-msg-' + p), '', ''); });
+  /* الحفظ مقفول لحد ما توصل الحالة: «حفظ» على خانات فاضية چان يطفّي إجبار مفعّل ويمسح رقمه */
+  Object.keys(GATE_PLATS).forEach(p => { $('u-now-' + p).textContent = '…'; say($('u-msg-' + p), '', ''); $('u-save-' + p).disabled = true; });
   const { data, error } = await sb.rpc('tajammo_app_gate_get');
   if(error){
     gateSaved = null;
@@ -1140,11 +1142,16 @@ async function loadGate(){
 
 async function saveGate(p){
   const plat = GATE_PLATS[p], msg = $('u-msg-' + p), btn = $('u-save-' + p);
-  if(!plat || role !== 'admin') return;
+  if(!plat || role !== 'admin' || !gateSaved) return;   // الحالة بعدها ما وصلت
   const force = $('u-force-' + p).checked;
   const min = gateNormVersion($('u-min-' + p).value);
   if(min && !GATE_VER_RE.test(min)) return say(msg, 'رقم النسخة لازم أرقام ونقاط بس، مثل 3.5 أو 3.5.1', 'err');
   if(force && !min) return say(msg, 'اكتب أقل نسخة مسموحة قبل ما تفعّل الإجبار', 'err');
+  /* «32» بلا نقطة (أو أول رقم ١٠ وفوق) يشبه رقم بناء (AAB/TestFlight)، مو رقم نسخة — يحجب الكل */
+  if(force && (min.indexOf('.') === -1 || +min.split('.')[0] >= 10) && !confirm(
+    '«' + min + '» يشبه رقم بناء (AAB أو TestFlight)، مو رقم نسخة مثل 3.5.\n\n' +
+    'إذا هو رقم بناء: كل اللاعبين على ' + plat.name + ' ينحجبون، حتى اللي عندهم أحدث نسخة.\n\n' +
+    'متأكد إنه رقم النسخة اللي تريده؟')) return;
   if(force && !confirm(
     'إجبار التحديث على ' + plat.name + ':\n\n' +
     'كل لاعب عنده نسخة أقدم من ' + min + ' راح ينحجب ويطلعله «لازم تحدّث التطبيق» لحد ما يحدّث.\n\n' +
