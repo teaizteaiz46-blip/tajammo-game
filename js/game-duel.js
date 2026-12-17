@@ -4,8 +4,10 @@
  * ويطلعله كود من ٤ أرقام يدزه لأصدقائه. اللعبة تبدي لحالها لمن تتعبى
  * الغرفة، أو صاحب الغرفة يبديها بنفسه إذا دخل لاعب واحد على الأقل.
  * الكل ياخذون نفس ٧ أسئلة، كل سؤال بـ٣ خيارات ووقته يختاره صاحب الغرفة
- * (٥ أو ١٠ أو ١٥ أو ٢٠ ثانية). الجواب الصح ياخذ ١٠٠ نقطة + لحد ٥٠ للسرعة
- * (حسب الوقت اللي بقى من وقت السؤال).
+ * (٥ أو ١٠ أو ١٥ أو ٢٠ ثانية). الجواب الصح ياخذ ١٠٠ نقطة + لحد ١٠٠ للسرعة
+ * (حسب الوقت اللي بقى من وقت السؤال) — بس إذا كل اللي بالجولة بهاي النسخة أو
+ * أحدث؛ ويّا نسخة قديمة (3.3/3.4) لحد ٥٠ مثل قبل (شوف «نقاط السرعة» تحت).
+ * وبالكشف يطلع وقت جواب كل لاعب جنب نقاطه («+١٤٢ (١٫٥ ث)»).
  *
  * الاتصال: Supabase Realtime (broadcast + presence) بالمفتاح العام نفسه.
  * اللعب نفسه ما ينحفظ — الرسائل تمر بين الأجهزة بس. بالنهاية، اللي عنده
@@ -44,14 +46,25 @@
  * ويطلق كل سؤال، ويجمع الأجوبة، ويحسب المجموع ويعلنه بالكشف — فكل
  * الأجهزة تشوف نفس الترتيب. كل لاعب يحسب نقاط جوابه بجهازه ويدزها (ممكن
  * يغش، بس هاي لعبة ونسة ويّا أصدقاء، مو مسابقة بجوائز). صاحب الغرفة
- * يحدّها بـ٠–١٥٠.
+ * يحدّها بـ٠ لـ(١٠٠ + زيادة السرعة بالجولة) = ٢٠٠، أو ١٥٠ ويّا نسخة قديمة.
  *
  * الانقطاع: الموبايل يقطع الاتصال لمن يطلع للواتساب أو يتبدّل النت. فاللي
  * يختفي ما نعدّه «طلع» إلا بعد مهلة، واللي يرجع يكمل. واللي يطلع بقصد
  * (رجوع، طلعة) يدز «bye» فالباقين يعرفون فوراً.
  *
  * الوقت: كل جهاز يحسب وقت السؤال (اللي اختاره صاحب الغرفة: ٥/١٠/١٥/٢٠) بساعته (Date.now). التأخير بين
- * الأجهزة أجزاء من الثانية، فما يفرق.
+ * الأجهزة أجزاء من الثانية، فما يفرق. ووقت جوابي (ms — من لمن طلعلي السؤال
+ * لحد ما ضغطت، بنفس الساعة اللي تنحسب بيها النقاط) يروح ويّا الجواب، وصاحب
+ * الغرفة يرجّعه بالكشف حتى الكل يشوف وقت كل لاعب.
+ *
+ * نقاط السرعة: الجواب الصح = ١٠٠ + زيادة لحد duel.bonus حسب الوقت اللي بقى.
+ * النسخ القديمة (3.3/3.4) زيادتها لحد ٥٠ وتحدّ نقاط السؤال بـ١٥٠ والمجموع
+ * بـ١٠٥٠ — وهي بنفس طابور العشوائي ويّانا (نفس DUEL_PROTO_VER، ما رفعناه حتى ما
+ * ينقسم الطابور). فالجهاز الجديد يعلن بوجوده sb = ١٠٠ («أعرف زيادة ١٠٠»)، وصاحب
+ * الغرفة الجديد يقرر زيادة كل جولة لحظة البداية (حتى «جولة ثانية» تنحسب من جديد):
+ * ١٠٠ بس إذا كل اللي بالجولة أعلنوها، وإلا ٥٠ — ويدزها برسالة البداية (bonus) وتبقى
+ * لآخر الجولة. الضيف ياخذها بس إذا ٥٠ أو ١٠٠ بالضبط؛ ماكو (صاحب غرفة قديم) أو
+ * غريبة = ٥٠، يعني الحساب القديم بالضبط. ضد الكمبيوتر: ١٠٠ دايماً.
  *
  * لاعب عشوائي («🎲 العب ويّا لاعب عشوائي» — أي أحد، حتى بلا حساب): يختار
  * وقت كل سؤال تحت الزر (٥/١٠/١٥/٢٠، الافتراضي ٢٠ — duel.randomSeconds، منفصل
@@ -119,12 +132,25 @@
  */
 
 const DUEL_Q_COUNT = 7;
+/* نقاط السرعة (شوف فوق): زيادة هاي النسخة، وزيادة النسخ القديمة، وأقصى نقاط
+   سؤال نقبلها بالعرض من أي أحد (١٠٠ + ١٠٠) */
+const DUEL_BONUS = 100;
+const DUEL_BONUS_OLD = 50;
+const DUEL_PTS_MAX = 100 + DUEL_BONUS;
 /* وقت كل سؤال: صاحب الغرفة يختار واحد من هذني، والضيف ياخذه من رسالة
    البداية (أي رقم غيرهن = الافتراضي) */
 const DUEL_TIME_CHOICES = [5, 10, 15, 20];
 const DUEL_DEFAULT_SECONDS = 20;
 const DUEL_GRACE_MS = 1500;        // نطي أجوبة اللاعبين فرصة توصل بعد ما يخلص وقت صاحب الغرفة
-const DUEL_REVEAL_MS = 2600;       // شكد يبقى الكشف قبل السؤال الجاي
+const DUEL_REVEAL_MS = 2600;       // شكد يبقى الكشف قبل السؤال الجاي (لحد ٤ لاعبين)
+/* غرفة أكبر = قائمة أوقات أطول بالكشف (لحد ١٠ حبوب): ربع ثانية زيادة لكل لاعب فوق ٤،
+   لحد ٤٫١ ثانية. صاحب الغرفة بس يقرر (الضيوف يمشون ويّا رسالة السؤال الجاي)، والنسخ
+   القديمة تتحمّلها: الضيف ينتظر السؤال الجاي بعد الكشف لحد وقت السؤال + ٩٫١ ثانية */
+const DUEL_REVEAL_PER_PLAYER_MS = 250;
+const DUEL_REVEAL_MAX_MS = 4100;
+function duelRevealMs(n){
+  return Math.min(DUEL_REVEAL_MAX_MS, DUEL_REVEAL_MS + DUEL_REVEAL_PER_PLAYER_MS * Math.max(0, (n | 0) - 4));
+}
 const DUEL_COUNTDOWN = 3;
 const DUEL_JOIN_TIMEOUT_MS = 6000; // إذا ما لكينا صاحب الغرفة خلال هالوقت = الكود غلط
 const DUEL_MIN_PLAYERS = 2;
@@ -138,7 +164,7 @@ const DUEL_HOST_GRACE_MS = 8000;
 const DUEL_HOST_AWAY_LOBBY_MS = 3 * 60 * 1000;
 /* الضيف: إذا صاحب الغرفة سكت أكثر من سؤال كامل + كشف (فاتتنا رسالة
    النهاية مثلاً) ننهيها له بدل ما يبقى ينتظر للأبد */
-function duelSilenceMs(){ return duelQMs() + DUEL_GRACE_MS + DUEL_REVEAL_MS + 5000; }
+function duelSilenceMs(){ return duelQMs() + DUEL_GRACE_MS + DUEL_REVEAL_MAX_MS + 5000; }
 /* مفتاح اللاعب بالـpresence: «guest-xxxx». أي شي غيره ينهمل — حتى
    ما يصير مفتاح مثل __proto__ بقوائمنا */
 const DUEL_KEY_RE = /^[a-z]{1,8}-[a-z0-9]{1,24}$/;
@@ -246,8 +272,10 @@ const duel = {
   countdownLeft: 0,
   myPick: null,        // رقم الخيار، أو -1 إذا خلص الوقت
   myPts: 0,
-  answers: {},         // عند صاحب الغرفة: {i: {key: {pick, pts}}}
-  last: null,          // آخر كشف: {i, picks: {key: {pick, pts}}}
+  bonus: DUEL_BONUS_OLD, // زيادة السرعة بالجولة الحالية: ١٠٠ أو ٥٠ (شوف «نقاط السرعة» فوق)
+  answers: {},         // عند صاحب الغرفة: {i: {key: {pick, pts, ms?}}}
+  last: null,          // آخر كشف: {i, picks: {key: {pick, pts, ms?}}} — ms بس إذا وصل (نسخة جديدة)
+  rvScrolled: false,   // نزّلنا الصفحة بالكشف حتى تبين الأوقات (نرجع لفوق بالسؤال الجاي)
   scores: {},          // key ← المجموع (من صاحب الغرفة)
   busy: false,
   error: '',
@@ -343,6 +371,9 @@ function duelPresenceMeta(role){
      جولة خلصت عندي وقرّرت بيها، ad = عندي إعلان هسه. n = تسلسل (الأحدث أكبر) */
   meta.n = ++duel.trackSeq;
   meta.adw = 1;
+  /* sb: أعرف زيادة سرعة لحد ١٠٠ — صاحب الغرفة يعطي ١٠٠ بس إذا الكل يعلنوها
+     (شوف «نقاط السرعة» فوق). النسخ القديمة تهمل الحقل */
+  meta.sb = DUEL_BONUS;
   if(duel.adRound) meta.endr = duel.adRound;
   if(duel.inAd) meta.ad = 1;
   return meta;
@@ -441,6 +472,37 @@ function duelValidSeconds(n){
 function duelClampSeconds(n){ return duelValidSeconds(n) || DUEL_DEFAULT_SECONDS; }
 /* وقت السؤال بالملي ثانية بالغرفة الحالية */
 function duelQMs(){ return duelClampSeconds(duel.qSeconds) * 1000; }
+
+/* ---- نقاط السرعة ووقت الجواب (شوف فوق) ---- */
+/* شكد مضى من لمن طلعلي السؤال (بساعة جهازي)، مقصوص ٠..وقت السؤال */
+function duelElapsedMs(){ return Math.max(0, Math.min(duelQMs(), Date.now() - duel.qStartedAt)); }
+/* نقاط جواب أخذ ms: الصح ١٠٠ + زيادة الجولة حسب الوقت اللي بقى، والغلط ٠ */
+function duelPtsFor(right, ms){
+  if(!right) return 0;
+  const q = duelQMs(), t = Math.max(0, Math.min(q, ms));
+  return 100 + Math.round(duel.bonus * (q - t) / q);
+}
+/* أقصى مجموع بهاي الجولة: ٧ × (١٠٠ + الزيادة) = ١٤٠٠، أو ١٠٥٠ ويّا نسخة قديمة */
+function duelRoundMax(){ return DUEL_Q_COUNT * (100 + duel.bonus); }
+/* الزيادة من رسالة البداية: ٥٠ أو ١٠٠ بالضبط، وغيرها (أو ماكو — صاحب غرفة قديم) = ٥٠ */
+function duelSafeBonus(v){ return (v === DUEL_BONUS || v === DUEL_BONUS_OLD) ? v : DUEL_BONUS_OLD; }
+/* وقت جواب جاي من برّا: رقم بس، مقصوص ٠..وقت السؤال — وإلا null (ما نعرضه) */
+function duelSafeMs(v){
+  return (typeof v === 'number' && isFinite(v)) ? Math.round(Math.max(0, Math.min(duelQMs(), v))) : null;
+}
+/* صاحب الغرفة، لحظة البداية: ١٠٠ بس إذا كل لاعب بهاي الجولة (غيري) يعلن sb بوجوده
+   هسه. واحد بنسخة قديمة، أو غايب لحظة عن الوجود = ٥٠ (الحساب القديم — ما يخرّب
+   شي). ضد الكمبيوتر ١٠٠ */
+function duelHostBonus(){
+  if(duel.bot) return DUEL_BONUS;
+  const present = new Map(duelOthers().map(o => [o.key, o]));
+  const all = duel.players.every(p => p.key === duel.myKey || (present.has(p.key) && present.get(p.key).sb));
+  return all ? DUEL_BONUS : DUEL_BONUS_OLD;
+}
+/* «١٫٥ ث» — ثواني بمرتبة عشرية وحدة، أرقام عربية وفاصلة «٫» */
+function duelSecsTenths(ms){
+  return duelNum((Math.round(ms / 100) / 10).toFixed(1)).replace('.', '٫') + ' ث';
+}
 /* «٥ ثواني»، «٢٠ ثانية» */
 function duelSecsText(n){ return duelNum(n) + (n <= 10 ? ' ثواني' : ' ثانية'); }
 
@@ -496,7 +558,8 @@ function duelSafeScores(obj){
   if(obj && typeof obj === 'object'){
     duel.players.forEach(p=>{
       const v = Number(obj[p.key]);
-      out[p.key] = isFinite(v) ? Math.max(0, Math.min(DUEL_Q_COUNT * 150, Math.round(v))) : 0;
+      /* الحد للعرض: أقصى شي ممكن بأي جولة (٧ × ٢٠٠) */
+      out[p.key] = isFinite(v) ? Math.max(0, Math.min(DUEL_Q_COUNT * DUEL_PTS_MAX, Math.round(v))) : 0;
     });
   }
   return out;
@@ -829,7 +892,8 @@ function duelOthers(){
     const meta = metas.reduce((b, m) => (m && typeof m === 'object' && (Number(m.n) || 0) > (Number(b.n) || 0)) ? m : b,
                               (metas[0] && typeof metas[0] === 'object') ? metas[0] : {});
     out.push({ key: k, role: meta.role, at: meta.at || 0, look: duelSafeLook(meta.look), acct: meta.acct === 1, sh: duelSafeSh(meta.sh),
-               ad: meta.ad === 1, adw: meta.adw === 1, endr: Number.isInteger(meta.endr) ? meta.endr : 0 });
+               ad: meta.ad === 1, adw: meta.adw === 1, endr: Number.isInteger(meta.endr) ? meta.endr : 0,
+               sb: meta.sb === DUEL_BONUS });
   });
   return out;
 }
@@ -865,6 +929,7 @@ function leaveDuel(){
   duel.againWait = false;
   duel.adRound = 0;          // أرقام الجولات تبدي من جديد بكل غرفة
   duel.endSentAt = {};
+  duel.bonus = DUEL_BONUS_OLD; // كل جولة تقرره من جديد (البداية)
   /* الرمز إله هاي الغرفة بس — الدخلة الجاية رمز جديد. النتيجة اللي تنتظر
      (duel.pending) عندها نسختها من الرمز والخريطة */
   duel.nonce = '';
@@ -1353,9 +1418,12 @@ function duelStartRound(){
   duel.players.forEach(p => { duel.scores[p.key] = 0; });
   /* ضد الكمبيوتر: شكد شاطر بهاي الجولة (كل جولة جديدة تنختار من جديد) */
   if(duel.bot) duel.botP = duelBotRollP();
+  /* زيادة السرعة لهاي الجولة حسب اللي بيها هسه (شوف «نقاط السرعة» فوق) — تبقى لآخرها */
+  duel.bonus = duelHostBonus();
   /* الأسئلة تروح أرقام بس — كل ضيف يقرا النص من بنكه */
   duelSend('start', { qs: duel.qs.map(q => ({ id: q.id, order: q.order })), section: duel.section,
-                      players: duel.players, capacity: duel.capacity, seconds: duel.qSeconds, gid: duel.gid });
+                      players: duel.players, capacity: duel.capacity, seconds: duel.qSeconds, gid: duel.gid,
+                      bonus: duel.bonus });
   duelBeginCountdown();
   duelLater(DUEL_COUNTDOWN * 1000, ()=> duelHostAsk(0));
 }
@@ -1401,6 +1469,8 @@ function duelOnStart(p){
   duel.roundMap = duelMapFrom(players);     // البصمات مثل ما دزها صاحب الغرفة — نفسها عند الكل
   duel.capacity = duelClampCapacity(p.capacity);
   duel.qSeconds = duelClampSeconds(p.seconds);
+  /* صاحب غرفة قديم ما يدز bonus = ٥٠ (حسابه هو) */
+  duel.bonus = duelSafeBonus(p.bonus);
   duel.gone = {};
   duel.scores = {};
   players.forEach(x => { duel.scores[x.key] = 0; });
@@ -1439,6 +1509,8 @@ function duelShowQuestion(i){
   duel.myPts = 0;
   duel.qStartedAt = Date.now();
   if(state.screen !== 'duel-play') duelScreen('duel-play'); else render();
+  /* نزلنا بالكشف حتى تبين الأوقات (duelRevealIntoView): السؤال الجديد يبين من راسه */
+  if(duel.rvScrolled){ duel.rvScrolled = false; window.scrollTo(0, 0); }
   duel.ticker = setInterval(duelTick, 100);
   duelLater(duelQMs(), ()=>{ if(duel.phase === 'question' && duel.myPick === null) duelPick(-1); });
   duelGuestWatchdog();
@@ -1458,28 +1530,38 @@ function duelPick(idx){
   const q = duel.qs[duel.i];
   /* سؤال ما وصلنا نصّه: ما نكدر نختار، بس لمن يخلص الوقت نكول «ما لحقت» */
   if(!q || (q.missing && idx !== -1)) return;
-  const left = Math.max(0, duelQMs() - (Date.now() - duel.qStartedAt));
+  /* وقت جوابي ونقاطه من نفس الساعة — فالأسرع دايماً ياخذ أكثر */
+  const ms = duelElapsedMs();
   duel.myPick = idx;
-  duel.myPts = (idx === q.c) ? 100 + Math.round(50 * left / duelQMs()) : 0;
+  duel.myPts = duelPtsFor(idx === q.c, ms);
   if(idx >= 0) playTick(idx === q.c ? 990 : 330);
   render();
   if(duel.role === 'host'){
-    duelHostRecord(duel.i, duel.myKey, idx, duel.myPts);
+    duelHostRecord(duel.i, duel.myKey, idx, duel.myPts, ms);
   } else {
-    duelSend('ans', { i: duel.i, from: duel.myKey, pick: idx, pts: duel.myPts });
+    /* ms بس إذا جاوبت (خلص الوقت = «ما جاوب»، بلا وقت). صاحب غرفة قديم يهمله */
+    const ans = { i: duel.i, from: duel.myKey, pick: idx, pts: duel.myPts };
+    if(idx >= 0) ans.ms = ms;
+    duelSend('ans', ans);
   }
 }
 
-function duelHostRecord(i, key, pick, pts){
+/* ms: وقت جواب اللاعب (من جهازه). يتخزن بس إذا جاوب ورقمه صالح — وإلا الكشف
+   ما يعرض وقت إله (نسخة قديمة ما تدزه) */
+function duelHostRecord(i, key, pick, pts, ms){
   if(!Number.isInteger(i) || i < 0 || i >= duel.qs.length) return;
   if(!duelPlayer(key) || duel.gone[key]) return;
   if(!Object.prototype.hasOwnProperty.call(duel.answers, i)) duel.answers[i] = {};
   if(Object.prototype.hasOwnProperty.call(duel.answers[i], key)) return;
   const p = parseInt(pick, 10);
-  duel.answers[i][key] = {
+  const a = {
     pick: (p >= 0 && p <= 2) ? p : -1,
-    pts: Math.max(0, Math.min(150, (pts | 0)))
+    /* أقصى شي ١٠٠ + زيادة هاي الجولة (٢٠٠، أو ١٥٠ ويّا نسخة قديمة) */
+    pts: Math.max(0, Math.min(100 + duel.bonus, (pts | 0)))
   };
+  const t = duelSafeMs(ms);
+  if(a.pick >= 0 && t !== null) a.ms = t;
+  duel.answers[i][key] = a;
   duelHostTryReveal(i, false);
   if(duel.phase === 'question' && duel.i === i){
     const n = document.getElementById('duel-answered');
@@ -1491,7 +1573,7 @@ function duelOnAnswer(p){
   if(duel.role !== 'host' || !p || p.round !== duel.round || typeof p.from !== 'string') return;
   /* بس جواب السؤال المطروح هسه — وهيج «i» دايماً رقم (مو '__proto__' مثلاً) */
   if(p.i !== duel.i || duel.phase !== 'question') return;
-  duelHostRecord(p.i, p.from, p.pick, p.pts);
+  duelHostRecord(p.i, p.from, p.pick, p.pts, p.ms);
 }
 
 function duelHostTryReveal(i, timedOut){
@@ -1505,7 +1587,7 @@ function duelHostTryReveal(i, timedOut){
   const payload = { i, picks, scores: duel.scores, gone: Object.keys(duel.gone) };
   duelSend('reveal', payload);
   duelShowReveal(payload);
-  duelLater(DUEL_REVEAL_MS, ()=>{
+  duelLater(duelRevealMs(active.length), ()=>{
     if(duel.phase === 'left') return;
     if(i + 1 < duel.qs.length) duelHostAsk(i + 1);
     else {
@@ -1537,12 +1619,34 @@ function duelShowReveal(p){
     const a = src[pl.key];
     if(!a) return;
     const k = parseInt(a.pick, 10);
-    picks[pl.key] = { pick: (k >= 0 && k <= 2) ? k : -1, pts: Math.max(0, Math.min(150, a.pts | 0)) };
+    /* نقاط السؤال لحد ٢٠٠ (أقصى زيادة)، والوقت بس إذا وصل من صاحب غرفة جديد —
+       ماكو = ما نعرض وقت لهذا اللاعب (ما نخمّنه من النقاط) */
+    const e = { pick: (k >= 0 && k <= 2) ? k : -1, pts: Math.max(0, Math.min(DUEL_PTS_MAX, a.pts | 0)) };
+    const t = duelSafeMs(a.ms);
+    if(e.pick >= 0 && t !== null) e.ms = t;
+    picks[pl.key] = e;
   });
   duel.last = { i: p.i, picks };
   duel.phase = 'reveal';
   if(state.screen !== 'duel-play') duelScreen('duel-play'); else render();
+  duelRevealIntoView();
   duelGuestWatchdog();
+}
+
+/* الكشف بموبايل صغير وغرفة كبيرة: قائمة الأوقات ممكن تطلع تحت الشاشة. ننزّل الصفحة
+   بقدر ما تبين — بس لحد ما يوصل راس الخيارات لفوق (الجواب الصح يبقى بيّن) — وبالسؤال
+   الجاي نرجع لفوق (duelShowQuestion). الغرفة الصغيرة تكفيها الشاشة، فما يتحرك شي */
+function duelRevealIntoView(){
+  duel.rvScrolled = false;
+  if(state.screen !== 'duel-play') return;
+  const list = document.querySelector('.duel-rv'), opts = document.querySelector('.duel-opts');
+  if(!list || !opts) return;
+  const vh = window.innerHeight || document.documentElement.clientHeight;
+  const dy = Math.min(list.getBoundingClientRect().bottom + 12 - vh, opts.getBoundingClientRect().top - 8);
+  if(dy > 1){
+    duel.rvScrolled = true;
+    try{ window.scrollBy({ top: dy, behavior: 'smooth' }); }catch(e){ window.scrollBy(0, dy); }
+  }
 }
 
 function duelOnEnd(p){
@@ -1575,7 +1679,9 @@ function duelShowEnd(){
 /* ============================ السكور والصداقة بالنهاية ============================
  *
  * كل لاعب يحفظ سكوره هو بس (من جهازه وبحسابه) — صاحب الغرفة ما يحفظ عن
- * أحد. السيرفر يقبله مرة وحدة لكل جولة ولكل حساب، ويحدّه (٠–١٠٥٠، المركز
+ * أحد. السيرفر يقبله مرة وحدة لكل جولة ولكل حساب، ويحدّه (٠–١٤٠٠ = ٧ × ٢٠٠ —
+ * لازم record-duel-cap.sql ينطبق قبل ما يندمج هذا الكود بـmain أو duel، لأن الويب
+ * وصفحة الفريق ينشرون بالدمج نفسه ويلعبون بزيادة ١٠٠؛ قبله جان ١٠٥٠، المركز
  * ضمن عدد اللاعبين). إحصائيات بس: عدد الألعاب، المجموع، ومبارزات/فوز/أعلى
  * سكور — بلا كوينز. ويّا السكور يروح رمزي وخريطة البصمات (شوف «إثبات
  * المكان» فوق): رمز ما يطابق بصمة مكاني = BAD_PROOF، ومكاني محفوظ لحساب
@@ -1631,7 +1737,8 @@ function duelMyResult(){
   /* خريطة قائمة البداية؛ وإذا ماكو (ما مرّينا بالبداية) من قائمة اللاعبين — نفس الناس */
   const map = Object.assign({}, (duel.roundMap && Object.keys(duel.roundMap).length) ? duel.roundMap : duelMapFrom(duel.players));
   const players = Object.keys(map).length;
-  const score = Math.max(0, Math.min(DUEL_Q_COUNT * 150, Math.round(Number(duel.scores[me.key]) || 0)));
+  /* أقصى شي ممكن بهاي الجولة (١٤٠٠، أو ١٠٥٠ ويّا نسخة قديمة) */
+  const score = Math.max(0, Math.min(duelRoundMax(), Math.round(Number(duel.scores[me.key]) || 0)));
   const proof = !!duel.nonce && !!duel.sh && map[String(me.slot)] === duel.sh
     && players >= DUEL_MIN_PLAYERS && players <= DUEL_MAX_PLAYERS;
   return { gid: duel.gid, slot: me.slot, score, place: Math.max(1, Math.min(place, players)), players,
@@ -2351,8 +2458,9 @@ function duelBotDelayMs(qMs, r){
   return Math.min(qMs - DUEL_BOT_EDGE_MS, Math.max(DUEL_BOT_MIN_MS, ms));
 }
 
-/* الكمبيوتر يجاوب بعد وقت عشوائي، صح باحتمال هاي الجولة، ونقاطه بنفس
-   حساب اللاعب (١٠٠ + لحد ٥٠ حسب الوقت اللي بقى) */
+/* الكمبيوتر يجاوب بعد وقت عشوائي، صح باحتمال هاي الجولة، ونقاطه ووقته بنفس
+   حساب اللاعب (١٠٠ + لحد ١٠٠ حسب الوقت اللي بقى — ضد الكمبيوتر الزيادة ١٠٠ دايماً).
+   وقته = اللي مضى لمن جاوب (تأخيره المخطط)، فيطلع بالكشف مثل أي لاعب */
 function duelBotPlan(i){
   const qMs = duelQMs();
   duelLater(duelMsOf('__duelBotMs', duelBotDelayMs(qMs, Math.random())), () => {
@@ -2362,8 +2470,8 @@ function duelBotPlan(i){
     const right = Math.random() < duel.botP;
     const wrong = [0, 1, 2].filter(k => k !== q.c);
     const pick = right ? q.c : wrong[Math.floor(Math.random() * wrong.length)];
-    const left = Math.max(0, qMs - (Date.now() - duel.qStartedAt));
-    duelHostRecord(i, DUEL_BOT_KEY, pick, right ? 100 + Math.round(50 * left / qMs) : 0);
+    const ms = duelElapsedMs();
+    duelHostRecord(i, DUEL_BOT_KEY, pick, duelPtsFor(right, ms), ms);
   });
 }
 
@@ -2617,6 +2725,36 @@ function duelRankStrip(){
     </div>`; }).join('')}</div>`;
 }
 
+/* بالكشف: نقاط ووقت كل لاعب بهذا السؤال — اللي جاوب صح أول (الأسرع قبل)، بعدها
+   الغلط، وآخر شي اللي ما جاوب. الوقت بس إذا وصل (ms) — لاعب أو صاحب غرفة بنسخة
+   قديمة ما يدزه، فما يطلع إله وقت (ما نخمّنه من النقاط). حبوب صغيرة تلف لسطر
+   ثاني، فحتى ١٠ لاعبين يبينون بشاشة موبايل صغير بلا تمرير بالعرض.
+   ترتيب الصح بالنقاط (الأكثر أول): بنفس الجولة الكل بنفس الزيادة والنقاط من نفس
+   ساعة الوقت، فالنقاط الأكثر = الأسرع — حتى للي ماكو عنده ms (نسخة قديمة). وبعدها
+   بالوقت، وبعدها برقم اللاعب */
+function duelRevealListHtml(picks){
+  const rank = a => a.pick < 0 ? 2 : a.pts > 0 ? 0 : 1;
+  const msOf = a => typeof a.ms === 'number' ? a.ms : Infinity;
+  const rows = duel.players.filter(p => picks[p.key]).map(p => ({ p, a: picks[p.key] }));
+  rows.sort((x, y) => (rank(x.a) - rank(y.a)) ||
+    (rank(x.a) === 0 ? y.a.pts - x.a.pts : 0) ||
+    (msOf(x.a) - msOf(y.a)) || (x.p.slot - y.p.slot));
+  if(!rows.length) return '';
+  return `<div class="duel-rv" role="list">${rows.map(({ p, a }) => {
+    const me = p.key === duel.myKey;
+    /* الوقت بين قوسين وبلون أهدأ: «+١٤٢ (١٫٥ ث)». مو «·» — بخط Tajawal الصفر «٠»
+       نقطة، فـ«+٢٠٠ · ٠٫٥» چانت تنقرا صف نقاط */
+    const secs = typeof a.ms === 'number'
+      ? `<span class="duel-rv-t"> (${duelSecsTenths(a.ms)})</span>` : '';
+    const res = a.pick < 0 ? (me ? 'ما لحقت' : 'ما جاوب')
+      : a.pts > 0 ? '+' + duelNum(a.pts) + secs
+      : '✗' + secs;
+    const cls = a.pick < 0 ? 'none' : a.pts > 0 ? 'ok' : 'bad';
+    return `<span class="duel-rv-item ${cls}${me ? ' me' : ''}" role="listitem">${duelPFace(p, 20)}
+      <span class="duel-rv-name">${duelLabel(p)}</span><b class="duel-rv-res">${res}</b></span>`;
+  }).join('')}</div>`;
+}
+
 /* صاحب الغرفة: كم واحد من الموجودين جاوب على السؤال الحالي */
 function duelAnsweredText(){
   const a = duel.answers[duel.i] || {};
@@ -2695,7 +2833,9 @@ function renderDuelPlay(){
     const m = picks[duel.myKey] || { pick: -1, pts: 0 };
     const correct = duel.players.filter(p => picks[p.key] && picks[p.key].pts > 0).length;
     const mine = m.pick === -1 ? 'ما لحقت ⏱️' : m.pts > 0 ? `صح ✓ +${duelNum(m.pts)}` : 'غلط ✗';
-    status = `<div class="duel-status">${mine} · جاوبوا صح ${duelNum(correct)} من ${duelNum(Object.keys(picks).length)}</div>`;
+    /* « — » مو « · »: «+٢٠٠ · » چانت تنقرا «+٢٠٠٠» (الصفر نقطة بالخط) */
+    status = `<div class="duel-status">${mine} — جاوبوا صح ${duelNum(correct)} من ${duelNum(Object.keys(picks).length)}</div>
+      ${duelRevealListHtml(picks)}`;
   } else if(myPick !== null){
     status = `<div class="duel-status">${myPick === -1 ? 'خلص الوقت ⏱️' : 'تم ✓'} — ${duel.bot ? 'ننتظر الكمبيوتر' : 'ننتظر الباقين'}...
       ${duel.role === 'host' && !duel.bot ? `<br><small id="duel-answered">${duelAnsweredText()}</small>` : ''}</div>`;

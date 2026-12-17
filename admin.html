@@ -137,6 +137,13 @@
   .fb-note{margin-top:10px; padding:9px 12px; border-radius:10px; background:rgba(212,175,95,.10);
     border:1px solid var(--gold-dim); color:var(--ivory); font-size:14px; line-height:1.7; white-space:pre-wrap;}
   .fb-btns{display:flex; gap:8px; flex-wrap:wrap; margin-top:12px;}
+  /* تبويب إجبار التحديث */
+  .gate-grid{display:grid; grid-template-columns:1fr 1fr; gap:16px; align-items:start;}
+  @media (max-width:720px){ .gate-grid{grid-template-columns:1fr;} }
+  .gate-grid .stat{margin-bottom:12px;}
+  .gate-check{display:flex; align-items:center; gap:8px; color:var(--ivory); font-size:14.5px; margin:0 0 12px; cursor:pointer;}
+  .gate-check input{width:18px; height:18px; accent-color:var(--gold);}
+  .gate-on{color:#ffb2b2; font-weight:700;}
 </style>
 </head>
 <body>
@@ -176,6 +183,51 @@
       <button data-t="e">تصفح وتعديل</button>
       <button data-t="x">📥 رفع ملف إكسل</button>
       <button data-t="f" id="tab-btn-f">ملاحظات اللاعبين <span class="badge hidden" id="f-badge"></span></button>
+      <button data-t="u" id="tab-btn-u" class="hidden">⬆️ إجبار التحديث</button>
+    </div>
+
+    <!-- ══════════ تبويب إجبار التحديث (المشرف بس) ══════════
+         جدول tajammo_app_gate: لكل منصة «إجبار» + «أقل نسخة مسموحة». التطبيق (النسخة
+         اللي بيها هذا الفحص وطالع) يقرا الحالة لمن ينفتح ولمن يرجعله اللاعب، وإذا
+         مفعّل ونسخته أقدم يطلعله «لازم تحدّث التطبيق» وزر المتجر. الكتابة بدالة
+         tajammo_app_gate_set — تفحص is_app_admin بقاعدة البيانات نفسها. -->
+    <div class="hidden" id="tab-u">
+      <div class="card">
+        <h2>إجبار التحديث</h2>
+        <div class="hint" style="margin:-6px 0 0;">
+          إذا فعّلته لمنصة، كل لاعب عنده نسخة <b>أقدم</b> من «أقل نسخة مسموحة» يطلعله «لازم تحدّث التطبيق» وما يكدر يلعب لحد ما يحدّث.
+          <b>فعّله بس بعد ما تكون النسخة الجديدة منشورة فعلاً بمتجر هاي المنصة</b>، وخلّي أقل نسخة = المنشورة أو أقدم — وإلا اللاعبين ينحبسون بلا تحديث.
+          بكوكل لازم يكون الإصدار <b>١٠٠٪</b> (مو تدريجي)، والأحسن تنتظر يوم حتى يوصل للكل.
+          <b>ولا تجبر على نسخة رفعت أقل نظام مدعوم</b> (هسه أندرويد ٧ / API 24، وiOS 15): الأجهزة الأقدم ما تكدر تنزّلها، فتنحبس للأبد.
+          بلا نت أو إذا الفحص فشل، التطبيق ما يحجب أحد. النسخ ٣٫٣ و٣٫٤ ما بيها هذا الفحص، فما تتأثر.
+          اللي يلعب هسه بنص لعبة (مبارزة مثلاً) يطلعله بعد ما يطلع منها.
+        </div>
+        <div class="msg" id="u-msg"></div>
+      </div>
+      <div class="gate-grid">
+        <div class="card" data-plat="android">
+          <h2>أندرويد <span class="tiny">· Google Play</span></h2>
+          <div class="stat"><span>المحفوظ هسه</span><span id="u-now-android">…</span></div>
+          <label class="gate-check"><input type="checkbox" id="u-force-android"> إجبار التحديث</label>
+          <div class="row"><div>
+            <label for="u-min-android">أقل نسخة مسموحة</label>
+            <input type="text" id="u-min-android" dir="ltr" inputmode="decimal" placeholder="3.5" autocomplete="off">
+          </div></div>
+          <button class="btn btn-gold btn-sm" id="u-save-android" data-plat="android">حفظ</button>
+          <div class="msg" id="u-msg-android"></div>
+        </div>
+        <div class="card" data-plat="ios">
+          <h2>آيفون <span class="tiny">· App Store</span></h2>
+          <div class="stat"><span>المحفوظ هسه</span><span id="u-now-ios">…</span></div>
+          <label class="gate-check"><input type="checkbox" id="u-force-ios"> إجبار التحديث</label>
+          <div class="row"><div>
+            <label for="u-min-ios">أقل نسخة مسموحة</label>
+            <input type="text" id="u-min-ios" dir="ltr" inputmode="decimal" placeholder="3.5" autocomplete="off">
+          </div></div>
+          <button class="btn btn-gold btn-sm" id="u-save-ios" data-plat="ios">حفظ</button>
+          <div class="msg" id="u-msg-ios"></div>
+        </div>
+      </div>
     </div>
 
     <!-- ══════════ تبويب رفع ملف إكسل ══════════
@@ -555,6 +607,8 @@ async function enter(session){
   // ملاحظات اللاعبين بيها بيانات أجهزة وحسابات — للمشرف بس
   $('tab-btn-f').classList.toggle('hidden', role !== 'admin');
   $('x-editors-card').classList.toggle('hidden', role !== 'admin');
+  // إجبار التحديث يحبس لاعبين — للمشرف بس (والدالة نفسها ترفض غيره)
+  $('tab-btn-u').classList.toggle('hidden', role !== 'admin');
   await loadSections();
   await loadTopics();
   if(role === 'admin'){ loadFeedbackBadge(); loadEditors(); }
@@ -1017,10 +1071,101 @@ $('tabs').addEventListener('click', e=>{
   $('tab-e').classList.toggle('hidden', b.dataset.t !== 'e');
   $('tab-f').classList.toggle('hidden', b.dataset.t !== 'f');
   $('tab-x').classList.toggle('hidden', b.dataset.t !== 'x');
+  $('tab-u').classList.toggle('hidden', b.dataset.t !== 'u' || role !== 'admin');
   if(b.dataset.t === 's') fillSongTopics();
   if(b.dataset.t === 'e') fillEditTopics();
   if(b.dataset.t === 'f') loadFeedback();
+  if(b.dataset.t === 'u' && role === 'admin') loadGate();
 });
+
+/* ═════════ إجبار التحديث (المشرف بس) ═════════
+   tajammo_app_gate_get يرجّع {android:{force,min}, ios:{force,min}}، و
+   tajammo_app_gate_set(p_platform, p_force, p_min) يحفظ منصة وحدة (يفحص
+   is_app_admin، ويرفض الإجبار بلا رقم نسخة صحيح). إذا الدوال بعدها ما انطبقت
+   (force-update.sql) نكول هالشي بوضوح بدل ما تطيح الصفحة. */
+const GATE_PLATS = { android: { name: 'أندرويد', store: 'Google Play' }, ios: { name: 'آيفون', store: 'App Store' } };
+/* نفس القاعدة بالتطبيق (main.js ← appVersionParts) وبقاعدة البيانات (force-update.sql):
+   لحد ٣ أقسام، وكل قسم ١–٦ أرقام. رقم أطول يتحفظ «مفعّل» بس التطبيق ما يفهمه = ما يحجب */
+const GATE_VER_RE = /^[0-9]{1,6}(\.[0-9]{1,6}){0,2}$/;
+const GATE_NO_RPC = 'دوال «إجبار التحديث» بعدها مو موجودة بقاعدة البيانات — لازم ينطبق ملف force-update.sql أول. لحد ذاك ماكو شي يتفعّل، والتطبيق ما يحجب أحد.';
+let gateSaved = null;
+
+function gateNoRpc(error){
+  return !!error && (error.code === 'PGRST202' || error.code === '42883' ||
+    /could not find the function|does not exist|schema cache/i.test(error.message || ''));
+}
+function gateErrText(error){
+  const m = (error && error.message) || '';
+  if(/NOT_ADMIN/.test(m)) return 'هذا الحساب مو مشرف';
+  if(/MIN_REQUIRED/.test(m)) return 'الإجبار يحتاج أقل نسخة مسموحة';
+  if(/BAD_VERSION/.test(m)) return 'رقم النسخة لازم أرقام ونقاط بس، مثل 3.5';
+  if(/BAD_PLATFORM|BAD_INPUT/.test(m)) return 'طلب غلط';
+  return m || 'خطأ غير معروف';
+}
+/* «٣٫٥» أو «3,5» ← «3.5» */
+function gateNormVersion(s){
+  return String(s == null ? '' : s).trim()
+    .replace(/[٠-٩]/g, d => '٠١٢٣٤٥٦٧٨٩'.indexOf(d)).replace(/[٫,،]/g, '.');
+}
+
+/* fill: نرجّع الخانات للمحفوظ. only: بس هاي المنصة — حفظ منصة ما يمسح تعديل ما انحفظ
+   بالثانية (مثلاً علّمت آيفون وكتبت رقمه، وحفظت أندرويد قبله) */
+function gateRender(fill, only){
+  Object.keys(GATE_PLATS).forEach(p=>{
+    const g = gateSaved && gateSaved[p];
+    $('u-now-' + p).innerHTML = !gateSaved ? '—'
+      : (g && g.force) ? '<span class="gate-on">مفعّل</span> — الأقدم من <b dir="ltr">' + esc(g.min) + '</b> محجوبة'
+      : 'مطفّي' + (g && g.min ? ' <span class="tiny">(آخر رقم: <span dir="ltr">' + esc(g.min) + '</span>)</span>' : '');
+    if(fill && (!only || only === p)){
+      $('u-force-' + p).checked = !!(g && g.force);
+      $('u-min-' + p).value = (g && g.min) || '';
+    }
+    $('u-save-' + p).disabled = !gateSaved;
+  });
+}
+
+async function loadGate(){
+  say($('u-msg'), '', '');
+  Object.keys(GATE_PLATS).forEach(p => { $('u-now-' + p).textContent = '…'; say($('u-msg-' + p), '', ''); });
+  const { data, error } = await sb.rpc('tajammo_app_gate_get');
+  if(error){
+    gateSaved = null;
+    gateRender(false);
+    say($('u-msg'), gateNoRpc(error) ? GATE_NO_RPC : 'تعذّر تحميل الحالة: ' + error.message, 'err');
+    return;
+  }
+  gateSaved = (data && typeof data === 'object') ? data : {};
+  gateRender(true);
+}
+
+async function saveGate(p){
+  const plat = GATE_PLATS[p], msg = $('u-msg-' + p), btn = $('u-save-' + p);
+  if(!plat || role !== 'admin') return;
+  const force = $('u-force-' + p).checked;
+  const min = gateNormVersion($('u-min-' + p).value);
+  if(min && !GATE_VER_RE.test(min)) return say(msg, 'رقم النسخة لازم أرقام ونقاط بس، مثل 3.5 أو 3.5.1', 'err');
+  if(force && !min) return say(msg, 'اكتب أقل نسخة مسموحة قبل ما تفعّل الإجبار', 'err');
+  if(force && !confirm(
+    'إجبار التحديث على ' + plat.name + ':\n\n' +
+    'كل لاعب عنده نسخة أقدم من ' + min + ' راح ينحجب ويطلعله «لازم تحدّث التطبيق» لحد ما يحدّث.\n\n' +
+    'تأكد إن النسخة ' + min + ' (أو أحدث) منشورة فعلاً هسه على ' + plat.store + ' — وإلا اللاعبين ينحبسون بلا تحديث.\n' +
+    (p === 'android' ? 'بكوكل: الإصدار لازم ١٠٠٪ (مو تدريجي)، والأحسن بعد يوم من النشر.\n' : '') +
+    'وتأكد إن هاي النسخة ما رفعت أقل نظام مدعوم (' + (p === 'android' ? 'أندرويد ٧ / API 24' : 'iOS 15') +
+    ') — وإلا الأجهزة الأقدم تنحبس للأبد.\n\n' +
+    'تكمل؟')) return;
+  btn.disabled = true;
+  say(msg, 'جاري الحفظ…', 'warn');
+  const { data, error } = await sb.rpc('tajammo_app_gate_set', { p_platform: p, p_force: force, p_min: min || null });
+  btn.disabled = false;
+  if(error) return say(msg, gateNoRpc(error) ? GATE_NO_RPC : 'ما انحفظ: ' + gateErrText(error), 'err');
+  gateSaved = gateSaved || {};
+  gateSaved[p] = { force: !!(data && data.force), min: (data && data.min) || null };
+  gateRender(true, p);
+  say(msg, gateSaved[p].force
+    ? '✓ انحفظ — ' + plat.name + ': النسخ الأقدم من ' + gateSaved[p].min + ' يطلعلها «لازم تحدّث» (لمن ينفتح التطبيق أو يرجعله اللاعب)'
+    : '✓ انحفظ — الإجبار مطفّي على ' + plat.name, 'ok');
+}
+Object.keys(GATE_PLATS).forEach(p => $('u-save-' + p).addEventListener('click', ()=> saveGate(p)));
 
 /* ═════════ تبويب ملاحظات اللاعبين ═════════
    جدول question_feedback — يقراه ويعدّله المشرف بس (سياسات الجدول). */

@@ -1527,7 +1527,7 @@ const CANNED_BANK = (() => {
     if (r.players[1].look.a) throw new Error('شكل غريب عدّى بقائمة اللاعبين');
     if (r.eleven !== 10) throw new Error('القائمة لازم ما تعدّي ١٠: ' + r.eleven);
     if ('photo' in r.mine || JSON.stringify(r.mine).indexOf('اسم سري') !== -1) throw new Error('شكلي بيه صورة حساب أو اسم');
-    if (r.scores['host-a'] !== 1050 || r.scores['guest-c'] !== 0 || 'nobody' in r.scores) throw new Error('النقاط ما انحدّت: ' + JSON.stringify(r.scores));
+    if (r.scores['host-a'] !== 1400 || r.scores['guest-c'] !== 0 || 'nobody' in r.scores) throw new Error('النقاط ما انحدّت: ' + JSON.stringify(r.scores));
     for (const html of [r.strip, r.list, r.lobby]) {
       if (html.indexOf('اسم سري') !== -1 || html.indexOf('<img') !== -1) throw new Error('بيه اسم أو صورة حساب');
       for (const want of ['🦅', '🦁', 'أنت', 'لاعب ١'])
@@ -1595,9 +1595,9 @@ const CANNED_BANK = (() => {
     const r = await page.evaluate(() => {
       const saved = { role: duel.role, phase: duel.phase, qs: duel.qs, i: duel.i, qSeconds: duel.qSeconds, seconds: duel.seconds,
                       qStartedAt: duel.qStartedAt, myPick: duel.myPick, myPts: duel.myPts, players: duel.players,
-                      myKey: duel.myKey, scores: duel.scores, gone: duel.gone };
+                      myKey: duel.myKey, scores: duel.scores, gone: duel.gone, bonus: duel.bonus };
       try {
-        duel.role = null; duel.myKey = 'me-1'; duel.players = [{ key: 'me-1', slot: 1, look: null }]; duel.scores = {}; duel.gone = {};
+        duel.role = null; duel.bonus = DUEL_BONUS; duel.myKey = 'me-1'; duel.players = [{ key: 'me-1', slot: 1, look: null }]; duel.scores = {}; duel.gone = {};
         duel.qs = [{ id: 1, t: 'س', o: ['أ', 'ب', 'ج'], c: 1, topic: '' }]; duel.i = 0;
         duel.qSeconds = 5; duel.seconds = 20;          // وقت الغرفة ٥، واختيار الجهاز نفسه ٢٠
         duel.phase = 'question'; duel.myPick = null; duel.myPts = 0; duel.qStartedAt = Date.now() - 2500;
@@ -1614,7 +1614,7 @@ const CANNED_BANK = (() => {
     });
     for (const [k, v] of [['بالرسم', r.atRender], ['بالعداد', r.atTick]])
       if (v.secs !== '٣' || v.w < 45 || v.w > 55) throw new Error('الوقت ' + k + ' مو على ٥ ثواني: ' + JSON.stringify(v));
-    if (r.pts < 123 || r.pts > 127) throw new Error('نقاط السرعة مو على وقت الغرفة (متوقع ~١٢٥): ' + r.pts);
+    if (r.pts < 147 || r.pts > 153) throw new Error('نقاط السرعة مو على وقت الغرفة (متوقع ~١٥٠): ' + r.pts);
     if (!(r.silence20 > r.need20)) throw new Error('مهلة سكوت صاحب الغرفة أقصر من سؤال ٢٠ ثانية: ' + r.silence20);
   });
 
@@ -1746,6 +1746,8 @@ const CANNED_BANK = (() => {
       const sent = JSON.parse(await host.evaluate(() => window.__startSent || 'null'));
       if (!sent || !Array.isArray(sent.qs) || sent.qs.length !== 7) throw new Error('رسالة البداية ما بيها ٧ أسئلة');
       if (sent.qs.some(q => Object.keys(q).sort().join() !== 'id,order')) throw new Error('البداية بيها نص مو أرقام: ' + JSON.stringify(sent.qs[0]));
+      // كل اللي بالغرفة نسخة جديدة: زيادة السرعة ١٠٠ ووصلت للضيف
+      if (sent.bonus !== 100 || await g1.evaluate(() => duel.bonus) !== 100) throw new Error('زيادة السرعة بغرفة كلها جديدة لازم ١٠٠: ' + sent.bonus);
       // الوقت اللي اختاره صاحب الغرفة (٥) وصل للضيف
       const g1Secs = await g1.evaluate(() => ({ q: duel.qSeconds, ms: duelQMs(), own: duel.seconds }));
       if (sent.seconds !== 5 || g1Secs.q !== 5 || g1Secs.ms !== 5000) throw new Error('وقت السؤال ما وصل للضيف: ' + sent.seconds + ' / ' + JSON.stringify(g1Secs));
@@ -6338,9 +6340,9 @@ const CANNED_BANK = (() => {
                       count: txt(document.querySelector('#app .panel')) };
         const recs = [];
         const origRec = duelHostRecord;
-        window.duelHostRecord = (i, key, pick, pts) => {
-          if (key === 'bot-1') { const q = duel.qs[i]; recs.push({ i, ok: !!q && pick === q.c, pick, pts, round: duel.round }); }
-          return origRec(i, key, pick, pts);
+        window.duelHostRecord = (i, key, pick, pts, ms) => {
+          if (key === 'bot-1') { const q = duel.qs[i]; recs.push({ i, ok: !!q && pick === q.c, pick, pts, ms, round: duel.round, bonus: duel.bonus, qms: duelQMs() }); }
+          return origRec(i, key, pick, pts, ms);
         };
         const auto = setInterval(() => { if (duel.phase === 'question' && duel.myPick === null) duelPick(duel.qs[duel.i].c); }, 60);
         try {
@@ -6348,7 +6350,8 @@ const CANNED_BANK = (() => {
           out.q = { strip: txt(document.querySelector('.duel-rank')), botFace: !!document.querySelector('.duel-rank .duel-bot-face') };
           await until(() => duel.phase === 'reveal', 5000, 'الكشف');
           out.reveal = { pickers: [...document.querySelectorAll('.duel-picker')].map(x => x.getAttribute('title')),
-                         status: txt(document.querySelector('.duel-status')) };
+                         status: txt(document.querySelector('.duel-status')),
+                         rv: [...document.querySelectorAll('.duel-rv-item')].map(x => txt(x)) };
           await until(() => state.screen === 'duel-end', 45000, 'نهاية الجولة');
           const rows = () => [...document.querySelectorAll('.duel-ranklist .duel-rankrow')].map(rw => txt(rw.querySelector('.duel-rankname > span')));
           out.end = { rows: rows(), botFace: !!document.querySelector('.duel-ranklist .duel-bot-face'),
@@ -6444,8 +6447,14 @@ const CANNED_BANK = (() => {
       if (e.user.g !== 2 || e.user.gp !== 3) throw new Error('إحصائيات الحساب تغيّرت: ' + JSON.stringify(e.user));
       if (e.leaksName) throw new Error('اسم الحساب طلع');
       if (e.qn !== 7 || e.recs.length !== 7 || new Set(e.recs.map(x => x.i)).size !== 7) throw new Error('الكمبيوتر لازم يجاوب كل سؤال مرة: ' + JSON.stringify(e.recs));
-      if (e.recs.some(x => x.ok ? !(x.pts >= 100 && x.pts <= 150) : x.pts !== 0) || e.recs.some(x => !(x.pick >= 0 && x.pick <= 2)))
+      /* الكمبيوتر دايماً بزيادة السرعة الجديدة (١٠٠): صح = ١٠٠ + ١٠٠ × الوقت الباقي، ووقته (ms) من خطته */
+      if (e.recs.some(x => x.bonus !== 100)) throw new Error('لعبة الكمبيوتر لازم بزيادة ١٠٠: ' + JSON.stringify(e.recs));
+      if (e.recs.some(x => x.ok ? !(x.pts >= 100 && x.pts <= 200) : x.pts !== 0) || e.recs.some(x => !(x.pick >= 0 && x.pick <= 2)))
         throw new Error('نقاط الكمبيوتر مو بنفس الحساب: ' + JSON.stringify(e.recs));
+      if (e.recs.some(x => !(typeof x.ms === 'number' && x.ms >= 0 && x.ms <= x.qms) || (x.ok && Math.abs(x.pts - (100 + Math.round(100 * (x.qms - x.ms) / x.qms))) > 1)))
+        throw new Error('وقت الكمبيوتر (ms) مو نفس الساعة اللي انحسبت بيها نقاطه: ' + JSON.stringify(e.recs));
+      if (r.reveal.rv.length !== 2 || !r.reveal.rv.every(t => /\d|[٠-٩]/.test(t) && / \([٠-٩]+٫[٠-٩] ث\)$/.test(t)) || !r.reveal.rv.some(t => t.indexOf('كمبيوتر 🤖') !== -1))
+        throw new Error('الكشف لازم يبين وقت كل لاعب: ' + JSON.stringify(r.reveal.rv));
       if (e.scores['bot-1'] !== e.recs.reduce((a, x) => a + x.pts, 0)) throw new Error('مجموع الكمبيوتر: ' + JSON.stringify(e.scores));
       if (Object.keys(e.scores).length !== 2) throw new Error('النقاط: ' + JSON.stringify(e.scores));
       if (r.guestEnd.signin || r.guestEnd.rec || r.guestEnd.pending || !r.guestEnd.note) throw new Error('الكمبيوتر بلا حساب: ' + JSON.stringify(r.guestEnd));
@@ -6988,6 +6997,379 @@ const CANNED_BANK = (() => {
     }
   });
 
+  /* ===== نقاط السرعة لحد ١٠٠ (قرار 2026-12-17) ووقت كل لاعب بالكشف =====
+     الجهاز الجديد يعلن sb=100 بالوجود. صاحب الغرفة يقرر بالبداية: ١٠٠ بس إذا هو جديد
+     وكل اللي بالقائمة أعلنوها، وإلا ٥٠ (نسخة 3.3/3.4 بالجولة) — ويدزها برسالة البداية
+     (bonus). كل جهاز يحسب وقته (ms) بنفس الساعة اللي يحسب بيها نقاطه، والضيف يدزه
+     ويّا الجواب، وصاحب الغرفة يرجّعه بالكشف. */
+  const liveBonusPair = async (oldGuest) => {
+    const host = await mkDuelPage(), guest = await mkDuelPage();
+    try {
+      await host.evaluate(() => {
+        state.user = null;
+        openDuel(); duel.section = 'general'; duel.capacity = 2; duel.seconds = 5; duelHost();
+      });
+      await host.waitForFunction(() => duel.phase === 'waiting' && duel.code, null, { timeout: 8000 });
+      const code = await host.evaluate(() => {
+        window.__sentEv = [];
+        const ch = duel.channel, orig = ch.send.bind(ch);
+        ch.send = m => { window.__sentEv.push(JSON.parse(JSON.stringify(m))); return orig(m); };
+        window.__auto = setInterval(() => { if (duel.phase === 'question' && duel.myPick === null && Date.now() - duel.qStartedAt > 300) duelPick(duel.qs[duel.i].c); }, 40);
+        return duel.code;
+      });
+      await guest.evaluate(({ code, oldGuest }) => {
+        state.user = null;
+        window.__sentEv = [];
+        /* «نسخة قديمة»: الوجود بلا sb، والجواب بلا ms — ونقاط مغشوشة (٩٩٩) حتى نشوف حد صاحب الغرفة */
+        if (oldGuest) {
+          const origMeta = duelPresenceMeta;
+          window.duelPresenceMeta = role => { const m = origMeta(role); delete m.sb; return m; };
+        }
+        openDuel(); duel.joinInput = code; duelJoin();
+        window.__hook = setInterval(() => {
+          const ch = duel.channel;
+          if (!ch || ch.__hooked) return;
+          ch.__hooked = true;
+          const orig = ch.send.bind(ch);
+          ch.send = m => {
+            if (oldGuest && m.event === 'ans') { m = JSON.parse(JSON.stringify(m)); delete m.payload.ms; m.payload.pts = 999; }
+            window.__sentEv.push(JSON.parse(JSON.stringify(m)));
+            return orig(m);
+          };
+        }, 10);
+        /* الجديد يجاوب غلط بعد ~٧٠٠ms، والقديم صح */
+        window.__auto = setInterval(() => {
+          if (duel.phase === 'question' && duel.myPick === null && Date.now() - duel.qStartedAt > 700) {
+            const q = duel.qs[duel.i]; duelPick(oldGuest ? q.c : (q.c + 1) % 3);
+          }
+        }, 40);
+      }, { code, oldGuest });
+      await host.waitForFunction(() => duel.phase === 'reveal' && duel.i === 0, null, { timeout: 15000 });
+      await guest.waitForFunction(() => duel.phase === 'reveal' && duel.i === 0, null, { timeout: 5000 });
+      const h = await host.evaluate(() => {
+        clearInterval(window.__auto);
+        const start = window.__sentEv.find(m => m.event === 'start'), rev = window.__sentEv.find(m => m.event === 'reveal' && m.payload.i === 0);
+        return { bonus: duel.bonus, startBonus: start && start.payload.bonus, hasBonusKey: !!start && 'bonus' in start.payload,
+                 me: duel.myKey, qms: duelQMs(), picks: rev && rev.payload.picks, c: duel.qs[0].c };
+      });
+      const g = await guest.evaluate(() => {
+        clearInterval(window.__auto); clearInterval(window.__hook);
+        const ans = window.__sentEv.filter(m => m.event === 'ans').map(m => m.payload);
+        return { bonus: duel.bonus, me: duel.myKey, ans, last: duel.last && duel.last.picks,
+                 rv: [...document.querySelectorAll('.duel-rv-item')].map(x => ({ cls: x.className, res: __t.txt(x.querySelector('.duel-rv-res')), all: __t.txt(x) })) };
+      });
+      await host.evaluate(() => duelHome());
+      await guest.evaluate(() => duelHome());
+      return { h, g };
+    } finally { await host.close(); await guest.close(); }
+  };
+  const SECS_RE = /^[٠-٩]+٫[٠-٩] ث$/;
+  /* «+١٤٢ (١٫٥ ث)» ← ['+١٤٢', '١٫٥ ث']؛ بلا وقت ← ['+١٥٠', undefined]. الفاصل قوسين، مو «·»
+     (بخط Tajawal الصفر «٠» نقطة، فـ«·» چان يلزگ بالأرقام) */
+  const rvSplit = res => { const m = /^(.*?) \((.*)\)$/.exec(res || ''); return m ? [m[1], m[2]] : [res, undefined]; };
+
+  await step('مبارزة: صاحب غرفة وضيف جدد ← زيادة السرعة ١٠٠ (bonus برسالة البداية)، والضيف يدز وقته (ms) ويّا جوابه، والكشف يبين «+نقاط (وقت)» و«✗ (وقت)»', async () => {
+    const { h, g } = await liveBonusPair(false);
+    if (h.bonus !== 100 || h.startBonus !== 100 || g.bonus !== 100) throw new Error('الزيادة لازم ١٠٠: ' + JSON.stringify([h.bonus, h.startBonus, g.bonus]));
+    if (g.ans.length !== 1) throw new Error('جواب الضيف: ' + JSON.stringify(g.ans));
+    const a = g.ans[0];
+    if (typeof a.ms !== 'number' || !(a.ms >= 600 && a.ms <= h.qms) || a.pts !== 0) throw new Error('الضيف لازم يدز ms (وغلط = ٠): ' + JSON.stringify(a));
+    const hp = h.picks[h.me], gp = h.picks[g.me];
+    if (!hp || typeof hp.ms !== 'number' || !(hp.ms >= 250 && hp.ms <= h.qms) || hp.pick !== h.c) throw new Error('وقت صاحب الغرفة بالكشف: ' + JSON.stringify(hp));
+    if (Math.abs(hp.pts - (100 + Math.round(100 * (h.qms - hp.ms) / h.qms))) > 1 || hp.pts <= 150) throw new Error('نقاط صاحب الغرفة مو من نفس الوقت (لحد ٢٠٠): ' + JSON.stringify(hp));
+    if (!gp || gp.ms !== Math.round(a.ms) || gp.pts !== 0) throw new Error('وقت الضيف ما رجع بالكشف: ' + JSON.stringify(gp));
+    if (JSON.stringify(g.last[h.me]) !== JSON.stringify(hp) || g.last[g.me].ms !== gp.ms) throw new Error('الضيف استلم الكشف غلط: ' + JSON.stringify(g.last));
+    if (g.rv.length !== 2) throw new Error('قائمة الكشف: ' + JSON.stringify(g.rv));
+    const [first, second] = g.rv;
+    const [pts1, secs1] = rvSplit(first.res);
+    if (!/\bok\b/.test(first.cls) || !/^\+[٠-٩]{3}$/.test(pts1) || !SECS_RE.test(secs1 || '') || first.all.indexOf('لاعب ١') === -1)
+      throw new Error('صاحب الغرفة (صح) لازم أول بـ«+نقاط (وقت)»: ' + JSON.stringify(first));
+    const [x2, secs2] = rvSplit(second.res);
+    if (!/\bbad\b/.test(second.cls) || !/\bme\b/.test(second.cls) || x2 !== '✗' || !SECS_RE.test(secs2 || '') || second.all.indexOf('أنت') === -1)
+      throw new Error('أنا (غلط) لازم «✗ (وقت)»: ' + JSON.stringify(second));
+    if (/·/.test(first.res + second.res)) throw new Error('الفاصل «·» يلزگ بالأرقام: ' + JSON.stringify([first.res, second.res]));
+    const tenths = ms => (Math.round(ms / 100) / 10).toFixed(1);
+    const ar = s => s.replace(/[٠-٩]/g, d => '٠١٢٣٤٥٦٧٨٩'.indexOf(d)).replace('٫', '.').replace(' ث', '');
+    if (ar(secs1) !== tenths(hp.ms) || ar(secs2) !== tenths(gp.ms)) throw new Error('الوقت المعروض مو نفس ms: ' + JSON.stringify([secs1, hp.ms, secs2, gp.ms]));
+  });
+
+  await step('مبارزة: ضيف بنسخة قديمة (بلا sb بالوجود) ← زيادة ٥٠ للكل، صاحب الغرفة يحد نقاطه ١٥٠، وجواب بلا ms يبين بلا وقت', async () => {
+    const { h, g } = await liveBonusPair(true);
+    if (h.bonus !== 50 || h.startBonus !== 50 || g.bonus !== 50) throw new Error('ويّا نسخة قديمة الزيادة لازم ٥٠: ' + JSON.stringify([h.bonus, h.startBonus, g.bonus]));
+    const hp = h.picks[h.me], gp = h.picks[g.me];
+    if (!hp || hp.pts > 150 || hp.pts <= 100 || typeof hp.ms !== 'number') throw new Error('صاحب الغرفة بزيادة ٥٠: ' + JSON.stringify(hp));
+    if (!gp || gp.pts !== 150 || 'ms' in gp || gp.pick !== h.c) throw new Error('نقاط الضيف (٩٩٩) لازم تنحد ١٥٠ وبلا وقت: ' + JSON.stringify(gp));
+    const mine = g.rv.find(x => /\bme\b/.test(x.cls)), other = g.rv.find(x => !/\bme\b/.test(x.cls));
+    if (!mine || mine.res !== '+١٥٠') throw new Error('بلا ms ما يطلع وقت (ولا نخمّنه من النقاط): ' + JSON.stringify(mine));
+    if (!other || !SECS_RE.test(rvSplit(other.res)[1] || '')) throw new Error('صاحب الغرفة بوقته: ' + JSON.stringify(other));
+  });
+
+  await step('مبارزة: البداية بلا bonus أو بقيمة غريبة ← ٥٠، الكمبيوتر ← ١٠٠، و«جولة ثانية» تعيد القرار حسب اللي موجودين هسه', async () => {
+    const p = await mkDuelPage();
+    try {
+      const r = await p.evaluate(() => {
+        const out = {};
+        out.safe = [100, 50, undefined, null, 75, '100', 1000, -1, NaN, 0, 150].map(v => duelSafeBonus(v));
+        const fake = pres => ({ sent: [], send(m) { this.sent.push(JSON.parse(JSON.stringify(m))); return Promise.resolve('ok'); },
+                                track: () => Promise.resolve('ok'), untrack: () => Promise.resolve('ok'), presenceState: () => pres() });
+        const ids = duelBuildQuestions('general').map(q => ({ id: q.id, order: q.order }));
+        /* ضيف: رسالة بداية من صاحب غرفة */
+        const guestStart = (extra, before) => {
+          leaveDuel();
+          duel.channel = fake(() => ({}));
+          duel.role = 'guest'; duel.myKey = 'guest-b'; duel.bonus = before;
+          duelOnStart(Object.assign({ round: 1, players: [{ key: 'host-a', slot: 1 }, { key: 'guest-b', slot: 2 }], qs: ids,
+                                      seconds: 10, capacity: 2, section: 'general' }, extra));
+          const b = duel.bonus; duelClearTimers(); return b;
+        };
+        out.noBonus = guestStart({}, 100);
+        out.b100 = guestStart({ bonus: 100 }, 50);
+        out.b75 = guestStart({ bonus: 75 }, 100);
+        out.bStr = guestStart({ bonus: '100' }, 100);
+        out.b1000 = guestStart({ bonus: 1000 }, 100);
+        /* صاحب الغرفة: كل «جولة ثانية» (duelStartRound) يقرر من جديد */
+        leaveDuel();
+        let pres = { 'guest-b': [{ role: 'guest', n: 1, sb: 100 }], 'guest-c': [{ role: 'guest', n: 1, sb: 100 }] };
+        const ch = fake(() => pres);
+        duel.channel = ch; duel.role = 'host'; duel.myKey = 'host-a'; duel.section = 'general'; duel.qSeconds = 10; duel.capacity = 3;
+        duel.players = [{ key: 'host-a', slot: 1, look: null }, { key: 'guest-b', slot: 2, look: null }, { key: 'guest-c', slot: 3, look: null }];
+        duel.gone = {};
+        const round = () => { duelStartRound(); const b = duel.bonus; duelClearTimers(); return b; };
+        out.rounds = [];
+        out.rounds.push(round());                                                        // الكل جديد ← ١٠٠
+        pres = { 'guest-b': [{ role: 'guest', n: 2 }], 'guest-c': [{ role: 'guest', n: 1, sb: 100 }] };
+        out.rounds.push(round());                                                        // واحد بلا sb ← ٥٠
+        pres = { 'guest-b': [{ role: 'guest', n: 2 }, { role: 'guest', n: 3, sb: 100 }], 'guest-c': [{ role: 'guest', n: 1, sb: 100 }] };
+        out.rounds.push(round());                                                        // أحدث نسخة (n أكبر) بيها sb ← ١٠٠
+        pres = { 'guest-c': [{ role: 'guest', n: 1, sb: 100 }] };
+        out.rounds.push(round());                                                        // واحد بالقائمة مو موجود ← ٥٠ (ما نعرف نسخته)
+        pres = { 'guest-b': [{ role: 'guest', n: 4, sb: '100' }], 'guest-c': [{ role: 'guest', n: 1, sb: 100 }] };
+        out.rounds.push(round());                                                        // sb مو رقم ١٠٠ ← ٥٠
+        out.sentBonus = ch.sent.filter(m => m.event === 'start').map(m => m.payload.bonus);
+        /* الكمبيوتر: دايماً ١٠٠ — حتى بلا قناة ولا وجود */
+        leaveDuel();
+        duel.bot = true; duel.channel = null;
+        out.bot = duelHostBonus();
+        duel.bot = false;
+        /* أقصى الجولة */
+        duel.bonus = 50; out.max50 = duelRoundMax();
+        duel.bonus = 100; out.max100 = duelRoundMax();
+        out.meta = duelPresenceMeta('guest').sb;
+        leaveDuel(); goto('hub');
+        return out;
+      });
+      if (JSON.stringify(r.safe) !== '[100,50,50,50,50,50,50,50,50,50,50]') throw new Error('duelSafeBonus: ' + JSON.stringify(r.safe));
+      if (r.noBonus !== 50 || r.b100 !== 100 || r.b75 !== 50 || r.bStr !== 50 || r.b1000 !== 50)
+        throw new Error('الضيف (بداية بلا bonus/غريب = ٥٠): ' + JSON.stringify(r));
+      if (JSON.stringify(r.rounds) !== '[100,50,100,50,50]' || JSON.stringify(r.sentBonus) !== '[100,50,100,50,50]')
+        throw new Error('قرار صاحب الغرفة بكل جولة: ' + JSON.stringify([r.rounds, r.sentBonus]));
+      if (r.bot !== 100) throw new Error('الكمبيوتر لازم ١٠٠: ' + r.bot);
+      if (r.max50 !== 1050 || r.max100 !== 1400) throw new Error('أقصى الجولة: ' + JSON.stringify([r.max50, r.max100]));
+      if (r.meta !== 100) throw new Error('الوجود لازم يعلن sb=100: ' + r.meta);
+    } finally { await p.close(); }
+  });
+
+  await step('مبارزة: صاحب الغرفة يحد النقاط ٠..(١٠٠+الزيادة) والوقت ٠..وقت السؤال، والضيف يحد الكشف لـ٢٠٠ — وما ينخزن وقت لجواب ما صار', async () => {
+    const p = await mkDuelPage();
+    try {
+      const r = await p.evaluate(() => {
+        const out = {};
+        const fake = () => ({ sent: [], send(m) { this.sent.push(JSON.parse(JSON.stringify(m))); return Promise.resolve('ok'); },
+                              track: () => Promise.resolve('ok'), untrack: () => Promise.resolve('ok'), presenceState: () => ({}) });
+        const setup = bonus => {
+          leaveDuel();
+          duel.channel = fake(); duel.role = 'host'; duel.myKey = 'host-a'; duel.round = 3; duel.qSeconds = 10;
+          duel.players = [{ key: 'host-a', slot: 1, look: null }, { key: 'guest-b', slot: 2, look: null }, { key: 'guest-c', slot: 3, look: null }];
+          duel.gone = {}; duel.scores = { 'host-a': 0, 'guest-b': 0, 'guest-c': 0 };
+          duel.qs = duelBuildQuestions('general'); duel.i = 0; duel.phase = 'question'; duel.answers = {}; duel.qStartedAt = Date.now();
+          duel.bonus = bonus;
+        };
+        setup(50);
+        duelOnAnswer({ round: 3, i: 0, from: 'guest-b', pick: duel.qs[0].c, pts: 999, ms: 1234.4 });
+        out.b50 = JSON.parse(JSON.stringify(duel.answers[0]['guest-b']));
+        setup(100);
+        const ch = duel.channel;
+        duelOnAnswer({ round: 3, i: 0, from: 'guest-b', pick: duel.qs[0].c, pts: 999, ms: 99999 });
+        duelOnAnswer({ round: 3, i: 0, from: 'guest-c', pick: -1, pts: -40, ms: 500 });
+        duelOnAnswer({ round: 3, i: 0, from: 'guest-b', pick: 2, pts: 5, ms: 1 });           // جواب ثاني لنفس السؤال ينهمل
+        duelHostRecord(0, 'host-a', (duel.qs[0].c + 1) % 3, 0, 'x');                           // وقت مو رقم = بلا وقت
+        out.b100 = JSON.parse(JSON.stringify(duel.answers[0]));
+        const rev = ch.sent.find(m => m.event === 'reveal');
+        out.rev = rev && rev.payload.picks;
+        duelClearTimers();
+        /* ضيف يستلم كشف (من صاحب غرفة ممكن مخرّب) */
+        leaveDuel();
+        duel.channel = fake(); duel.role = 'guest'; duel.myKey = 'guest-b'; duel.round = 4; duel.qSeconds = 5;
+        duel.players = [{ key: 'host-a', slot: 1, look: null }, { key: 'guest-b', slot: 2, look: null }, { key: 'guest-c', slot: 3, look: null }];
+        duel.gone = {}; duel.qs = duelBuildQuestions('general'); duel.i = 0; duel.phase = 'question';
+        duelOnReveal({ round: 4, i: 0, scores: { 'host-a': 9999 }, gone: [],
+          picks: { 'host-a': { pick: 1, pts: 999, ms: 99999 }, 'guest-b': { pick: -1, pts: 0, ms: 700 }, 'guest-c': { pick: 2, pts: 0, ms: 'abc' } } });
+        out.guest = JSON.parse(JSON.stringify(duel.last.picks));
+        out.guestScore = duel.scores['host-a'];
+        duelClearTimers(); leaveDuel(); goto('hub');
+        return out;
+      });
+      if (r.b50.pts !== 150 || r.b50.ms !== 1234) throw new Error('بزيادة ٥٠ الحد ١٥٠ (والوقت يندور): ' + JSON.stringify(r.b50));
+      const b = r.b100;
+      if (b['guest-b'].pts !== 200 || b['guest-b'].ms !== 10000) throw new Error('بزيادة ١٠٠ الحد ٢٠٠ والوقت ≤ وقت السؤال: ' + JSON.stringify(b));
+      if (b['guest-c'].pts !== 0 || b['guest-c'].pick !== -1 || 'ms' in b['guest-c']) throw new Error('ما جاوب = بلا وقت وبلا نقاط سالبة: ' + JSON.stringify(b));
+      if ('ms' in b['host-a']) throw new Error('وقت مو رقم انخزن: ' + JSON.stringify(b));
+      if (!r.rev || r.rev['guest-b'].ms !== 10000 || 'ms' in r.rev['guest-c'] || 'ms' in r.rev['host-a']) throw new Error('الكشف المنبعث: ' + JSON.stringify(r.rev));
+      const g = r.guest;
+      if (g['host-a'].pts !== 200 || g['host-a'].ms !== 5000 || 'ms' in g['guest-b'] || 'ms' in g['guest-c']) throw new Error('الضيف ما حد الكشف: ' + JSON.stringify(g));
+      if (r.guestScore !== 1400) throw new Error('مجموع الضيف لازم ينحد ١٤٠٠: ' + r.guestScore);
+    } finally { await p.close(); }
+  });
+
+  await step('مبارزة: الكشف بـ١٠ لاعبين — «+١٤٢ (١٫٥ ث)»، «✗ (٣٫٢ ث)»، «ما جاوب»، «ما لحقت»، بلا وقت إذا ماكو ms، الصح بالنقاط (حتى اللي بلا وقت)، وبلا تمرير بالعرض على ٣٧٥ و٤١٤', async () => {
+    const p = await mkDuelPage();
+    try {
+      const out = {};
+      for (const w of [375, 414]) {
+        await p.setViewportSize({ width: w, height: 800 });
+        out[w] = await p.evaluate(myPick => {
+          leaveDuel();
+          duel.role = 'guest'; duel.myKey = 'me-x'; duel.round = 1; duel.qSeconds = 10;
+          duel.qs = duelBuildQuestions('general'); duel.i = 0;
+          const c = duel.qs[0].c, wrong = (c + 1) % 3;
+          const looks = ['avatar_lion', 'avatar_falcon', null];
+          duel.players = Array.from({ length: 10 }, (_, k) => ({ key: k === 4 ? 'me-x' : 'pl-' + (k + 1), slot: k + 1, look: looks[k % 3] ? { a: looks[k % 3] } : null }));
+          duel.scores = {}; duel.players.forEach(pl => { duel.scores[pl.key] = 1234; });
+          duel.gone = {};
+          const picks = {
+            'pl-1': { pick: c, pts: 142, ms: 1500 },
+            'pl-2': { pick: wrong, pts: 0, ms: 3210 },
+            'pl-3': { pick: -1, pts: 0 },
+            'pl-4': { pick: c, pts: 150 },                      // نسخة قديمة: بلا وقت
+            'me-x': myPick === 'none' ? { pick: -1, pts: 0 } : { pick: c, pts: 199, ms: 40 },
+            'pl-6': { pick: c, pts: 181, ms: 950 },               // ٠٫٩٥ ← «١٫٠» (تقريب لأقرب عُشر)
+            'pl-7': { pick: wrong, pts: 0, ms: 9999 },
+            'pl-8': { pick: c, pts: 101, ms: 9900 },
+            'pl-9': { pick: wrong, pts: 0 },
+            'pl-10': { pick: -1, pts: 0 }
+          };
+          duel.last = { i: 0, picks };
+          duel.phase = 'reveal';
+          state.screen = 'duel-play'; render();
+          const items = [...document.querySelectorAll('.duel-rv-item')];
+          const vw = document.documentElement.clientWidth;
+          const res = {
+            items: items.map(x => ({ who: __t.txt(x.querySelector('.duel-rv-name')), res: __t.txt(x.querySelector('.duel-rv-res')), cls: x.className })),
+            overflowX: document.documentElement.scrollWidth > vw + 1,
+            outside: items.filter(x => { const b = x.getBoundingClientRect(); return b.left < -1 || b.right > vw + 1; }).length,
+            clipped: items.filter(x => x.scrollWidth > x.clientWidth + 1).length,
+            rtl: getComputedStyle(document.querySelector('.duel-rv')).direction
+          };
+          duelClearTimers(); leaveDuel(); goto('hub');
+          return res;
+        }, w === 375 ? 'right' : 'none');
+      }
+      await p.setViewportSize({ width: 1280, height: 800 });
+      const a = out[375];
+      /* لاعب ٤ (نسخة قديمة، بلا وقت، +١٥٠) قبل لاعب ١ (+١٤٢ بـ١٫٥ ث): النقاط من نفس الساعة،
+         فالأكثر = الأسرع — ما ينزل لآخر الصح لأن ماكو وقته */
+      const want = [['أنت', '+١٩٩ (٠٫٠ ث)'], ['لاعب ٦', '+١٨١ (١٫٠ ث)'], ['لاعب ٤', '+١٥٠'], ['لاعب ١', '+١٤٢ (١٫٥ ث)'], ['لاعب ٨', '+١٠١ (٩٫٩ ث)'],
+                    ['لاعب ٢', '✗ (٣٫٢ ث)'], ['لاعب ٧', '✗ (١٠٫٠ ث)'], ['لاعب ٩', '✗'], ['لاعب ٣', 'ما جاوب'], ['لاعب ١٠', 'ما جاوب']];
+      const got = a.items.map(x => [x.who, x.res]);
+      if (JSON.stringify(got) !== JSON.stringify(want)) throw new Error('الكشف (٣٧٥):\n' + JSON.stringify(got) + '\n≠\n' + JSON.stringify(want));
+      if (!/\bme\b/.test(a.items[0].cls) || !/\bok\b/.test(a.items[0].cls) || !/\bbad\b/.test(a.items[5].cls) || !/\bnone\b/.test(a.items[8].cls))
+        throw new Error('ألوان الكشف: ' + JSON.stringify(a.items.map(x => x.cls)));
+      const b = out[414];
+      const mine = b.items.find(x => x.who === 'أنت');
+      if (!mine || mine.res !== 'ما لحقت' || b.items[b.items.length - 1].res !== 'ما جاوب' || b.items.length !== 10) throw new Error('الكشف (٤١٤، أنا ما لحقت): ' + JSON.stringify(b.items));
+      for (const [w, x] of [[375, a], [414, b]])
+        if (x.overflowX || x.outside || x.clipped || x.rtl !== 'rtl') throw new Error('الكشف ما يقرا على ' + w + 'px: ' + JSON.stringify({ o: x.overflowX, out: x.outside, clip: x.clipped, dir: x.rtl }));
+    } finally { await p.close(); }
+  });
+
+  /* غرفة كبيرة بموبايل صغير: قائمة الأوقات ممكن تطلع تحت الشاشة. صاحب الغرفة يطوّل الكشف
+     (ربع ثانية لكل لاعب فوق ٤، لحد ٤٫١)، والصفحة تنزل لحد ما تبين القائمة (بس لحد راس
+     الخيارات) وترجع لفوق بالسؤال الجاي. غرفة لاعبين ما تتحرك */
+  await step('مبارزة: غرفة كبيرة — الكشف يطول (٢٫٦ ← ٤٫١ ث بـ١٠) والنسخ القديمة تتحمّله، وبـ٣٧٥×٦٦٧ الصفحة تنزل لحد قائمة الأوقات وترجع لفوق بالسؤال الجاي؛ غرفة لاعبين ما تتحرك', async () => {
+    const p = await mkDuelPage();
+    try {
+      await p.setViewportSize({ width: 375, height: 667 });
+      const r = await p.evaluate(async () => {
+        const out = {};
+        out.ms = [2, 3, 4, 5, 6, 8, 10, 12].map(n => duelRevealMs(n));
+        duel.qSeconds = 5;
+        out.silence = { mine: duelSilenceMs(), need: duelQMs() + DUEL_GRACE_MS + duelRevealMs(10),
+                        old: duelQMs() + DUEL_GRACE_MS + DUEL_REVEAL_MS + 5000 };   // مهلة النسخ القديمة (3.3/3.4) بعد الكشف
+        const fake = () => ({ sent: [], send(m) { this.sent.push(JSON.parse(JSON.stringify(m))); return Promise.resolve('ok'); },
+                              track: () => Promise.resolve('ok'), untrack: () => Promise.resolve('ok'), presenceState: () => ({}) });
+        /* أسئلة وحدة لكل الحالات (البنك المزيّف صغير، والدورة ما تكرر) */
+        const QS = duelBuildQuestions('general');
+        const qs = () => QS.map(q => Object.assign({}, q));
+        /* صاحب الغرفة: موعد السؤال الجاي بعد الكشف */
+        const origLater = duelLater, later = [];
+        window.duelLater = (ms, fn) => { later.push(ms); return origLater(ms, fn); };
+        const host = n => {
+          leaveDuel();
+          duel.channel = fake(); duel.role = 'host'; duel.myKey = 'host-a'; duel.round = 2; duel.qSeconds = 10; duel.bonus = 100;
+          duel.players = Array.from({ length: n }, (_, k) => ({ key: k ? 'guest-' + k : 'host-a', slot: k + 1, look: null }));
+          duel.gone = {}; duel.scores = {}; duel.players.forEach(pl => { duel.scores[pl.key] = 0; });
+          duel.qs = qs(); duel.i = 0; duel.phase = 'question'; duel.answers = {}; duel.qStartedAt = Date.now();
+          state.screen = 'duel-play'; render();
+          later.length = 0;
+          duelHostTryReveal(0, true);
+          const v = later.slice(); duelClearTimers(); return v;
+        };
+        out.host2 = host(2); out.host10 = host(10);
+        window.duelLater = origLater;
+        window.scrollTo(0, 0);
+        /* الضيف بـ١٠ لاعبين وسؤال طويل يستلم الكشف */
+        const guestReveal = n => {
+          leaveDuel();
+          duel.channel = fake(); duel.role = 'guest'; duel.myKey = 'me-x'; duel.round = 3; duel.qSeconds = 10; duel.bonus = 100;
+          duel.players = Array.from({ length: n }, (_, k) => ({ key: k === 1 ? 'me-x' : 'pl-' + (k + 1), slot: k + 1, look: null }));
+          duel.gone = {}; duel.scores = {}; duel.players.forEach(pl => { duel.scores[pl.key] = 500; });
+          duel.qs = qs(); duel.i = 0;
+          duel.qs[0].t = 'سؤال طويل يلف على ثلاث أسطر بشاشة الموبايل الصغير '.repeat(3);
+          const c = duel.qs[0].c, picks = {};
+          duel.players.forEach((pl, k) => { picks[pl.key] = k % 3 === 2 ? { pick: -1, pts: 0 }
+            : { pick: k % 2 ? c : (c + 1) % 3, pts: k % 2 ? 190 - 10 * k : 0, ms: 600 + 700 * k }; });
+          duel.phase = 'question'; duel.qStartedAt = Date.now(); duel.myPick = null;
+          state.screen = 'duel-play'; render(); window.scrollTo(0, 0);
+          duelOnReveal({ round: 3, i: 0, picks, scores: duel.scores, gone: [] });
+        };
+        guestReveal(10);
+        await __t.sleep(1000);
+        const list = document.querySelector('.duel-rv').getBoundingClientRect(), opts = document.querySelector('.duel-opts').getBoundingClientRect();
+        out.big = { scrolled: duel.rvScrolled, y: Math.round(scrollY), listBottom: Math.round(list.bottom), optsTop: Math.round(opts.top), vh: innerHeight };
+        duelShowQuestion(1);
+        out.next = { y: Math.round(scrollY), rv: duel.rvScrolled, phase: duel.phase };
+        duelClearTimers();
+        guestReveal(2);
+        await __t.sleep(700);
+        out.small = { scrolled: duel.rvScrolled, y: Math.round(scrollY) };
+        duelClearTimers(); leaveDuel(); goto('hub');
+        return out;
+      });
+      await p.setViewportSize({ width: 1280, height: 800 });
+      if (JSON.stringify(r.ms) !== '[2600,2600,2600,2850,3100,3600,4100,4100]') throw new Error('duelRevealMs: ' + JSON.stringify(r.ms));
+      if (!(r.silence.mine > r.silence.need) || !(r.silence.old > 4100))
+        throw new Error('مهلة السكوت: ' + JSON.stringify(r.silence));
+      if (!r.host2.includes(2600) || r.host2.includes(4100) || !r.host10.includes(4100)) throw new Error('صاحب الغرفة ما طوّل الكشف للغرفة الكبيرة: ' + JSON.stringify([r.host2, r.host10]));
+      const b = r.big;
+      if (!b.scrolled || !(b.y > 0) || !(b.listBottom <= b.vh + 2 || (b.optsTop >= 0 && b.optsTop <= 24)) || b.optsTop < -2)
+        throw new Error('الكشف بـ١٠ لاعبين على ٣٧٥×٦٦٧ ما نزل لحد القائمة (أو غطّى الخيارات): ' + JSON.stringify(b));
+      if (r.next.y !== 0 || r.next.rv || r.next.phase !== 'question') throw new Error('السؤال الجاي لازم يرجع لفوق: ' + JSON.stringify(r.next));
+      if (r.small.scrolled || r.small.y !== 0) throw new Error('غرفة لاعبين ما لازم تتحرك: ' + JSON.stringify(r.small));
+    } finally { await p.close(); }
+  });
+
+  await step('الأصدقاء: أعلى سكور الصديق يطلع لحد ١٤٠٠ (٧ × ٢٠٠) — چان ينحد ١٠٥٠', async () => {
+    const p = await mkDuelPage();
+    try {
+      const r = await p.evaluate(() => {
+        const id = n => '00000000-0000-4000-8000-' + String(n).padStart(12, '0');
+        const d = friendsSanitize({ friends: [{ id: id(1), duel_best: 1400 }, { id: id(2), duel_best: 99999 }, { id: id(3), duel_best: 1051 }, { id: id(4), duel_best: -5 }] });
+        return d.friends.map(f => f.best);
+      });
+      if (JSON.stringify(r) !== '[1400,1400,1051,0]') throw new Error('friendsSanitize best: ' + JSON.stringify(r));
+    } finally { await p.close(); }
+  });
+
   /* الكمبيوتر بأقصر وقت (٥ ثواني) وبتأخيره الحقيقي (بلا __duelBotMs): يجاوب كل
      سؤال بعد ٠٫٨ ثانية على الأقل وقبل ما يخلص الوقت، واللعبة تكمل للنهاية */
   await step('ضد الكمبيوتر بـ٥ ثواني: اللعبة تكمل لآخرها بتأخيره الحقيقي — يجاوب كل سؤال بعد ٠٫٨ ثانية وقبل ما يخلص الوقت', async () => {
@@ -7001,9 +7383,9 @@ const CANNED_BANK = (() => {
         document.querySelector('#duel-random-times .setup-chip[data-s="5"]').click();
         const recs = [];
         const origRec = duelHostRecord;
-        window.duelHostRecord = (i, key, pick, pts) => {
-          if (key === 'bot-1') { const q = duel.qs[i]; recs.push({ i, ok: !!q && pick === q.c, pick, pts, at: Date.now() - duel.qStartedAt }); }
-          return origRec(i, key, pick, pts);
+        window.duelHostRecord = (i, key, pick, pts, ms) => {
+          if (key === 'bot-1') { const q = duel.qs[i]; recs.push({ i, ok: !!q && pick === q.c, pick, pts, ms, at: Date.now() - duel.qStartedAt }); }
+          return origRec(i, key, pick, pts, ms);
         };
         const out = {};
         const auto = setInterval(() => { if (duel.phase === 'question' && duel.myPick === null) duelPick(duel.qs[duel.i].c); }, 50);
@@ -7024,8 +7406,9 @@ const CANNED_BANK = (() => {
       if (e.qn !== 3 || e.recs.length !== 3 || new Set(e.recs.map(x => x.i)).size !== 3 || e.rows !== 2 || e.again !== 'جولة ثانية' || e.q !== 5)
         throw new Error('لعبة الـ٥ ثواني ما كملت صح: ' + JSON.stringify(e));
       if (e.recs.some(x => !(x.at >= 780 && x.at <= 4700))) throw new Error('الكمبيوتر جاوب برّا ٠٫٨ ثانية – الوقت − ٠٫٣: ' + JSON.stringify(e.recs));
-      if (e.recs.some(x => x.ok ? !(x.pts > 100 && x.pts <= 150) : x.pts !== 0) || e.recs.some(x => !(x.pick >= 0 && x.pick <= 2)))
+      if (e.recs.some(x => x.ok ? !(x.pts > 100 && x.pts <= 200) : x.pts !== 0) || e.recs.some(x => !(x.pick >= 0 && x.pick <= 2)))
         throw new Error('نقاط الكمبيوتر بالـ٥ ثواني: ' + JSON.stringify(e.recs));
+      if (e.recs.some(x => !(x.ms >= 780 && x.ms <= 4700) || Math.abs(x.ms - x.at) > 60)) throw new Error('وقت الكمبيوتر (ms) مو وقته الحقيقي: ' + JSON.stringify(e.recs));
       if (e.botScore !== e.recs.reduce((a, x) => a + x.pts, 0)) throw new Error('مجموع الكمبيوتر: ' + JSON.stringify(e));
     } finally { await p.close(); }
   });
@@ -7093,6 +7476,440 @@ const CANNED_BANK = (() => {
     } finally { await p.close(); }
   });
   await duelCtx.close();
+
+  /* ======================================================================
+     إجبار التحديث (قرار 2026-12-17): التطبيق يقرا tajammo_app_gate_get لمن ينفتح
+     ولمن يرجعله اللاعب (مرة كل ١٠ دقايق)، ويقارن نسخته (App.getInfo) بالجهاز.
+     مفعّل لمنصته ونسخته أقدم ← شاشة «لازم تحدّث التطبيق» ما تنسد. أي فشل ← ولا شي.
+     الويب ما يسأل أبداً. Capacitor مزيّف من قبل ما تتحمّل الصفحة (addInitScript).
+     ====================================================================== */
+  console.log('\nإجبار التحديث (التطبيق)');
+  const gateCtx = await browser.newContext();
+  await gateCtx.route('**/*', routeAll);
+  const GATE_OFF = { android: { force: false, min: null }, ios: { force: false, min: null } };
+  const mkGatePage = async o => {
+    const p = await gateCtx.newPage();
+    p.on('pageerror', e => errors.push('PAGEERROR (إجبار التحديث): ' + e.message));
+    await p.addInitScript(o => {
+      window.__gate = { listeners: {}, exits: 0, info: 0, web: [] };
+      window.__txt = el => (el ? el.textContent : '').replace(/\s+/g, ' ').trim();
+      window.__gateVer = o.version;
+      window.__gateResp = o.resp;
+      if (o.timeoutMs) window.__appGateTimeoutMs = o.timeoutMs;
+      if (o.native) window.Capacitor = {
+        isNativePlatform: () => true, getPlatform: () => o.platform || 'android',
+        Plugins: { App: {
+          getInfo: async () => { window.__gate.info++; return { version: window.__gateVer, build: '99', id: 'com.azax.tajammo' }; },
+          addListener: (ev, cb) => { (window.__gate.listeners[ev] = window.__gate.listeners[ev] || []).push(cb); return { remove() {} }; },
+          exitApp: () => { window.__gate.exits++; }
+        } }
+      };
+      window.__rpcMock = { tajammo_app_gate_get: async () => {
+        const r = window.__gateResp;
+        if (r === 'hang') return new Promise(() => {});
+        if (r === 'throw') throw new Error('Failed to fetch');
+        if (r === 'missing') return { data: null, error: { code: 'PGRST202', message: 'Could not find the function public.tajammo_app_gate_get without parameters in the schema cache' } };
+        return { data: r, error: null };
+      } };
+    }, o);
+    await p.goto(BASE, { waitUntil: 'domcontentloaded' });
+    await p.waitForFunction(() => typeof appGateCheck === 'function' && typeof state !== 'undefined' && document.querySelector('#app'));
+    return p;
+  };
+  const gateCalls = p => p.evaluate(() => (window.__rpcCalls || []).filter(c => c.name === 'tajammo_app_gate_get').length);
+
+  await step('إجبار التحديث: أندرويد مفعّل ونسختي أقدم ← «لازم تحدّث التطبيق» فوق كلشي، زر «حدّث هسه» لـGoogle Play، render ما يشيلها، وزر الرجوع يطلع من التطبيق', async () => {
+    const p = await mkGatePage({ native: true, platform: 'android', version: '3.4',
+      resp: { android: { force: true, min: '3.5' }, ios: { force: false, min: null } } });
+    try {
+      await p.waitForFunction(() => document.getElementById('app-gate'), null, { timeout: 4000 });
+      const r = await p.evaluate(async () => {
+        const g = document.getElementById('app-gate'), a = g.querySelector('#app-gate-go');
+        const out = { title: __txt(g.querySelector('.app-gate-title')), btn: __txt(a), href: a.getAttribute('href'), target: a.getAttribute('target'),
+                      sub: __txt(g.querySelector('.app-gate-sub')), role: g.getAttribute('role'), inert: document.getElementById('app').inert,
+                      calls: (window.__rpcCalls || []).filter(c => c.name === 'tajammo_app_gate_get').map(c => c.params === undefined ? null : c.params),
+                      fixed: getComputedStyle(g).position, z: +getComputedStyle(g).zIndex, inApp: !!document.querySelector('#app #app-gate') };
+        const b = g.getBoundingClientRect();
+        out.covers = b.left <= 0 && b.top <= 0 && b.right >= innerWidth && b.bottom >= innerHeight;
+        goto('duel-home'); render();
+        out.afterRender = !!document.getElementById('app-gate');
+        const screen = state.screen;
+        window.__gate.listeners.backButton.forEach(cb => cb());
+        out.back = { exits: window.__gate.exits, screen: state.screen === screen, still: !!document.getElementById('app-gate') };
+        /* الزر: market:// ما فتح شي (بقينا بالتطبيق) ← بعد لحظة صفحة المتجر بالويب */
+        window.appGateOpenWeb = url => window.__gate.web.push(url);
+        const stop = e => e.preventDefault();
+        document.addEventListener('click', stop, true);
+        a.click();
+        await new Promise(r => setTimeout(r, 1800));
+        out.web1 = window.__gate.web.slice();
+        /* وإذا المتجر انفتح (التطبيق راح للخلفية) ← ما نفتح الويب */
+        window.__gate.web = [];
+        a.click();
+        window.__gate.listeners.appStateChange.forEach(cb => cb({ isActive: false }));
+        await new Promise(r => setTimeout(r, 1800));
+        out.web2 = window.__gate.web.slice();
+        /* بالأندرويد pause يجي أبكر من appStateChange (onPause) — المتجر البطيء ما يفتح وياه الويب */
+        window.__gate.web = [];
+        out.hasPause = !!(window.__gate.listeners.pause || []).length;
+        a.click();
+        (window.__gate.listeners.pause || []).forEach(cb => cb());
+        await new Promise(r => setTimeout(r, 1800));
+        out.web3 = window.__gate.web.slice();
+        document.removeEventListener('click', stop, true);
+        return out;
+      });
+      if (r.title !== 'لازم تحدّث التطبيق' || r.btn !== 'حدّث هسه' || r.role !== 'alertdialog') throw new Error('نص الشاشة: ' + JSON.stringify(r));
+      if (r.href !== 'market://details?id=com.azax.tajammo' || r.target !== '_blank') throw new Error('زر المتجر (أندرويد): ' + r.href);
+      if (r.sub.indexOf('Google Play') === -1) throw new Error('السطر لازم يذكر Google Play: ' + r.sub);
+      if (!r.inert || r.fixed !== 'fixed' || !(r.z >= 10000) || !r.covers || r.inApp) throw new Error('الشاشة لازم فوق كلشي وبرّا #app واللعبة مقفولة: ' + JSON.stringify(r));
+      if (JSON.stringify(r.calls) !== '[null]' && JSON.stringify(r.calls) !== '[{}]') throw new Error('نداء واحد بلا أي بيانات من الجهاز: ' + JSON.stringify(r.calls));
+      if (!r.afterRender) throw new Error('render شال الشاشة');
+      if (r.back.exits !== 1 || !r.back.screen || !r.back.still) throw new Error('زر الرجوع لازم يطلع من التطبيق بلا ما يكشف اللعبة: ' + JSON.stringify(r.back));
+      if (JSON.stringify(r.web1) !== JSON.stringify(['https://play.google.com/store/apps/details?id=com.azax.tajammo'])) throw new Error('رابط الويب الاحتياطي: ' + JSON.stringify(r.web1));
+      if (r.web2.length) throw new Error('المتجر انفتح وبعدها فتحنا الويب هم: ' + JSON.stringify(r.web2));
+      if (!r.hasPause || r.web3.length) throw new Error('pause (المتجر دا يفتح) وبعدها فتحنا الويب هم: ' + JSON.stringify([r.hasPause, r.web3]));
+    } finally { await p.close(); }
+  });
+
+  await step('إجبار التحديث: آيفون ← زر itms-apps لـApp Store (وإجبار أندرويد ما يأثر على آيفون)', async () => {
+    const p = await mkGatePage({ native: true, platform: 'ios', version: '3.4',
+      resp: { android: { force: true, min: '9.0' }, ios: { force: true, min: '3.4.1' } } });
+    try {
+      await p.waitForFunction(() => document.getElementById('app-gate'), null, { timeout: 4000 });
+      const r = await p.evaluate(async () => {
+        const a = document.querySelector('#app-gate-go');
+        const out = { href: a.getAttribute('href'), sub: __txt(document.querySelector('.app-gate-sub')) };
+        window.appGateOpenWeb = url => window.__gate.web.push(url);
+        const stop = e => e.preventDefault();
+        document.addEventListener('click', stop, true);
+        a.click();
+        await new Promise(r => setTimeout(r, 1800));
+        document.removeEventListener('click', stop, true);
+        out.web = window.__gate.web.slice();
+        /* نفس الجهاز بس آيفون مو مجبور وأندرويد مجبور ← ولا شي */
+        window.__gateResp = { android: { force: true, min: '9.0' }, ios: { force: false, min: '3.5' } };
+        await appGateCheck(true);
+        out.unblocked = !document.getElementById('app-gate') && !document.getElementById('app').inert;
+        return out;
+      });
+      if (r.href !== 'itms-apps://apps.apple.com/app/id6811716622' || r.sub.indexOf('App Store') === -1) throw new Error('زر المتجر (آيفون): ' + JSON.stringify(r));
+      if (JSON.stringify(r.web) !== JSON.stringify(['https://apps.apple.com/app/id6811716622'])) throw new Error('رابط الويب الاحتياطي (آيفون): ' + JSON.stringify(r.web));
+      if (!r.unblocked) throw new Error('صاحب التطبيق طفّى الإجبار وما انشالت الشاشة');
+    } finally { await p.close(); }
+  });
+
+  await step('إجبار التحديث: مقارنة النسخ رقمية (3.10 > 3.9، 3.4 = 3.4.0)، النسخة المساوية أو الأحدث ما تنحجب، وforce=false ما يحجب أحد', async () => {
+    const p = await mkGatePage({ native: true, platform: 'android', version: '3.4', resp: GATE_OFF });
+    try {
+      await p.waitForFunction(() => (window.__rpcCalls || []).some(c => c.name === 'tajammo_app_gate_get'), null, { timeout: 4000 });
+      const r = await p.evaluate(async () => {
+        while (appGate.busy) await new Promise(r => setTimeout(r, 20));     // فحص أول فتحة يخلص
+        const cmp = [['3.10', '3.9'], ['3.9', '3.10'], ['3.4', '3.4.0'], ['3.4.0', '3.4'], ['3.4.1', '3.4'], ['4', '3.99.99'], ['3.5', 'abc'], ['', '3.5'], [null, '3.5'], ['3.5.', '3.5']]
+          .map(([a, b]) => appVersionCmp(a, b));
+        const run = async (ver, gate) => {
+          window.__gateVer = ver; window.__gateResp = gate;
+          await appGateCheck(true);
+          const shown = !!document.getElementById('app-gate');
+          appGateUnblock();
+          return shown;
+        };
+        const forced = min => ({ android: { force: true, min }, ios: { force: false, min: null } });
+        return { cmp, blocked: {
+          'v3.4<3.5': await run('3.4', forced('3.5')),
+          'v3.5=3.5': await run('3.5', forced('3.5')),
+          'v3.4.0=3.4': await run('3.4.0', forced('3.4')),
+          'v3.4=3.4.0': await run('3.4', forced('3.4.0')),
+          'v3.10>3.9': await run('3.10', forced('3.9')),
+          'v3.9<3.10': await run('3.9', forced('3.10')),
+          'v3.6>3.5': await run('3.6', forced('3.5')),
+          'off': await run('3.0', { android: { force: false, min: '3.5' }, ios: { force: false, min: null } }),
+          'iosOnly': await run('3.0', { android: { force: false, min: null }, ios: { force: true, min: '3.5' } })
+        } };
+      });
+      if (JSON.stringify(r.cmp) !== '[1,-1,0,0,1,1,null,null,null,null]') throw new Error('appVersionCmp: ' + JSON.stringify(r.cmp));
+      const want = { 'v3.4<3.5': true, 'v3.5=3.5': false, 'v3.4.0=3.4': false, 'v3.4=3.4.0': false, 'v3.10>3.9': false, 'v3.9<3.10': true, 'v3.6>3.5': false, off: false, iosOnly: false };
+      if (JSON.stringify(r.blocked) !== JSON.stringify(want)) throw new Error('الحجب:\n' + JSON.stringify(r.blocked) + '\n≠\n' + JSON.stringify(want));
+    } finally { await p.close(); }
+  });
+
+  await step('إجبار التحديث: أي فشل ما يحجب — خطأ، الدالة مو موجودة، ماكو نت، تأخر (مهلة)، رد غريب، أو رقم نسخة غريب', async () => {
+    const p = await mkGatePage({ native: true, platform: 'android', version: '3.4', resp: 'hang', timeoutMs: 400 });
+    try {
+      /* أول فتحة والدالة ما ترد: المهلة تخلص بلا شاشة */
+      await p.waitForTimeout(900);
+      const r = await p.evaluate(async () => {
+        const out = { boot: { shown: !!document.getElementById('app-gate'), busy: appGate.busy } };
+        const forced = { android: { force: true, min: '3.5' }, ios: { force: true, min: '3.5' } };
+        const run = async (resp, ver) => {
+          window.__gateResp = resp; window.__gateVer = ver === undefined ? '3.4' : ver;
+          const t0 = Date.now();
+          await appGateCheck(true);
+          const shown = !!document.getElementById('app-gate');
+          appGateUnblock();
+          return { shown, ms: Date.now() - t0 };
+        };
+        out.hang = await run('hang');
+        out.missing = await run('missing');
+        out.thrown = await run('throw');
+        out.nul = await run(null);
+        out.str = await run('yes');
+        out.noPlat = await run({ ios: { force: true, min: '3.5' } });
+        out.forceStr = await run({ android: { force: 'true', min: '3.5' } });
+        out.badMin = await run({ android: { force: true, min: 'x.y' } });
+        out.noMin = await run({ android: { force: true, min: null } });
+        out.badVer = await run(forced, 'dev-build');
+        out.emptyVer = await run(forced, '');
+        /* getInfo نفسه يفشل */
+        const App = window.Capacitor.Plugins.App, gi = App.getInfo;
+        App.getInfo = async () => { throw new Error('no plugin'); };
+        out.infoFail = await run(forced);
+        App.getInfo = gi;
+        /* والتأكيد: نفس الجهاز ويّا رد صالح ينحجب (يعني الفحوص فوق مو فاشلة لسبب ثاني) */
+        window.__gateResp = forced; window.__gateVer = '3.4';
+        await appGateCheck(true);
+        out.control = !!document.getElementById('app-gate');
+        appGateUnblock();
+        return out;
+      });
+      if (r.boot.shown || r.boot.busy) throw new Error('أول فتحة والدالة معلّكة: ' + JSON.stringify(r.boot));
+      if (r.hang.ms > 1500) throw new Error('المهلة ما اشتغلت: ' + r.hang.ms + 'ms');
+      for (const k of ['hang', 'missing', 'thrown', 'nul', 'str', 'noPlat', 'forceStr', 'badMin', 'noMin', 'badVer', 'emptyVer', 'infoFail'])
+        if (r[k].shown) throw new Error('انحجب بفشل (' + k + ')');
+      if (!r.control) throw new Error('الرد الصالح ما حجب — الاختبار مو صحيح');
+    } finally { await p.close(); }
+  });
+
+  await step('إجبار التحديث: بالويب ما ينسأل السيرفر أبداً (لا بالفتح ولا لو انطلب الفحص)', async () => {
+    const p = await mkGatePage({ native: false, version: '1.0', resp: { android: { force: true, min: '99' }, ios: { force: true, min: '99' } } });
+    try {
+      await p.waitForTimeout(600);
+      await p.evaluate(() => appGateCheck(true));
+      const n = await gateCalls(p);
+      const shown = await p.evaluate(() => !!document.getElementById('app-gate'));
+      if (n || shown) throw new Error('الويب سأل أو حجب: ' + JSON.stringify({ n, shown }));
+    } finally { await p.close(); }
+  });
+
+  await step('إجبار التحديث: فحص فشل (بلا نت، الدالة مو موجودة) ما يأجّل اللي بعده — أول رجوع للتطبيق يعيد يسأل ويحجب إذا مفعّل؛ والناجح يأجّل', async () => {
+    const p = await mkGatePage({ native: true, platform: 'android', version: '3.4', resp: 'throw' });
+    try {
+      await p.waitForFunction(() => (window.__rpcCalls || []).some(c => c.name === 'tajammo_app_gate_get'), null, { timeout: 4000 });
+      const r = await p.evaluate(async () => {
+        const calls = () => (window.__rpcCalls || []).filter(c => c.name === 'tajammo_app_gate_get').length;
+        const resume = () => window.__gate.listeners.appStateChange.forEach(cb => cb({ isActive: true }));
+        const settle = async () => { await new Promise(r => setTimeout(r, 40)); while (appGate.busy) await new Promise(r => setTimeout(r, 20)); };
+        await settle();
+        const out = { boot: { calls: calls(), checkedAt: appGate.checkedAt } };
+        window.__gateResp = 'missing';                        // رجع والدالة بعدها مو موجودة
+        resume(); await settle();
+        out.missing = { calls: calls(), checkedAt: appGate.checkedAt };
+        window.__gateResp = { android: { force: true, min: '3.5' }, ios: { force: false, min: null } };
+        resume(); await settle();                               // النت رجع وصاحب التطبيق مفعّله
+        out.ok = { calls: calls(), shown: !!document.getElementById('app-gate'), checked: appGate.checkedAt > 0 };
+        resume(); await settle();                               // هسه نجح: الرجوع الجاي بعد ثواني ما يسأل
+        out.after = calls();
+        return out;
+      });
+      if (r.boot.calls !== 1 || r.boot.checkedAt !== 0) throw new Error('أول فتحة فشلت وانحسبت فحص: ' + JSON.stringify(r.boot));
+      if (r.missing.calls !== 2 || r.missing.checkedAt !== 0) throw new Error('بعد الفشل الرجوع ما سأل (أو انحسب): ' + JSON.stringify(r.missing));
+      if (r.ok.calls !== 3 || !r.ok.shown || !r.ok.checked) throw new Error('الرجوع بعد فشلين ما حجب: ' + JSON.stringify(r.ok));
+      if (r.after !== 3) throw new Error('بعد فحص ناجح الرجوع سأل من جديد: ' + r.after);
+    } finally { await p.close(); }
+  });
+
+  await step('إجبار التحديث: بنص مبارزة ما تطلع — تنتظر لحد ما يطلع منها؛ والرجوع للتطبيق يعيد الفحص بس بعد ١٠ دقايق', async () => {
+    const p = await mkGatePage({ native: true, platform: 'android', version: '3.4', resp: GATE_OFF });
+    try {
+      await p.waitForFunction(() => (window.__rpcCalls || []).some(c => c.name === 'tajammo_app_gate_get'), null, { timeout: 4000 });
+      const r = await p.evaluate(async () => {
+        const out = {};
+        const calls = () => (window.__rpcCalls || []).filter(c => c.name === 'tajammo_app_gate_get').length;
+        const resume = () => window.__gate.listeners.appStateChange.forEach(cb => cb({ isActive: true }));
+        while (appGate.busy) await new Promise(r => setTimeout(r, 20));
+        /* رجع للتطبيق بعد شوية: ما نعيد نسأل (أقل من ١٠ دقايق) */
+        const c0 = calls();
+        resume();
+        await new Promise(r => setTimeout(r, 100));
+        out.throttled = calls() - c0;
+        /* بنص مبارزة، وصاحب التطبيق فعّل الإجبار، و١٠ دقايق فاتت */
+        state.screen = 'duel-play';
+        window.__gateResp = { android: { force: true, min: '3.5' }, ios: { force: false, min: null } };
+        appGate.checkedAt = Date.now() - 11 * 60 * 1000;
+        resume();
+        await new Promise(r => setTimeout(r, 2400));
+        out.during = { asked: calls() - c0, shown: !!document.getElementById('app-gate'), blocked: appGate.blocked };
+        /* بالكشف والسؤال الجاي بعده هم مبارزة */
+        state.screen = 'board';
+        await new Promise(r => setTimeout(r, 1700));
+        out.board = !!document.getElementById('app-gate');
+        /* طلع للرئيسية ← تطلع */
+        goto('hub');
+        const t0 = Date.now();
+        while (!document.getElementById('app-gate') && Date.now() - t0 < 4000) await new Promise(r => setTimeout(r, 50));
+        out.after = { shown: !!document.getElementById('app-gate'), ms: Date.now() - t0 };
+        return out;
+      });
+      if (r.throttled !== 0) throw new Error('رجع للتطبيق بعد ثواني وانسأل السيرفر من جديد');
+      if (r.during.asked !== 1 || r.during.shown || r.during.blocked !== 'android') throw new Error('بنص المبارزة: ' + JSON.stringify(r.during));
+      if (r.board) throw new Error('طلعت بنص لعبة الفئات');
+      if (!r.after.shown) throw new Error('بعد ما طلع من اللعبة الشاشة ما طلعت: ' + JSON.stringify(r.after));
+    } finally { await p.close(); }
+  });
+  await gateCtx.close();
+
+  /* ======================================================================
+     لوحة الإدارة: تبويب «إجبار التحديث» — للمشرف بس (المحرر ما يشوفه ولا يناديه)،
+     الحفظ بـtajammo_app_gate_set(p_platform, p_force, p_min)، تحذير قبل التفعيل،
+     ورسالة واضحة إذا الدوال بعدها مو موجودة. admin.html مو بـwww (ما ينبني)،
+     فنقدّمه من جذر المشروع، وعميل Supabase مزيّف خاص بيه.
+     ====================================================================== */
+  console.log('\nلوحة الإدارة: إجبار التحديث');
+  const ADMIN_SHIM = `
+window.supabase = { createClient: function(){
+  var q = function(){
+    var p = new Proxy(function(){}, {
+      get: function(t, k){
+        if (k === 'then') return function(res, rej){ return Promise.resolve({ data: [], error: null, count: 0 }).then(res, rej); };
+        return function(){ return p; };
+      },
+      apply: function(){ return p; }
+    });
+    return p;
+  };
+  return {
+    auth: {
+      getSession: async function(){ return { data: { session: { user: { email: 'owner@example.test' } } }, error: null }; },
+      signOut: async function(){ return { error: null }; },
+      signInWithPassword: async function(){ return { data: null, error: { message: 'no' } }; },
+      onAuthStateChange: function(){ return { data: { subscription: { unsubscribe: function(){} } } }; }
+    },
+    rpc: async function(name, params){
+      (window.__adminCalls = window.__adminCalls || []).push({ name: name, params: params === undefined ? null : JSON.parse(JSON.stringify(params)) });
+      if (name === 'is_app_admin') return { data: window.__role === 'admin', error: null };
+      if (name === 'is_content_editor') return { data: window.__role === 'editor', error: null };
+      if (name === 'bank_topic_stats') return { data: [], error: null };
+      if (name === 'tajammo_app_gate_get' || name === 'tajammo_app_gate_set') {
+        if (window.__gateMissing) return { data: null, error: { code: 'PGRST202', message: 'Could not find the function public.' + name + ' in the schema cache' } };
+        if (name === 'tajammo_app_gate_get') return { data: JSON.parse(JSON.stringify(window.__gateDb)), error: null };
+        window.__gateDb[params.p_platform] = { force: params.p_force, min: params.p_min };
+        return { data: { platform: params.p_platform, force: params.p_force, min: params.p_min, updated_at: '2026-12-17T00:00:00Z' }, error: null };
+      }
+      return { data: null, error: null };
+    },
+    from: q, storage: { from: q }, channel: q, removeChannel: function(){}
+  };
+} };`;
+  const ADMIN_HTML = fs.readFileSync(path.join(__dirname, '..', 'admin.html'), 'utf8');
+  const adminCtx = await browser.newContext();
+  await adminCtx.route('**/*', route => {
+    const url = route.request().url();
+    if (url === BASE + '/admin.html') return route.fulfill({ status: 200, contentType: 'text/html; charset=utf-8', body: ADMIN_HTML });
+    if (url.includes('unpkg.com') && url.includes('supabase')) return route.fulfill({ status: 200, contentType: 'application/javascript', body: ADMIN_SHIM });
+    return route.abort();
+  });
+  const mkAdminPage = async role => {
+    const p = await adminCtx.newPage();
+    p.on('pageerror', e => errors.push('PAGEERROR (لوحة الإدارة): ' + e.message));
+    await p.addInitScript(role => {
+      window.__role = role;
+      window.__gateDb = { android: { force: false, min: null }, ios: { force: true, min: '3.4' } };
+    }, role);
+    await p.goto(BASE + '/admin.html', { waitUntil: 'domcontentloaded' });
+    await p.waitForFunction(() => !document.getElementById('panel').classList.contains('hidden'), null, { timeout: 5000 });
+    return p;
+  };
+  const gateSetCalls = p => p.evaluate(() => (window.__adminCalls || []).filter(c => c.name === 'tajammo_app_gate_set').map(c => c.params));
+
+  await step('لوحة الإدارة: المشرف يشوف «إجبار التحديث» بالحالة المحفوظة، والحفظ يرسل (p_platform, p_force, p_min) بعد تحذير «لازم تكون منشورة»', async () => {
+    const p = await mkAdminPage('admin');
+    const dialogs = [];
+    let answer = true;
+    p.on('dialog', d => { dialogs.push(d.message()); answer ? d.accept() : d.dismiss(); });
+    try {
+      const vis = await p.evaluate(() => !document.getElementById('tab-btn-u').classList.contains('hidden'));
+      if (!vis) throw new Error('زر التبويب مخفي عن المشرف');
+      await p.click('#tab-btn-u');
+      await p.waitForFunction(() => document.getElementById('u-now-ios').textContent.indexOf('مفعّل') !== -1, null, { timeout: 3000 });
+      const s0 = await p.evaluate(() => ({ shown: !document.getElementById('tab-u').classList.contains('hidden'),
+        fa: document.getElementById('u-force-android').checked, fi: document.getElementById('u-force-ios').checked,
+        mi: document.getElementById('u-min-ios').value, ma: document.getElementById('u-min-android').value,
+        ph: document.getElementById('u-min-android').placeholder, na: document.getElementById('u-now-android').textContent,
+        labels: document.getElementById('tab-u').textContent }));
+      if (!s0.shown || s0.fa || !s0.fi || s0.mi !== '3.4' || s0.ma !== '' || s0.ph !== '3.5' || s0.na.indexOf('مطفّي') === -1) throw new Error('الحالة المحفوظة: ' + JSON.stringify(s0));
+      for (const w of ['أندرويد', 'آيفون', 'إجبار التحديث', 'أقل نسخة مسموحة', 'حفظ'])
+        if (s0.labels.indexOf(w) === -1) throw new Error('ناقص «' + w + '»');
+
+      /* (١) تفعيل بلا رقم ← رسالة، بلا تحذير ولا نداء */
+      await p.check('#u-force-android');
+      await p.click('#u-save-android');
+      const m1 = await p.textContent('#u-msg-android');
+      if ((await gateSetCalls(p)).length || dialogs.length || m1.indexOf('أقل نسخة') === -1) throw new Error('إجبار بلا رقم: ' + m1);
+      /* (٢) رقم غلط */
+      await p.fill('#u-min-android', '3.5beta');
+      await p.click('#u-save-android');
+      if ((await gateSetCalls(p)).length || dialogs.length) throw new Error('رقم غلط انرسل');
+      /* (٢ب) قسم أطول من ٦ أرقام: التطبيق ما يفهمه (= ما يحجب)، فاللوحة ترفضه — نفس قاعدة قاعدة البيانات */
+      for (const bad of ['1234567', '3.5.1000000', '3.5.1.2']) {
+        await p.fill('#u-min-android', bad);
+        await p.click('#u-save-android');
+        if ((await gateSetCalls(p)).length || dialogs.length) throw new Error('رقم ما يفهمه التطبيق انرسل: ' + bad);
+      }
+      /* (٢ج) تعديل بآيفون ما انحفظ — لازم يبقى بعد ما نحفظ أندرويد */
+      await p.fill('#u-min-ios', '3.6');
+      /* (٣) تحذير وانلغى ← ما ينرسل */
+      await p.fill('#u-min-android', '٣٫٥');
+      answer = false;
+      await p.click('#u-save-android');
+      await p.waitForTimeout(150);
+      if ((await gateSetCalls(p)).length || dialogs.length !== 1) throw new Error('بعد «إلغاء» انرسل: ' + JSON.stringify(dialogs));
+      /* (٤) تحذير ووافق ← ينرسل والرقم العربي يتحول */
+      answer = true;
+      await p.click('#u-save-android');
+      await p.waitForFunction(() => document.getElementById('u-msg-android').textContent.indexOf('انحفظ') !== -1, null, { timeout: 3000 });
+      const c1 = await gateSetCalls(p);
+      if (JSON.stringify(c1) !== JSON.stringify([{ p_platform: 'android', p_force: true, p_min: '3.5' }])) throw new Error('نداء الحفظ: ' + JSON.stringify(c1));
+      const d = dialogs[1] || '';
+      for (const w of ['3.5', 'Google Play', 'منشورة', 'أقدم'])
+        if (d.indexOf(w) === -1) throw new Error('التحذير ناقص «' + w + '»: ' + d);
+      const now = await p.textContent('#u-now-android');
+      if (now.indexOf('مفعّل') === -1 || now.indexOf('3.5') === -1) throw new Error('الحالة بعد الحفظ: ' + now);
+      const ios = await p.evaluate(() => ({ min: document.getElementById('u-min-ios').value, force: document.getElementById('u-force-ios').checked,
+                                           now: document.getElementById('u-now-ios').textContent }));
+      if (ios.min !== '3.6' || !ios.force || ios.now.indexOf('3.4') === -1) throw new Error('حفظ أندرويد مسح تعديل آيفون (أو غيّر المحفوظ): ' + JSON.stringify(ios));
+      /* (٥) إطفاء آيفون ← بلا تحذير */
+      await p.uncheck('#u-force-ios');
+      await p.click('#u-save-ios');
+      await p.waitForFunction(() => document.getElementById('u-msg-ios').textContent.indexOf('انحفظ') !== -1, null, { timeout: 3000 });
+      const c2 = (await gateSetCalls(p))[1];
+      if (JSON.stringify(c2) !== JSON.stringify({ p_platform: 'ios', p_force: false, p_min: '3.6' }) || dialogs.length !== 2) throw new Error('إطفاء آيفون: ' + JSON.stringify([c2, dialogs.length]));
+      /* (٦) الدوال مو موجودة بعد (force-update.sql ما انطبق) ← رسالة واضحة */
+      await p.evaluate(() => { window.__gateMissing = true; });
+      await p.click('#tabs button[data-t="q"]');
+      await p.click('#tab-btn-u');
+      await p.waitForFunction(() => document.getElementById('u-msg').textContent.indexOf('force-update.sql') !== -1, null, { timeout: 3000 });
+      const dis = await p.evaluate(() => [document.getElementById('u-save-android').disabled, document.getElementById('u-save-ios').disabled]);
+      if (!dis[0] || !dis[1]) throw new Error('أزرار الحفظ لازم تنقفل إذا الدوال مو موجودة');
+    } finally { await p.close(); }
+  });
+
+  await step('لوحة الإدارة: المحرر ما يشوف «إجبار التحديث» ولا ينادي دوالها', async () => {
+    const p = await mkAdminPage('editor');
+    try {
+      const r = await p.evaluate(async () => {
+        const out = { btnHidden: document.getElementById('tab-btn-u').classList.contains('hidden') };
+        document.getElementById('tab-btn-u').click();            // حتى لو انضغط برمجياً
+        await new Promise(r => setTimeout(r, 200));
+        out.tabHidden = document.getElementById('tab-u').classList.contains('hidden');
+        out.calls = (window.__adminCalls || []).filter(c => /^tajammo_app_gate/.test(c.name)).length;
+        out.editor = document.body.classList.contains('is-editor');
+        return out;
+      });
+      if (!r.btnHidden || !r.tabHidden || r.calls || !r.editor) throw new Error('المحرر: ' + JSON.stringify(r));
+    } finally { await p.close(); }
+  });
+  await adminCtx.close();
+
 
   console.log('\nأخطاء جافاسكربت غير متوقعة');
   if (errors.length) { console.log('  ✗ ' + errors.join('\n  ')); fail++; }

@@ -114,7 +114,9 @@ function friendsSanitize(d){
     friends: list(d.friends, f => friendId(f.id) ? {
       id: f.id, name: friendStr(f.name, FRIEND_NAME_MAX) || 'لاعب', look: friendLook(f),
       games: friendInt(f.duel_games), wins: friendInt(f.duel_wins),
-      best: Math.min(friendInt(f.duel_best), DUEL_Q_COUNT * 150)
+      /* أقصى سكور ممكن بأي جولة: ٧ × ٢٠٠ = ١٤٠٠ (زيادة السرعة لحد ١٠٠). 3.3/3.4 تحدّه
+         ١٠٥٠ — عرض بس، المحفوظ بالسيرفر صحيح */
+      best: Math.min(friendInt(f.duel_best), DUEL_Q_COUNT * DUEL_PTS_MAX)
     } : null),
     incoming: list(d.incoming, r => (friendId(r.request_id) && friendId(r.id)) ? {
       req: r.request_id, id: r.id, name: friendStr(r.name, FRIEND_NAME_MAX) || 'لاعب', look: friendLook(r)

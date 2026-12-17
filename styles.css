@@ -694,6 +694,17 @@
     100%{ transform:translateY(110vh) rotate(260deg); opacity:0; }
   }
 
+  /* إجبار التحديث (js/main.js): فوق كلشي حتى احتفال الفوز، وما تنسد */
+  .app-gate{ position:fixed; inset:0; z-index:10000; display:flex; align-items:center; justify-content:center;
+    padding:calc(24px + env(safe-area-inset-top)) 20px calc(24px + env(safe-area-inset-bottom));
+    background:linear-gradient(180deg, var(--bg-2), var(--bg)); overflow:auto; overscroll-behavior:contain; }
+  .app-gate-card{ width:100%; max-width:360px; text-align:center; padding:28px 20px; border-radius:20px;
+    background:var(--panel); border:1px solid var(--line); }
+  .app-gate-icon{ font-size:44px; margin-bottom:8px; }
+  .app-gate-title{ font-family:'Changa', sans-serif; font-size:22px; font-weight:800; color:var(--ivory); margin-bottom:8px; }
+  .app-gate-sub{ color:var(--muted); font-size:14.5px; line-height:1.7; margin-bottom:18px; }
+  .app-gate-btn{ display:block; width:100%; box-sizing:border-box; text-decoration:none; text-align:center; }
+
   /* ---------- الثيمات (data-theme على html) ---------- */
   :root[data-theme="night"]{
     --bg:#0E1424; --bg-2:#0A0F1C; --panel:#161F36; --panel-2:#1D2844;
@@ -965,6 +976,17 @@
   .duel-picker .avatar{border-color:var(--line);}
   .duel-picker.me .avatar{border:2px solid var(--gold);}
   .duel-status{margin-top:14px; text-align:center; color:var(--muted); font-size:14px;}
+  /* بالكشف: نقاط ووقت كل لاعب بهذا السؤال («+١٤٢ (١٫٥ ث)») — حبوب تلف لسطر ثاني */
+  .duel-rv{display:flex; flex-wrap:wrap; justify-content:center; gap:6px; margin-top:10px;}
+  .duel-rv-item{display:inline-flex; align-items:center; gap:5px; max-width:100%; min-width:0; padding:3px 10px 3px 5px;
+    border-radius:999px; border:1px solid var(--line); background:var(--bg-2); font-size:12.5px; white-space:nowrap;}
+  .duel-rv-item.me{border-color:var(--gold);}
+  .duel-rv-name{color:var(--muted);}
+  .duel-rv-res{font-weight:700; color:var(--ivory);}
+  .duel-rv-item.ok .duel-rv-res{color:var(--sage);}
+  .duel-rv-item.bad .duel-rv-res{color:var(--rose);}
+  .duel-rv-item.none .duel-rv-res{color:var(--muted); font-weight:500;}
+  .duel-rv-t{color:var(--ivory); font-weight:500; opacity:.75;}
   /* نهاية المبارزة: حفظ السكور + أزرار الصداقة جنب كل لاعب */
   .duel-rec{margin:4px auto 10px;}
   .duel-rec-hint{text-align:center; margin:0 0 10px;}
