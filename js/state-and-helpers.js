@@ -285,8 +285,12 @@ function startTeamScoreRun(){
   state.teamHandles = loadSavedTeamHandles();
 }
 
-    function goto(screen){ if(state.screen!==screen) state.history.push(state.screen); state.screen = screen; render(); window.scrollTo({top:0, behavior:'smooth'}); }
-    function goBack(){ if(state.history.length){ state.screen = state.history.pop(); render(); window.scrollTo({top:0, behavior:'smooth'}); } }
+    function goto(screen){ if(state.screen!==screen && !screenLeaveOk(screen)) return; if(state.screen!==screen) state.history.push(state.screen); state.screen = screen; render(); window.scrollTo({top:0, behavior:'smooth'}); }
+    function goBack(){ if(state.history.length){ if(!screenLeaveOk(state.history[state.history.length - 1])) return; state.screen = state.history.pop(); render(); window.scrollTo({top:0, behavior:'smooth'}); } }
+/* شاشة تريد تسأل قبل ما نطلع منها (مثلاً «تطلع؟ أجوبتك تروح» بـ«متفاهمين؟») — false = نبقى */
+function screenLeaveOk(next){
+  return typeof matchLeaveGuard !== 'function' || matchLeaveGuard(next) !== false;
+}
 
 function escapeAttr(s){
   return (s||'').replace(/&/g,'&amp;').replace(/"/g,'&quot;').replace(/</g,'&lt;');

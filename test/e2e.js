@@ -1440,7 +1440,7 @@ const CANNED_BANK = (() => {
      مربعات صغيرة. سبب التغيير: المربعات القديمة كانت أيقونات خطية بلا زر،
      واللاعب يقراها كروابط إعدادات مو كألعاب. السادسة «مبارزة» (أونلاين)
      رسمتها إيموجي لحد ما تجهز صورتها. */
-  await step('ست بطاقات ألعاب متساوية، كل وحدة برسمة وزر', async () => {
+  await step('سبع بطاقات ألعاب متساوية، كل وحدة برسمة وزر', async () => {
     const r = await page.evaluate(() => {
       const cards = [...document.querySelectorAll('.game-cards .game-card')];
       return {
@@ -1452,12 +1452,12 @@ const CANNED_BANK = (() => {
         legacy: document.querySelectorAll('.feature-card, .game-tile, .game-grid').length
       };
     });
-    if (r.n !== 6) throw new Error('عدد البطاقات: ' + r.n);
-    for (const id of ['card-cat','card-whoami','card-shd','card-spy','card-bomb','card-duel'])
+    if (r.n !== 7) throw new Error('عدد البطاقات: ' + r.n);
+    for (const id of ['card-cat','card-whoami','card-shd','card-spy','card-bomb','card-duel','card-match'])
       if (!r.ids.includes(id)) throw new Error('بطاقة ناقصة: ' + id);
-    if (r.withArt !== 6) throw new Error('بطاقات بلا رسمة: ' + (6 - r.withArt));
-    if (r.withCta !== 6) throw new Error('بطاقات بلا زر «العب»: ' + (6 - r.withCta));
-    if (r.withChip !== 6) throw new Error('بطاقات بلا عدد لاعبين: ' + (6 - r.withChip));
+    if (r.withArt !== 7) throw new Error('بطاقات بلا رسمة: ' + (7 - r.withArt));
+    if (r.withCta !== 7) throw new Error('بطاقات بلا زر «العب»: ' + (7 - r.withCta));
+    if (r.withChip !== 7) throw new Error('بطاقات بلا عدد لاعبين: ' + (7 - r.withChip));
     if (r.legacy !== 0) throw new Error('بقايا التصميم القديم بالصفحة: ' + r.legacy);
   });
 
@@ -8740,6 +8740,1019 @@ window.supabase = { createClient: function(){
     }
   });
   await staffCtx.close();
+
+  /* ============================ «متفاهمين؟» 🤝 ============================
+     سيرفر مزيّف بالصفحة (__MS) يقلّد العقد («Claude outputs/match/contract.md»): نفس
+     أسماء الدوال والمعاملات والـstatus. نصها الحقيقي وفحوصاتها بـ match.sql وmatch-test.sql.
+     الأسئلة هنا أسئلة تجربة مكتوبة بالاختبار (مو المحتوى الحقيقي). */
+  console.log('\nمتفاهمين؟ 🤝 (أونلاين بكود)');
+  const matchFake = () => {
+    const ok = d => ({ data: d, error: null });
+    const sha = async s => Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(s))),
+                                      b => b.toString(16).padStart(2, '0')).join('');
+    const iso = ms => new Date(Date.now() + ms).toISOString();
+    const MS = window.__MS = { ch: {}, att: {}, force: {}, nextCodes: [], n: 0, sha,
+      prompts: Array.from({ length: 12 }, (_, i) => ({ id: 101 + i, grp: ['يومياتي', 'أكل وعزايم', 'لو صار'][i % 3],
+        text: 'سؤال تجربة ' + (101 + i), opts: ['أ' + (101 + i), 'ب' + (101 + i), 'ج' + (101 + i), 'د' + (101 + i)], active: true })) };
+    MS.addCh = (code, picks, o) => {
+      o = o || {};
+      MS.ch[code] = { code, ids: o.ids || [101, 102, 103, 104, 105, 106, 107], picks: picks.slice(), avatar: o.avatar === undefined ? 4 : o.avatar,
+        hash: o.hash || '0'.repeat(64), closed: !!o.closed, is_demo: !!o.demo,
+        expires_at: o.demo ? null : (o.expires_at || iso(6 * 864e5)), reply_to: o.reply_to || null, reply_attempt: o.reply_attempt || null };
+      /* «اقلبها» نسخة لحظة الإنشاء (مثل match.sql): بصمة صاحب الأصلي ونتيجة المحاولة — ما نرجع للأصلي بعدين */
+      if (o.reply_to) { MS.ch[code].reply_hash = MS.ch[o.reply_to].hash; MS.ch[code].reply_score = MS.att[o.reply_attempt].score; }
+      return MS.ch[code];
+    };
+    /* محاولة خالصة من «لاعب ثاني» (مباشرة بالسيرفر المزيّف) */
+    MS.addAtt = (code, picks, o) => {
+      const c = MS.ch[code], id = 'att-' + (++MS.n) + '-0000-4000-8000-000000000000';
+      const score = picks.filter((p, i) => p === c.picks[i]).length;
+      MS.att[id] = { id, code, avatar: (o && o.avatar) || 0, picks: picks.slice(), score,
+        finished_at: picks.length === 7 ? new Date(Date.now() - ((o && o.agoMs) || 0)).toISOString() : null, pair: false };
+      return id;
+    };
+    MS.addCh('482913', [1, 1, 2, 0, 3, 2, 1]);
+    MS.addCh('615243', [0, 0, 0, 0, 0, 0, 0], { avatar: 7 });
+    MS.addCh('777777', [0, 1, 2, 3, 0, 1, 2], { demo: true, avatar: 1 });
+    const finished = code => Object.values(MS.att).filter(a => a.code === code && a.finished_at);
+    const live = c => c.is_demo || Date.parse(c.expires_at) > Date.now();
+    const forced = name => {
+      const f = MS.force[name];
+      if (f === undefined) return null;
+      delete MS.force[name];
+      if (f === 'throw') throw new Error('Failed to fetch');
+      return ok(f);
+    };
+    const bad = () => ok({ status: 'bad_input' });
+    const isPick = v => Number.isInteger(v) && v >= 0 && v <= 3;
+    window.__rpcMock = {
+      tajammo_match_prompts_get: async () => forced('prompts') ||
+        ok({ status: 'ok', prompts: MS.prompts.filter(p => p.active).map(p => ({ id: p.id, grp: p.grp, text: p.text, opts: p.opts.slice() })) }),
+      tajammo_match_create: async q => {
+        const f = forced('create'); if (f) return f;
+        if (!Array.isArray(q.p_prompt_ids) || q.p_prompt_ids.length !== 7 || new Set(q.p_prompt_ids).size !== 7) return bad();
+        if (!Array.isArray(q.p_picks) || q.p_picks.length !== 7 || !q.p_picks.every(isPick)) return bad();
+        if (!Number.isInteger(q.p_avatar) || q.p_avatar < 0 || q.p_avatar > 11 || !/^[0-9a-f]{64}$/.test(q.p_secret_hash || '')) return bad();
+        if ((q.p_reply_code == null) !== (q.p_reply_attempt == null)) return bad();
+        if (q.p_prompt_ids.some(id => !MS.prompts.some(p => p.id === id && p.active))) return ok({ status: 'stale_prompts' });
+        const code = MS.nextCodes.shift() || String(300000 + (++MS.n));
+        let rto = null, ratt = null;
+        if (q.p_reply_code) {
+          const o = MS.ch[q.p_reply_code], a = MS.att[q.p_reply_attempt];
+          if (o && !o.is_demo && live(o) && a && a.code === o.code && a.finished_at) { rto = o.code; ratt = a.id; }
+        }
+        const c = MS.addCh(code, q.p_picks, { ids: q.p_prompt_ids, avatar: q.p_avatar, hash: q.p_secret_hash, reply_to: rto, reply_attempt: ratt, expires_at: iso(7 * 864e5) });
+        return ok({ status: 'ok', code, expires_at: c.expires_at, reply: !!rto });
+      },
+      tajammo_match_open: async q => {
+        const f = forced('open'); if (f) return f;
+        if (!/^[1-9][0-9]{5}$/.test(q.p_code || '')) return bad();
+        const c = MS.ch[q.p_code];
+        if (!c) return ok({ status: 'not_found' });
+        if (!live(c)) return ok({ status: 'expired' });
+        return ok({ status: 'ok', code: c.code, avatar: c.avatar, count: finished(c.code).length, closed: c.closed,
+          expires_at: c.expires_at, is_demo: c.is_demo, reply_hint: c.reply_hash ? c.reply_hash.slice(0, 16) : null,
+          prompts: c.ids.map(id => { const p = MS.prompts.find(x => x.id === id); return { id, text: p.text, opts: p.opts.slice() }; }) });
+      },
+      tajammo_match_start: async q => {
+        const f = forced('start'); if (f) return f;
+        const c = MS.ch[q.p_code];
+        if (!c) return ok({ status: 'not_found' });
+        if (!live(c)) return ok({ status: 'expired' });
+        if (c.closed) return ok({ status: 'closed' });
+        const id = 'att-' + (++MS.n) + '-0000-4000-8000-000000000000';
+        MS.att[id] = { id, code: c.code, avatar: q.p_avatar, picks: [], score: 0, finished_at: null, pair: false };
+        return ok({ status: 'ok', attempt: id });
+      },
+      tajammo_match_guess: async q => {
+        const f = forced('guess'); if (f) return f;
+        if (!Number.isInteger(q.p_idx) || q.p_idx < 0 || q.p_idx > 6 || !isPick(q.p_pick)) return bad();
+        const a = MS.att[q.p_attempt];
+        if (!a) return ok({ status: 'not_found' });
+        const c = MS.ch[a.code], n = a.picks.length;
+        if (q.p_idx > n) return ok({ status: 'out_of_order', next: n });
+        if (q.p_idx === n) {
+          if (!live(c)) return ok({ status: 'expired' });
+          if (c.closed) return ok({ status: 'closed' });
+          a.picks.push(q.p_pick);
+          if (q.p_pick === c.picks[n]) a.score++;
+          if (a.picks.length === 7) a.finished_at = new Date().toISOString();
+        }
+        /* done بس للسؤال الأخير (idx 6) على محاولة خالصة — إعادة سؤال قبله = المحفوظ ويّا next 7 */
+        const i = q.p_idx, done = a.picks.length === 7 && i === 6;
+        const r = { status: 'ok', idx: i, pick: a.picks[i], creator_pick: c.picks[i], correct: a.picks[i] === c.picks[i], next: a.picks.length, done };
+        if (done) {
+          r.score = a.score; r.pct = Math.round(a.score / 7 * 100);
+          if (c.reply_hash && q.p_my_secret && c.reply_hash === await sha(q.p_my_secret)) {
+            const their = Math.round(c.reply_score / 7 * 100);
+            r.pair_pct = Math.round((their + r.pct) / 2); r.their_pct = their; a.pair = true;
+          }
+        }
+        return ok(r);
+      },
+      tajammo_match_board: async q => {
+        const f = forced('board'); if (f) return f;
+        const c = MS.ch[q.p_code];
+        if (!c) return ok({ status: 'not_found' });
+        if (!live(c)) return ok({ status: 'expired' });
+        const a = q.p_attempt && MS.att[q.p_attempt];
+        const mineOk = !!(a && a.code === c.code && a.finished_at);
+        const creator = !!(q.p_secret && await sha(q.p_secret) === c.hash);
+        if (!mineOk && !creator) return ok({ status: 'not_allowed' });
+        const rows = finished(c.code).sort((x, y) => Date.parse(y.finished_at) - Date.parse(x.finished_at))
+          .map(x => Object.assign({ avatar: x.avatar, pct: Math.round(x.score / 7 * 100), finished_at: x.finished_at, me: x.id === q.p_attempt },
+                                  creator ? { pair: x.pair } : {}));
+        return ok({ status: 'ok', rows, count: rows.length, closed: c.closed, is_creator: creator });
+      },
+      tajammo_match_close: async q => {
+        const f = forced('close'); if (f) return f;
+        const c = MS.ch[q.p_code];
+        if (!c) return ok({ status: 'not_found' });
+        if (c.is_demo || await sha(q.p_secret || '') !== c.hash) return ok({ status: 'not_allowed' });
+        c.closed = true;
+        return ok({ status: 'ok' });
+      },
+      /* صاحب الكود بس: الرمز لازم يطابق البصمة، وإلا found:false */
+      tajammo_match_counts: async q => {
+        const f = forced('counts'); if (f) return f;
+        if (!Array.isArray(q.p_codes) || !Array.isArray(q.p_secrets) || q.p_codes.length > 20 || q.p_codes.length !== q.p_secrets.length ||
+            !q.p_secrets.every(s => /^[0-9a-f]{64}$/.test(s || ''))) return bad();
+        const items = [];
+        for (let k = 0; k < q.p_codes.length; k++) {
+          const code = q.p_codes[k], c = MS.ch[code];
+          items.push(c && c.hash === await sha(q.p_secrets[k]) ? { code, found: true, count: finished(code).length, closed: c.closed, expired: !live(c) }
+                                                               : { code, found: false, count: 0, closed: false, expired: true });
+        }
+        return ok({ status: 'ok', items });
+      }
+    };
+    window.__mt = {
+      sleep: ms => new Promise(r => setTimeout(r, ms)),
+      until: async (f, ms, what) => {
+        const t0 = Date.now();
+        while (!f()) {
+          if (Date.now() - t0 > (ms || 4000)) throw new Error('ما صار: ' + (what || String(f)));
+          await new Promise(r => setTimeout(r, 15));
+        }
+      },
+      calls: n => (window.__rpcCalls || []).filter(c => c.name === n).map(c => JSON.parse(JSON.stringify(c.params || {}))),
+      txt: el => (el ? el.textContent : '').replace(/\s+/g, ' ').trim(),
+      sha,
+      confirm0: window.confirm,
+      reset: () => {
+        ['tajammo.matchMine.v1', 'tajammo.matchPlayed.v1', 'tajammo.matchPrompts.v1', 'tajammo.matchAvatar.v1', 'tajammo.matchDemoDone.v1']
+          .forEach(k => localStorage.removeItem(k));
+        window.__rpcCalls = [];
+        window.confirm = __mt.confirm0;
+        match.counts = {}; match.demoGone = false; match.draft = null; match.ch = null; match.g = null; match.error = '';
+        match.homeError = ''; match.busy = false; match.opening = '';
+        state.history = []; state.screen = 'hub'; render();
+      },
+      type: (sel, v) => { const i = document.querySelector(sel); i.value = v; i.dispatchEvent(new Event('input')); },
+      /* حزورة كاملة: wantFor(i, creatorPick) يرجّع الخيار (canonical) اللي نضغطه */
+      play: async wantFor => {
+        const { until } = __mt;
+        const seen = [];
+        for (let i = 0; i < 7; i++) {
+          await until(() => state.screen === 'match-guess' && match.g && !match.g.reveal && !match.g.sending && match.g.idx === i, 3000, 'السؤال ' + (i + 1));
+          const cp = __MS.ch[match.g.code].picks[i];
+          const want = wantFor(i, cp);
+          const btns = [...document.querySelectorAll('.match-opt')];
+          const order = btns.map(b => +b.getAttribute('data-c'));
+          btns.find(b => +b.getAttribute('data-c') === want).click();
+          await until(() => (match.g && match.g.reveal) || state.screen === 'match-result', 3000, 'كشف ' + (i + 1));
+          const rv = document.querySelector('#match-reveal');
+          const corr = document.querySelector('.match-opt.correct'), wrong = document.querySelector('.match-opt.wrong');
+          seen.push({ want, cp, order, step: __mt.txt(document.querySelector('.match-step')), reveal: __mt.txt(rv),
+            correct: corr ? +corr.getAttribute('data-c') : null, wrong: wrong ? +wrong.getAttribute('data-c') : null });
+        }
+        await until(() => state.screen === 'match-result', 3000, 'شاشة النتيجة');
+        return seen;
+      }
+    };
+  };
+  const matchCtx = await browser.newContext();
+  await matchCtx.route('**/*', routeAll);
+  const mkMatchPage = async url => {
+    const p = await matchCtx.newPage();
+    p.on('pageerror', e => errors.push('PAGEERROR (متفاهمين): ' + e.message + ' @ ' +
+      String(e.stack || '').split(/\r?\n/).slice(1, 3).map(x => x.trim()).join(' | ')));
+    await p.addInitScript(matchFake);
+    await p.goto(url || BASE, { waitUntil: 'domcontentloaded' });
+    await p.waitForFunction(() => typeof openMatch === 'function' && typeof sb !== 'undefined' && sb && document.querySelector('#app'));
+    await p.evaluate(() => { try { localStorage.setItem('tajammo.feedbackIntroSeen', '1'); } catch (e) {} window.__matchRevealMs = 200; });
+    return p;
+  };
+  const mp = await mkMatchPage();
+
+  await step('متفاهمين؟: بطاقة 🤝 «جديد · أونلاين» بالرئيسية (بعد المبارزة) تفتح شاشتها، والعناوين، وAPP_GATE_BUSY_SCREENS', async () => {
+    const r = await mp.evaluate(() => {
+      __mt.reset();
+      const c = document.querySelector('#card-match');
+      const out = { has: !!c, idx: HUB_GAMES.findIndex(g => g.id === 'card-match'), first: HUB_GAMES[0].id,
+        badge: __mt.txt(c && c.querySelector('.gc-badge')), title: __mt.txt(c && c.querySelector('.gc-title')),
+        chip: __mt.txt(c && c.querySelector('.gc-chip')), art: __mt.txt(c && c.querySelector('.gc-art-emoji')) };
+      c.click();
+      out.screen = state.screen;
+      out.crumb = __mt.txt(document.querySelector('.crumb'));
+      out.btns = !!document.querySelector('#match-new') && !!document.querySelector('#match-have');
+      out.gate = ['match-make', 'match-guess'].every(s => APP_GATE_BUSY_SCREENS.indexOf(s) !== -1) &&
+                 ['match-home', 'match-made', 'match-result', 'match-board', 'match-join'].every(s => APP_GATE_BUSY_SCREENS.indexOf(s) === -1);
+      return out;
+    });
+    if (!r.has || r.title !== 'متفاهمين؟' || r.badge !== 'جديد' || r.chip.indexOf('أونلاين') === -1 || r.art !== '🤝') throw new Error('البطاقة: ' + JSON.stringify(r));
+    if (r.first !== 'card-duel' || r.idx !== 1) throw new Error('المبارزة أول وبعدها متفاهمين: ' + JSON.stringify(r));
+    if (r.screen !== 'match-home' || !r.btns || r.crumb.indexOf('متفاهمين؟') === -1) throw new Error('شاشة البداية: ' + JSON.stringify(r));
+    if (!r.gate) throw new Error('APP_GATE_BUSY_SCREENS لازم بيها match-make وmatch-guess بس');
+  });
+
+  await step('متفاهمين؟: «سوّي تحدي» — الأسئلة تنجاب وتنحفظ، ٣/٧ و«بدّل السؤال» مرتين بس، الوجه، والإنشاء يرجّع كود ويحفظ الرمز (بصمته بس للسيرفر)', async () => {
+    const r = await mp.evaluate(async () => {
+      const { until, txt, calls, sleep } = __mt;
+      __mt.reset();
+      __MS.nextCodes = ['531642'];
+      openMatch();
+      document.querySelector('#match-new').click();
+      await until(() => state.screen === 'match-make' && match.draft && match.draft.items, 3000, 'شاشة الأسئلة');
+      const out = { fetched: calls('tajammo_match_prompts_get').length };
+      const cache = JSON.parse(localStorage.getItem('tajammo.matchPrompts.v1') || 'null');
+      out.cacheN = cache && cache.prompts.length; out.cacheAt = cache && typeof cache.at;
+      out.head1 = txt(document.querySelector('.match-step'));
+      out.opts = [...document.querySelectorAll('.match-opt')].map(b => txt(b));
+      out.qText = txt(document.querySelector('.match-q'));
+      const before = match.draft.items[0].id;
+      document.querySelector('#match-swap').click();
+      const mid = match.draft.items[0].id;
+      document.querySelector('#match-swap').click();
+      out.swapped = before !== mid && mid !== match.draft.items[0].id && before !== match.draft.items[0].id;
+      out.swapOff = document.querySelector('#match-swap').disabled;
+      matchSwap();
+      out.swaps = match.draft.swaps;
+      const picks = [0, 1, 2, 3, 0, 1, 2];
+      for (let i = 0; i < 7; i++) {
+        if (i === 2) out.head3 = txt(document.querySelector('.match-step'));
+        document.querySelector('.match-opt[data-c="' + picks[i] + '"]').click();
+      }
+      out.stage = match.draft.stage;
+      out.faces = document.querySelectorAll('.match-face').length;
+      document.querySelector('.match-face[data-f="3"]').click();
+      out.faceOn = !!document.querySelector('.match-face.on[data-f="3"]');
+      const ids = match.draft.items.map(x => x.id);
+      out.distinct = new Set(ids).size;
+      document.querySelector('#match-create').click();
+      await until(() => state.screen === 'match-made', 3000, 'شاشة الكود');
+      const q = calls('tajammo_match_create');
+      const mine = JSON.parse(localStorage.getItem('tajammo.matchMine.v1') || '[]');
+      out.q = q; out.ids = ids; out.mineN = mine.length; out.mine = mine[0];
+      out.hashOk = !!mine[0] && /^[0-9a-f]{64}$/.test(mine[0].secret) && await __mt.sha(mine[0].secret) === q[0].p_secret_hash;
+      out.secretSent = JSON.stringify(window.__rpcCalls).indexOf(mine[0].secret) !== -1;
+      out.code = txt(document.querySelector('#match-code'));
+      out.wa = decodeURIComponent(document.querySelector('#match-wa').getAttribute('href'));
+      out.expire = txt(document.querySelector('.match-expire'));
+      const cyc = JSON.parse(localStorage.getItem('tajammo.seenCycles.v1') || '{}')['متفاهمين|0'];
+      out.seen = !!cyc && ids.every(id => cyc.s.indexOf('#m' + id) !== -1) && cyc.s.length === 7;
+      out.avatarSaved = localStorage.getItem('tajammo.matchAvatar.v1');
+      let copied = null;
+      Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: t => { copied = t; return Promise.resolve(); } } });
+      document.querySelector('#match-copy').click();
+      await sleep(30);
+      out.copied = copied;
+      out.history = state.history.slice();
+      return out;
+    });
+    if (r.fetched !== 1 || r.cacheN !== 12 || r.cacheAt !== 'number') throw new Error('الأسئلة: ' + JSON.stringify(r));
+    if (r.head1 !== 'جاوب عن نفسك — ١/٧' || r.head3 !== 'جاوب عن نفسك — ٣/٧') throw new Error('العداد: ' + r.head1 + ' / ' + r.head3);
+    if (r.opts.length !== 4 || !/^سؤال تجربة 1\d\d$/.test(r.qText)) throw new Error('السؤال والخيارات: ' + JSON.stringify([r.qText, r.opts]));
+    if (!r.swapped || !r.swapOff || r.swaps !== 2) throw new Error('«بدّل السؤال» مرتين بس: ' + JSON.stringify(r));
+    if (r.stage !== 'face' || r.faces !== 12 || !r.faceOn) throw new Error('اختيار الوجه: ' + JSON.stringify(r));
+    if (r.q.length !== 1) throw new Error('create لازم ينادى مرة: ' + r.q.length);
+    const q = r.q[0];
+    if (JSON.stringify(q.p_prompt_ids) !== JSON.stringify(r.ids) || r.distinct !== 7) throw new Error('p_prompt_ids: ' + JSON.stringify(q));
+    if (JSON.stringify(q.p_picks) !== '[0,1,2,3,0,1,2]' || q.p_avatar !== 3) throw new Error('p_picks/p_avatar: ' + JSON.stringify(q));
+    if ('p_reply_code' in q || 'p_reply_attempt' in q) throw new Error('تحدي عادي بلا معاملات «اقلبها»: ' + JSON.stringify(q));
+    if (!r.hashOk || r.secretSent) throw new Error('الرمز بالجهاز وبصمته (sha256) بس للسيرفر');
+    if (r.mineN !== 1 || r.mine.code !== '531642' || r.mine.reply_to !== null || r.mine.closed !== false || !r.mine.expires_at || typeof r.mine.created_at !== 'number')
+      throw new Error('تحدياتي بالجهاز: ' + JSON.stringify(r.mine));
+    if (r.code !== '٥٣١ ٦٤٢' || r.copied !== '531642') throw new Error('الكود والنسخ: ' + r.code + ' / ' + r.copied);
+    if (r.wa.indexOf('الكود: 531642') === -1 || r.wa.indexOf('https://teaizteaiz46-blip.github.io/tajammo-game/?m=531642') === -1 || r.wa.indexOf('https://wa.me/') !== 0)
+      throw new Error('رسالة الواتساب: ' + r.wa);
+    if (r.expire.indexOf('ينتهي بعد ٧ أيام') === -1) throw new Error('الانتهاء: ' + r.expire);
+    if (!r.seen) throw new Error('الأسئلة السبعة لازم تنحسب «طلعت» بدورة الجهاز بعد ok بس');
+    if (r.avatarSaved !== '3') throw new Error('آخر وجه ما انحفظ: ' + r.avatarSaved);
+    if (r.history[r.history.length - 1] !== 'match-home') throw new Error('رجوع من شاشة الكود لازم لـمتفاهمين: ' + JSON.stringify(r.history));
+  });
+
+  await step('متفاهمين؟: «رجوع» بنص الأجوبة يسأل «تطلع؟ أجوبتك تروح» — لا = نبقى، إي = تروح؛ وبلا أجوبة ما يسأل', async () => {
+    const r = await mp.evaluate(async () => {
+      const { until } = __mt;
+      __mt.reset();
+      const asked = [];
+      let answer = false;
+      window.confirm = m => { asked.push(m); return answer; };
+      openMatch();
+      openMatchMake(null);
+      await until(() => match.draft && match.draft.items, 3000, 'الأسئلة');
+      const out = {};
+      goBack();
+      out.noPicks = { screen: state.screen, asked: asked.length };
+      openMatchMake(null);
+      await until(() => match.draft && match.draft.items, 3000, 'الأسئلة');
+      document.querySelector('.match-opt[data-c="2"]').click();
+      goBack();
+      out.stay = { screen: state.screen, picks: match.draft && match.draft.picks.filter(p => p !== null).length, asked: asked.slice() };
+      goto('hub');
+      out.stayHub = state.screen;
+      answer = true;
+      goBack();
+      out.left = { screen: state.screen, draft: match.draft };
+      window.confirm = __mt.confirm0;
+      return out;
+    });
+    if (r.noPicks.screen !== 'match-home' || r.noPicks.asked !== 0) throw new Error('بلا أجوبة: ' + JSON.stringify(r.noPicks));
+    if (r.stay.screen !== 'match-make' || r.stay.picks !== 1 || r.stay.asked[0] !== 'تطلع؟ أجوبتك تروح') throw new Error('لا = نبقى: ' + JSON.stringify(r.stay));
+    if (r.stayHub !== 'match-make') throw new Error('الشعار/الرئيسية لازم يسأل هم');
+    if (r.left.screen !== 'match-home' || r.left.draft !== null) throw new Error('إي = تروح: ' + JSON.stringify(r.left));
+  });
+
+  await step('متفاهمين؟: «عندي كود» بأرقام عربية ← open، الوجه و«ابدي» ← start، ٧ حزورات (خيارات مخلوطة، تنرسل canonical) ✅/❌ والنسبة ٧١٪ «متفاهمين صدك»', async () => {
+    const r = await mp.evaluate(async () => {
+      const { until, txt, calls } = __mt;
+      __mt.reset();
+      openMatch();
+      document.querySelector('#match-have').click();
+      __mt.type('#match-code-in', '٤٨٢ ٩١٣');
+      document.querySelector('#match-open').click();
+      await until(() => match.ch && state.screen === 'match-join', 3000, 'فتح الكود');
+      const out = { open: calls('tajammo_match_open'), preview: txt(document.querySelector('.match-preview')),
+        board: !!document.querySelector('#match-board-btn'), faces: document.querySelectorAll('.match-preview .match-face').length };
+      document.querySelector('.match-preview .match-face[data-f="5"]').click();
+      document.querySelector('#match-start').click();
+      await until(() => state.screen === 'match-guess', 3000, 'شاشة الحزورة');
+      out.start = calls('tajammo_match_start');
+      out.who = txt(document.querySelector('.match-who'));
+      const rec0 = JSON.parse(localStorage.getItem('tajammo.matchPlayed.v1'))['482913'];
+      out.rec0 = { attempt: rec0.attempt, avatar: rec0.avatar, order: rec0.order, answers: rec0.answers.length, done: rec0.done };
+      out.seen = await __mt.play((i, cp) => i < 5 ? cp : (cp + 1) % 4);
+      out.guess = calls('tajammo_match_guess');
+      out.pct = txt(document.querySelector('#match-pct'));
+      out.label = txt(document.querySelector('#match-label'));
+      out.res = txt(document.querySelector('.match-result'));
+      out.pair = !!document.querySelector('#match-pair');
+      out.flip = txt(document.querySelector('#match-flip'));
+      out.share = decodeURIComponent(document.querySelector('#match-share-res').getAttribute('href'));
+      out.rec = JSON.parse(localStorage.getItem('tajammo.matchPlayed.v1'))['482913'];
+      return out;
+    });
+    if (r.open.length !== 1 || r.open[0].p_code !== '482913') throw new Error('open: ' + JSON.stringify(r.open));
+    if (r.preview.indexOf('حزّر شنو اختار صاحب التحدي') === -1 || r.faces !== 12) throw new Error('البطاقة: ' + r.preview);
+    if (r.board) throw new Error('اللوحة ما تبين قبل ما يخلّص');
+    if (r.who.indexOf('حزّر شنو اختار صاحب التحدي') === -1) throw new Error('رأس الحزورة: ' + r.who);
+    if (r.start.length !== 1 || r.start[0].p_code !== '482913' || r.start[0].p_avatar !== 5) throw new Error('start: ' + JSON.stringify(r.start));
+    if (r.rec0.avatar !== 5 || r.rec0.answers !== 0 || r.rec0.done !== false || r.rec0.order.length !== 7) throw new Error('سجل الحزورة: ' + JSON.stringify(r.rec0));
+    if (!r.seen.every((s, i) => JSON.stringify(s.order) === JSON.stringify(r.rec0.order[i]))) throw new Error('ترتيب الخيارات على الشاشة ≠ المحفوظ');
+    if (r.seen.every(s => JSON.stringify(s.order) === '[0,1,2,3]')) throw new Error('الخيارات ما انخلطت');
+    if (r.guess.length !== 7 || !r.guess.every((q, i) => q.p_idx === i && q.p_pick === r.seen[i].want && q.p_attempt === r.rec0.attempt && !('p_my_secret' in q)))
+      throw new Error('guess: ' + JSON.stringify(r.guess));
+    for (let i = 0; i < 7; i++) {
+      const s = r.seen[i], hit = i < 5;
+      if (s.correct !== s.cp) throw new Error('السؤال ' + (i + 1) + ': اختيار صاحب التحدي ما تعلّم: ' + JSON.stringify(s));
+      if (hit && (s.reveal !== '✅ نفس اختياره!' || s.wrong !== null)) throw new Error('✅ ' + (i + 1) + ': ' + JSON.stringify(s));
+      if (!hit && (s.reveal.indexOf('❌') !== 0 || s.wrong !== s.want)) throw new Error('❌ ' + (i + 1) + ': ' + JSON.stringify(s));
+    }
+    if (r.seen[2].step !== '٣/٧') throw new Error('العداد: ' + r.seen[2].step);
+    if (r.pct !== '٧١٪' || r.label !== 'متفاهمين صدك' || r.res.indexOf('حزرت ٥ من ٧') === -1 || r.pair) throw new Error('النتيجة: ' + JSON.stringify([r.pct, r.label, r.res]));
+    if (r.flip !== '🔁 اقلبها عليه' || r.share.indexOf('٧١٪') === -1) throw new Error('الأزرار: ' + JSON.stringify([r.flip, r.share]));
+    if (!r.rec.done || r.rec.score !== 5 || r.rec.pct !== 71 || r.rec.answers.length !== 7 || r.rec.pair_pct !== null) throw new Error('السجل: ' + JSON.stringify(r.rec));
+  });
+
+  await step('متفاهمين؟: الأوصاف (٠–٧) حسب العقد', async () => {
+    const r = await mp.evaluate(() => [0, 1, 2, 3, 4, 5, 6, 7].map(s => matchLabel(s)));
+    const want = ['تعارفوا من جديد 😅', 'تحتاجون كعدة جاي', 'تحتاجون كعدة جاي', 'نص ونص', 'نص ونص', 'متفاهمين صدك', 'متفاهمين صدك', 'نفس الروح 🤝'];
+    if (JSON.stringify(r) !== JSON.stringify(want)) throw new Error(JSON.stringify(r));
+  });
+
+  await step('متفاهمين؟: اللوحة — مقفولة قبل ما يخلّص، بعدها بالـattempt (وجه + ٪ + وقت، صفي معلّم)، not_allowed برسالة', async () => {
+    const r = await mp.evaluate(async () => {
+      const { until, txt, calls } = __mt;
+      const out = {};
+      __MS.addAtt('482913', [1, 1, 2, 0, 3, 2, 1], { avatar: 9, agoMs: 2 * 3600e3 });
+      window.__rpcCalls = [];
+      matchOpenCode('482913');
+      await until(() => match.ch && !match.busy, 3000, 'فتح');
+      out.prev = txt(document.querySelector('.match-preview'));
+      out.hasStart = !!document.querySelector('#match-start');
+      document.querySelector('#match-board-btn').click();
+      await until(() => match.board && !match.board.loading, 3000, 'اللوحة');
+      out.q = calls('tajammo_match_board');
+      out.rows = [...document.querySelectorAll('.match-row')].map(x => ({ me: x.classList.contains('me'), t: txt(x) }));
+      out.screen = state.screen;
+      matchOpenBoard('482913', {});
+      await until(() => match.board && !match.board.loading, 3000, 'اللوحة ٢');
+      out.denied = txt(document.querySelector('#match-board-err'));
+      return out;
+    });
+    if (r.hasStart || r.prev.indexOf('حزّرته قبل: ٧١٪') === -1) throw new Error('بعد ما خلّص ما يبدي مرة ثانية: ' + r.prev);
+    if (r.q.length !== 1 || r.q[0].p_code !== '482913' || !r.q[0].p_attempt || 'p_secret' in r.q[0]) throw new Error('board: ' + JSON.stringify(r.q));
+    if (r.screen !== 'match-board' || r.rows.length !== 2) throw new Error('الصفوف: ' + JSON.stringify(r.rows));
+    if (!r.rows[0].me || r.rows[0].t.indexOf('٧١٪') === -1 || r.rows[0].t.indexOf('هسه') === -1) throw new Error('صفي: ' + JSON.stringify(r.rows[0]));
+    if (r.rows[1].me || r.rows[1].t.indexOf('١٠٠٪') === -1 || r.rows[1].t.indexOf('قبل ساعتين') === -1) throw new Error('الصف الثاني: ' + JSON.stringify(r.rows[1]));
+    if (r.denied !== 'اللوحة تنفتح بس لمن يخلّص التحدي، أو لصاحبه') throw new Error('not_allowed: ' + r.denied);
+  });
+
+  await step('متفاهمين؟: كمّل من وين وقفت (localStorage) بلا start ثاني وبنفس ترتيب الخيارات؛ النت يقطع = نفس p_idx ينعاد؛ out_of_order يرجعنا وين يكول السيرفر والمحفوظ ينرسم من الرد', async () => {
+    const r = await mp.evaluate(async () => {
+      const { until, txt, calls } = __mt;
+      __mt.reset();
+      const out = {};
+      matchOpenCode('615243');
+      await until(() => match.ch && !match.busy, 3000, 'فتح');
+      document.querySelector('#match-start').click();
+      await until(() => state.screen === 'match-guess', 3000, 'الحزورة');
+      for (let i = 0; i < 3; i++) {
+        await until(() => match.g && !match.g.reveal && !match.g.sending && match.g.idx === i, 3000, 'سؤال ' + i);
+        document.querySelector('.match-opt[data-c="0"]').click();
+        await until(() => match.g && match.g.reveal, 3000, 'كشف ' + i);
+      }
+      await until(() => match.g && !match.g.reveal && match.g.idx === 3, 3000, 'السؤال ٤');
+      goto('hub');
+      openMatch();
+      const cont = document.querySelector('.match-cont');
+      out.home = txt(cont && cont.closest('.match-item'));
+      cont.click();
+      await until(() => match.ch && !match.busy && state.screen === 'match-join', 3000, 'فتح ثاني');
+      out.resumeBtn = txt(document.querySelector('#match-resume'));
+      document.querySelector('#match-resume').click();
+      await until(() => state.screen === 'match-guess', 3000, 'كمّل');
+      const rec = JSON.parse(localStorage.getItem('tajammo.matchPlayed.v1'))['615243'];
+      out.step = txt(document.querySelector('.match-step'));
+      out.orderOk = JSON.stringify([...document.querySelectorAll('.match-opt')].map(b => +b.getAttribute('data-c'))) === JSON.stringify(rec.order[3]);
+      out.starts = calls('tajammo_match_start').length;
+      /* النت يقطع: رسالة، والأزرار ترجع تنضغط، ونفس p_idx ينعاد */
+      __MS.force.guess = 'throw';
+      document.querySelector('.match-opt[data-c="1"]').click();
+      await until(() => match.g && !match.g.sending && match.g.error, 3000, 'خطأ النت');
+      out.netErr = txt(document.querySelector('#match-g-err'));
+      out.enabled = [...document.querySelectorAll('.match-opt')].every(b => !b.disabled);
+      document.querySelector('.match-opt[data-c="0"]').click();
+      await until(() => match.g && match.g.reveal, 3000, 'كشف بعد الإعادة');
+      out.retry = calls('tajammo_match_guess').slice(-2).map(q => q.p_idx);
+      out.reveal = txt(document.querySelector('#match-reveal'));
+      await until(() => match.g && !match.g.reveal && match.g.idx === 4, 3000, 'السؤال ٥');
+      /* out_of_order: السيرفر يكول next=2 (حالة الجهاز غلط) */
+      __MS.force.guess = { status: 'out_of_order', next: 2 };
+      document.querySelector('.match-opt[data-c="0"]').click();
+      await until(() => match.g && !match.g.sending && match.g.idx === 2, 3000, 'out_of_order');
+      out.ooo = { step: txt(document.querySelector('.match-step')), answers: JSON.parse(localStorage.getItem('tajammo.matchPlayed.v1'))['615243'].answers.length };
+      /* الأجوبة المحفوظة بالسيرفر (٠) ترجع حتى لو ضغطنا ٣ — نرسم من رد السيرفر */
+      const seen = [];
+      while (state.screen !== 'match-result') {
+        await until(() => state.screen === 'match-result' || (match.g && !match.g.reveal && !match.g.sending), 3000, 'جاهز');
+        if (state.screen === 'match-result') break;
+        const i = match.g.idx;
+        document.querySelector('.match-opt[data-c="3"]').click();
+        await until(() => (match.g && match.g.reveal) || state.screen === 'match-result', 3000, 'كشف ' + i);
+        seen.push([i, match.g && match.g.reveal ? match.g.reveal.pick : null]);
+        await until(() => state.screen === 'match-result' || (match.g && !match.g.reveal), 3000, 'بعد الكشف ' + i);
+      }
+      out.seen = seen;
+      out.pct = txt(document.querySelector('#match-pct'));
+      out.answers = JSON.parse(localStorage.getItem('tajammo.matchPlayed.v1'))['615243'].answers.map(a => a && a.pick);
+      return out;
+    });
+    if (r.home.indexOf('٦١٥ ٢٤٣') === -1 || r.home.indexOf('٤/٧') === -1) throw new Error('«ما كمّلتهن» بالبداية: ' + r.home);
+    if (r.resumeBtn !== 'كمّل من السؤال ٤') throw new Error('زر الكمّل: ' + r.resumeBtn);
+    if (r.step !== '٤/٧' || !r.orderOk || r.starts !== 1) throw new Error('الكمّل: ' + JSON.stringify(r));
+    if (r.netErr !== 'تعذّر الاتصال — اضغط على جوابك مرة ثانية' || !r.enabled) throw new Error('النت: ' + JSON.stringify(r));
+    if (JSON.stringify(r.retry) !== '[3,3]' || r.reveal !== '✅ نفس اختياره!') throw new Error('الإعادة: ' + JSON.stringify(r));
+    if (r.ooo.step !== '٣/٧' || r.ooo.answers !== 2) throw new Error('out_of_order: ' + JSON.stringify(r.ooo));
+    if (JSON.stringify(r.seen.slice(0, 3)) !== '[[2,0],[3,0],[4,3]]') throw new Error('رد السيرفر ينرسم مو الضغطة: ' + JSON.stringify(r.seen));
+    if (r.pct !== '٥٧٪' || JSON.stringify(r.answers) !== '[0,0,0,0,3,3,3]') throw new Error('النتيجة: ' + JSON.stringify([r.pct, r.answers]));
+  });
+
+  await step('متفاهمين؟: «اقلبها» ترسل p_reply_code/p_reply_attempt؛ والأصلي يحزر الرد ← p_my_secret بآخر جواب بس و«تفاهمكم سوا»', async () => {
+    const r = await mp.evaluate(async () => {
+      const { until, txt, calls } = __mt;
+      __mt.reset();
+      const out = {};
+      /* (١) هذا الجهاز يسوّي تحدي X */
+      __MS.nextCodes = ['700001'];
+      openMatch();
+      openMatchMake(null);
+      await until(() => match.draft && match.draft.items, 3000, 'الأسئلة');
+      for (let i = 0; i < 7; i++) document.querySelector('.match-opt[data-c="1"]').click();
+      document.querySelector('#match-create').click();
+      await until(() => state.screen === 'match-made', 3000, 'X');
+      const mineX = JSON.parse(localStorage.getItem('tajammo.matchMine.v1'))[0];
+      /* (٢) صديق يحزر X (٤ من ٧ = ٥٧٪) ويقلبها: الرد Y مربوط بمحاولته */
+      const fa = __MS.addAtt('700001', [1, 1, 1, 1, 0, 0, 0]);
+      __MS.addCh('700002', [2, 2, 2, 2, 2, 2, 2], { avatar: 6, hash: await __MS.sha('f'.repeat(64)), reply_to: '700001', reply_attempt: fa });
+      /* (٣) هذا الجهاز يفتح Y */
+      window.__rpcCalls = [];
+      matchOpenCode('700002');
+      await until(() => match.ch && !match.busy, 3000, 'فتح Y');
+      out.note = txt(document.querySelector('.match-preview .match-reply-note'));
+      document.querySelector('#match-start').click();
+      await until(() => state.screen === 'match-guess', 3000, 'حزورة Y');
+      await __mt.play((i, cp) => cp);
+      const g = calls('tajammo_match_guess');
+      out.secretOnlyLast = g.slice(0, 6).every(q => !('p_my_secret' in q)) && g[6].p_my_secret === mineX.secret;
+      out.pair = txt(document.querySelector('#match-pair'));
+      out.pct = txt(document.querySelector('#match-pct'));
+      out.label = txt(document.querySelector('#match-label'));
+      const recY = JSON.parse(localStorage.getItem('tajammo.matchPlayed.v1'))['700002'];
+      out.recPair = [recY.pair_pct, recY.their_pct];
+      /* (٤) «اقلبها» على Y */
+      window.__rpcCalls = [];
+      __MS.nextCodes = ['700003'];
+      document.querySelector('#match-flip').click();
+      await until(() => state.screen === 'match-make' && match.draft && match.draft.items, 3000, 'اقلبها');
+      out.makeNote = txt(document.querySelector('.match-reply-note'));
+      for (let i = 0; i < 7; i++) document.querySelector('.match-opt[data-c="0"]').click();
+      document.querySelector('#match-create').click();
+      await until(() => state.screen === 'match-made', 3000, 'Z');
+      const c = calls('tajammo_match_create')[0];
+      out.reply = { code: c.p_reply_code, attempt: c.p_reply_attempt, want: recY.attempt };
+      out.madeNote = txt(document.querySelector('.match-made .match-reply-note'));
+      out.mineZ = JSON.parse(localStorage.getItem('tajammo.matchMine.v1'))[0];
+      out.linked = __MS.ch['700003'].reply_to;
+      return out;
+    });
+    if (r.note.indexOf('هذا رد على تحديك 🔁') === -1) throw new Error('reply_hint ما انعرف: ' + r.note);
+    if (!r.secretOnlyLast) throw new Error('p_my_secret لازم بآخر جواب بس، وهو رمز التحدي الأصلي');
+    if (r.pct !== '١٠٠٪' || r.label !== 'نفس الروح 🤝') throw new Error('النتيجة: ' + r.pct + ' ' + r.label);
+    if (r.pair.indexOf('تفاهمكم سوا: ٧٩٪') === -1 || r.pair.indexOf('٥٧٪') === -1) throw new Error('«تفاهمكم سوا»: ' + r.pair);
+    if (JSON.stringify(r.recPair) !== '[79,57]') throw new Error('السجل: ' + JSON.stringify(r.recPair));
+    if (r.makeNote.indexOf('تقلبها') === -1) throw new Error('سطر «اقلبها» بالأسئلة: ' + r.makeNote);
+    if (r.reply.code !== '700002' || r.reply.attempt !== r.reply.want) throw new Error('معاملات اقلبها: ' + JSON.stringify(r.reply));
+    if (r.madeNote.indexOf('قلبتها عليه') === -1 || r.mineZ.reply_to !== '700002' || r.linked !== '700002') throw new Error('الربط: ' + JSON.stringify(r));
+  });
+
+  await step('متفاهمين؟: «تحدياتي» — counts لكوداتي الحيّة بس، «١ حزروا»، اللوحة بالرمز، و«سكّر التحدي» (تأكيد ← close بالرمز ← 🔒)؛ not_allowed برسالة', async () => {
+    const r = await mp.evaluate(async () => {
+      const { until, txt, calls } = __mt;
+      const out = {};
+      const mine = JSON.parse(localStorage.getItem('tajammo.matchMine.v1'));
+      /* تحدي قديم منتهي بالجهاز ما ينسأل عنه */
+      mine.push({ code: '199999', secret: 'a'.repeat(64), hash: 'b'.repeat(64), created_at: Date.now() - 9 * 864e5,
+                  expires_at: new Date(Date.now() - 2 * 864e5).toISOString(), reply_to: null, closed: false });
+      localStorage.setItem('tajammo.matchMine.v1', JSON.stringify(mine));
+      __MS.addAtt('700003', [0, 0, 0, 0, 0, 0, 0]);
+      window.__rpcCalls = [];
+      matchHome();
+      await until(() => calls('tajammo_match_counts').length && match.counts['700003'], 3000, 'counts');
+      out.counts = calls('tajammo_match_counts');
+      out.items = [...document.querySelectorAll('.match-mine')].map(x => txt(x));
+      document.querySelector('.match-mine[data-code="700003"] .match-mine-board').click();
+      await until(() => match.board && !match.board.loading, 3000, 'لوحة صاحب التحدي');
+      out.board = calls('tajammo_match_board').slice(-1)[0];
+      out.boardRows = document.querySelectorAll('.match-row').length;
+      matchHome();
+      let asked = '';
+      window.confirm = m => { asked = m; return true; };
+      __MS.force.close = { status: 'not_allowed' };
+      document.querySelector('.match-mine[data-code="700003"] .match-mine-close').click();
+      await until(() => !match.busy && match.homeError, 3000, 'not_allowed');
+      out.denied = txt(document.querySelector('.duel-error'));
+      document.querySelector('.match-mine[data-code="700003"] .match-mine-close').click();
+      await until(() => !match.busy && document.querySelector('.match-mine[data-code="700003"]') && !document.querySelector('.match-mine[data-code="700003"] .match-mine-close'), 3000, 'سكّر');
+      window.confirm = __mt.confirm0;
+      out.asked = asked;
+      out.close = calls('tajammo_match_close').slice(-1)[0];
+      out.entry = JSON.parse(localStorage.getItem('tajammo.matchMine.v1')).find(e => e.code === '700003');
+      out.after = txt(document.querySelector('.match-mine[data-code="700003"]'));
+      out.srvClosed = __MS.ch['700003'].closed;
+      return out;
+    });
+    if (r.counts.length !== 1 || r.counts[0].p_codes.indexOf('199999') !== -1 || r.counts[0].p_codes.indexOf('700003') === -1 || r.counts[0].p_codes.length > 20)
+      throw new Error('counts: ' + JSON.stringify(r.counts));
+    if (!Array.isArray(r.counts[0].p_secrets) || r.counts[0].p_secrets.length !== r.counts[0].p_codes.length ||
+        r.counts[0].p_secrets[r.counts[0].p_codes.indexOf('700003')] !== r.entry.secret)
+      throw new Error('counts لازم ويّا رمز كل كود (صاحبه بس): ' + JSON.stringify(r.counts));
+    if (!r.items.some(t => t.indexOf('٧٠٠ ٠٠٣') !== -1 && t.indexOf('١ حزروا') !== -1)) throw new Error('القائمة: ' + JSON.stringify(r.items));
+    if (r.items.some(t => t.indexOf('١٩٩ ٩٩٩') !== -1)) throw new Error('المنتهي بقى بالقائمة');
+    if (!r.board.p_secret || r.board.p_secret !== r.entry.secret || 'p_attempt' in r.board || r.boardRows !== 1) throw new Error('لوحة صاحب التحدي: ' + JSON.stringify(r.board));
+    if (r.denied !== 'بس صاحب التحدي يكدر يسكّره') throw new Error('not_allowed: ' + r.denied);
+    if (r.asked !== 'تسكّره؟ محد بعد يكدر يحزره' || r.close.p_code !== '700003' || r.close.p_secret !== r.entry.secret) throw new Error('close: ' + JSON.stringify(r));
+    if (!r.entry.closed || r.after.indexOf('🔒 مسكّر') === -1 || !r.srvClosed) throw new Error('بعد السكّر: ' + JSON.stringify(r));
+  });
+
+  /* تحدي «مالي» بالجهاز وبالسيرفر المزيّف (رمز وبصمة حقيقيين) */
+  const matchAddMine = () => {
+    window.__mt.addMine = async (code, picks) => {
+      const p = await matchMakeSecret();
+      __MS.addCh(code, picks || [0, 0, 0, 0, 0, 0, 0], { hash: p.hash, expires_at: new Date(Date.now() + 6 * 864e5).toISOString() });
+      const mine = JSON.parse(localStorage.getItem('tajammo.matchMine.v1') || '[]');
+      mine.unshift({ code, secret: p.secret, hash: p.hash, created_at: Date.now(), expires_at: __MS.ch[code].expires_at, reply_to: null, closed: false });
+      localStorage.setItem('tajammo.matchMine.v1', JSON.stringify(mine));
+      return p;
+    };
+  };
+
+  await step('متفاهمين؟: «اقلبها» بلا كاش أسئلة والنت قطع ← «جرّب مرة ثانية» يبقى مربوط ويرسل p_reply_code/p_reply_attempt', async () => {
+    await mp.evaluate(matchAddMine);
+    const r = await mp.evaluate(async () => {
+      const { until, txt, calls } = __mt;
+      __mt.reset();
+      const out = {};
+      matchOpenCode('482913');
+      await until(() => match.ch && !match.opening, 3000, 'فتح');
+      document.querySelector('#match-start').click();
+      await until(() => state.screen === 'match-guess', 3000, 'حزورة');
+      await __mt.play((i, cp) => cp);
+      const rec = JSON.parse(localStorage.getItem('tajammo.matchPlayed.v1'))['482913'];
+      localStorage.removeItem('tajammo.matchPrompts.v1');
+      __MS.force.prompts = 'throw';
+      window.__rpcCalls = [];
+      document.querySelector('#match-flip').click();
+      await until(() => state.screen === 'match-make' && match.draft && match.draft.failed, 3000, 'فشل الأسئلة');
+      out.failedReply = match.draft.reply;
+      document.querySelector('#match-retry').click();
+      await until(() => match.draft && match.draft.items, 3000, 'الأسئلة بعد الإعادة');
+      out.note = txt(document.querySelector('.match-reply-note'));
+      for (let i = 0; i < 7; i++) document.querySelector('.match-opt[data-c="2"]').click();
+      __MS.nextCodes = ['700020'];
+      document.querySelector('#match-create').click();
+      await until(() => state.screen === 'match-made', 3000, 'الإنشاء');
+      out.create = calls('tajammo_match_create')[0];
+      out.attempt = rec.attempt;
+      out.made = txt(document.querySelector('.match-made .match-reply-note'));
+      return out;
+    });
+    if (!r.failedReply || r.failedReply.code !== '482913' || r.failedReply.attempt !== r.attempt) throw new Error('الفشل ضيّع الربط: ' + JSON.stringify(r.failedReply));
+    if (r.note.indexOf('تقلبها') === -1) throw new Error('سطر «اقلبها» بعد الإعادة: ' + r.note);
+    if (r.create.p_reply_code !== '482913' || r.create.p_reply_attempt !== r.attempt || r.made.indexOf('قلبتها عليه') === -1)
+      throw new Error('الإنشاء بعد الإعادة بلا ربط: ' + JSON.stringify(r.create));
+  });
+
+  await step('متفاهمين؟: الرجوع لبداية متفاهمين (رابط ?m= ← رجوع، أو «رجوع» من اللوحة) يحدّث «N حزروا»؛ أكثر من ٢٠ تحدي = counts دفعات ٢٠ بالترتيب ويّا رموزها', async () => {
+    const r = await mp.evaluate(async () => {
+      const { until, txt, calls } = __mt;
+      __mt.reset();
+      const out = {};
+      const me = await __mt.addMine('700030');
+      /* مثل رابط ?m=: «عندي كود» والتاريخ [hub, match-home]، بلا ما ندخل البداية */
+      matchOpenCode('482913', ['hub', 'match-home']);
+      await until(() => match.ch && !match.opening, 3000, 'فتح');
+      await __mt.sleep(100);
+      out.before = calls('tajammo_match_counts').length;
+      goBack();
+      await until(() => calls('tajammo_match_counts').length >= 1 && match.counts['700030'], 3000, 'counts بعد الرجوع');
+      out.afterBack = calls('tajammo_match_counts').length;
+      out.secret = calls('tajammo_match_counts')[0].p_secrets[0] === me.secret;
+      out.row1 = txt(document.querySelector('.match-mine[data-code="700030"]'));
+      document.querySelector('.match-mine[data-code="700030"] .match-mine-board').click();
+      await until(() => match.board && !match.board.loading, 3000, 'اللوحة');
+      __MS.addAtt('700030', [0, 0, 0, 0, 0, 0, 0]);
+      __MS.addAtt('700030', [1, 0, 0, 0, 0, 0, 0]);
+      document.querySelector('#match-board-back').click();
+      await until(() => state.screen === 'match-home' && match.counts['700030'] && match.counts['700030'].count === 2, 3000, 'counts بعد رجوع اللوحة');
+      out.row2 = txt(document.querySelector('.match-mine[data-code="700030"]'));
+      /* ٢٥ تحدي حي: دفعتين ٢٠ + ٥ */
+      for (let k = 0; k < 24; k++) await __mt.addMine(String(710000 + k));
+      window.__rpcCalls = [];
+      goto('hub');
+      openMatch();
+      await until(() => calls('tajammo_match_counts').length === 2 && Object.keys(match.counts).length >= 25, 4000, 'دفعتين');
+      const cc = calls('tajammo_match_counts');
+      const mine = JSON.parse(localStorage.getItem('tajammo.matchMine.v1'));
+      out.sizes = cc.map(c => c.p_codes.length);
+      out.aligned = cc.every(c => c.p_codes.every((code, i) => mine.find(e => e.code === code).secret === c.p_secrets[i]));
+      out.allCodes = cc.flatMap(c => c.p_codes).sort().join() === mine.map(e => e.code).sort().join();
+      out.badges = [...document.querySelectorAll('.match-mine .match-count')].length;
+      return out;
+    });
+    if (r.before !== 0 || r.afterBack < 1 || !r.secret) throw new Error('رجوع من ?m= ما حدّث: ' + JSON.stringify(r));
+    if (r.row1.indexOf('بعد محد حزره') === -1 || r.row2.indexOf('٢ حزروا') === -1) throw new Error('العدد ما تحدّث بعد رجوع اللوحة: ' + JSON.stringify([r.row1, r.row2]));
+    if (JSON.stringify(r.sizes) !== '[20,5]' || !r.aligned || !r.allCodes || r.badges !== 25) throw new Error('الدفعات: ' + JSON.stringify(r));
+  });
+
+  await step('متفاهمين؟: «كمّل» وهو «سكّر التحدي» ينتظر = الكود ينفتح عادي؛ تسكّر بنص الحزورة ← تطلع من «ما كمّلتهن»', async () => {
+    const r = await mp.evaluate(async () => {
+      const { until, txt, sleep } = __mt;
+      __mt.reset();
+      __MS.ch['615243'].closed = false;
+      const out = {};
+      await __mt.addMine('700040');
+      /* حزورة ما خلصت على 615243 (سؤال واحد) */
+      matchOpenCode('615243');
+      await until(() => match.ch && !match.opening, 3000, 'فتح');
+      document.querySelector('#match-start').click();
+      await until(() => state.screen === 'match-guess', 3000, 'حزورة');
+      await until(() => match.g && !match.g.sending && match.g.idx === 0, 3000, 'السؤال ١');
+      document.querySelector('.match-opt[data-c="0"]').click();
+      await until(() => match.g && match.g.idx === 1 && !match.g.reveal, 3000, 'السؤال ٢');
+      matchHome();
+      /* «سكّر» بطيء، وبنصه «كمّل» */
+      const orig = __rpcMock.tajammo_match_close;
+      __rpcMock.tajammo_match_close = async q => { await sleep(500); return orig(q); };
+      window.confirm = () => true;
+      document.querySelector('.match-mine[data-code="700040"] .match-mine-close').click();
+      out.busyAtTap = match.busy;
+      document.querySelector('.match-cont[data-code="615243"]').click();
+      await until(() => match.ch && match.ch.code === '615243' && !match.opening, 3000, 'الفتح وهو السكّر ينتظر');
+      out.openedWhileBusy = match.busy;
+      out.resumeBtn = !!document.querySelector('#match-resume');
+      await until(() => !match.busy, 3000, 'السكّر خلص');
+      __rpcMock.tajammo_match_close = orig;
+      window.confirm = __mt.confirm0;
+      out.closedLocal = JSON.parse(localStorage.getItem('tajammo.matchMine.v1')).find(e => e.code === '700040').closed;
+      /* صاحبه سكّره بنص الحزورة */
+      document.querySelector('#match-resume').click();
+      await until(() => state.screen === 'match-guess' && match.g && match.g.idx === 1, 3000, 'كمّل');
+      __MS.ch['615243'].closed = true;
+      document.querySelector('.match-opt[data-c="0"]').click();
+      await until(() => match.g && match.g.stop, 3000, 'closed');
+      out.err = txt(document.querySelector('#match-g-err'));
+      out.dead = JSON.parse(localStorage.getItem('tajammo.matchPlayed.v1'))['615243'].dead;
+      matchHome();
+      out.contAfter = !!document.querySelector('.match-cont[data-code="615243"]');
+      /* «كمّل» ما يرجع حتى لو انفتح الكود (مسكّر) */
+      matchOpenCode('615243');
+      await until(() => match.ch && !match.opening, 3000, 'فتح المسكّر');
+      out.prev = txt(document.querySelector('.match-preview'));
+      __MS.ch['615243'].closed = false;
+      return out;
+    });
+    if (!r.busyAtTap || !r.openedWhileBusy || !r.resumeBtn) throw new Error('الفتح وهو السكّر ينتظر: ' + JSON.stringify(r));
+    if (r.closedLocal !== true) throw new Error('السكّر ما خلص: ' + JSON.stringify(r));
+    if (r.err !== 'صاحب التحدي سكّره 🔒' || r.dead !== true || r.contAfter) throw new Error('الحزورة الميتة بقت بـ«ما كمّلتهن»: ' + JSON.stringify(r));
+    if (r.prev.indexOf('صاحب التحدي سكّره 🔒') === -1) throw new Error('المعاينة: ' + r.prev);
+  });
+
+  await step('متفاهمين؟: أسئلة «مكمّلة» (من آخر الدورة) تنحسب على الدورة الجاية بعد الإنشاء (seenCarry)', async () => {
+    const r = await mp.evaluate(async () => {
+      const { until } = __mt;
+      __mt.reset();
+      __MS.prompts.forEach(p => { p.active = true; });
+      const all = loadSeenCycles();
+      all['متفاهمين|0'] = { s: __MS.prompts.slice(0, 10).map(p => '#m' + p.id), n: [] };
+      saveSeenCycles();
+      openMatchMake(null);
+      await until(() => match.draft && match.draft.items, 3000, 'الأسئلة');
+      const items = match.draft.items.map(it => ({ key: it.seenKey, carry: it.seenCarry }));
+      for (let i = 0; i < 7; i++) document.querySelector('.match-opt[data-c="1"]').click();
+      __MS.nextCodes = ['700050'];
+      document.querySelector('#match-create').click();
+      await until(() => state.screen === 'match-made', 3000, 'الإنشاء');
+      const cyc = loadSeenCycles()['متفاهمين|0'];
+      return { items, s: cyc.s.length, n: cyc.n.slice() };
+    });
+    const carried = r.items.filter(x => x.carry).map(x => x.key).sort();
+    const fresh = r.items.filter(x => !x.carry).map(x => x.key);
+    if (fresh.length !== 2 || carried.length !== 5) throw new Error('السحب: ' + JSON.stringify(r.items));
+    if (r.s !== 12 || r.n.slice().sort().join() !== carried.join()) throw new Error('المكمّلة ما انحسبت على الجاية: ' + JSON.stringify(r));
+  });
+
+  await step('متفاهمين؟: الرسائل — busy/expired/not_found/closed/full/rate_limited/bad_input/status غريب/النت، والكود الغلط بلا أي نداء', async () => {
+    const r = await mp.evaluate(async () => {
+      const { until, txt, calls } = __mt;
+      __mt.reset();
+      const out = {};
+      const openWith = async (force, code) => {
+        if (force !== undefined) __MS.force.open = force;
+        match.ch = null; match.error = '';
+        matchOpenCode(code || '482913');
+        await until(() => !match.busy && (match.ch || match.error), 3000, 'open');
+        return txt(document.querySelector('#match-err'));
+      };
+      for (const st of ['busy', 'expired', 'not_found', 'bad_input', 'weird']) out[st] = await openWith({ status: st });
+      out.net = await openWith('throw');
+      window.__rpcCalls = [];
+      out.short = await openWith(undefined, '12a');
+      out.zero = await openWith(undefined, '012345');
+      out.noCall = calls('tajammo_match_open').length;
+      __MS.ch['615243'].closed = true;
+      await openWith(undefined, '615243');
+      out.closedPrev = txt(document.querySelector('.match-preview'));
+      out.closedStart = !!document.querySelector('#match-start');
+      __MS.ch['615243'].closed = false;
+      await openWith(undefined, '615243');
+      __MS.force.start = { status: 'full' };
+      document.querySelector('#match-start').click();
+      await until(() => !match.busy && match.error, 3000, 'full');
+      out.full = txt(document.querySelector('#match-err'));
+      __MS.force.start = { status: 'closed' };
+      match.error = '';
+      document.querySelector('#match-start').click();
+      await until(() => !match.busy && match.error, 3000, 'closed');
+      out.closed = txt(document.querySelector('#match-err'));
+      /* إنشاء: rate_limited والنت (بلا إعادة تلقائية) */
+      openMatchMake(null);
+      await until(() => match.draft && match.draft.items, 3000, 'الأسئلة');
+      for (let i = 0; i < 7; i++) document.querySelector('.match-opt[data-c="0"]').click();
+      window.__rpcCalls = [];
+      __MS.force.create = { status: 'rate_limited' };
+      document.querySelector('#match-create').click();
+      await until(() => calls('tajammo_match_create').length === 1 && match.draft && !match.draft.busy, 3000, 'rate_limited');
+      out.rate = txt(document.querySelector('.match-make .duel-error'));
+      __MS.force.create = 'throw';
+      document.querySelector('#match-create').click();
+      await until(() => calls('tajammo_match_create').length === 2 && match.draft && !match.draft.busy, 3000, 'النت');
+      await __mt.sleep(100);
+      out.createNet = txt(document.querySelector('.match-make .duel-error'));
+      out.createCalls = calls('tajammo_match_create').length;
+      /* ماكو كاش والأسئلة ما تنجاب */
+      match.draft = null; state.screen = 'match-home'; state.history = ['hub'];
+      localStorage.removeItem('tajammo.matchPrompts.v1');
+      __MS.force.prompts = 'throw';
+      openMatchMake(null);
+      await until(() => match.draft && match.draft.failed, 3000, 'بلا أسئلة');
+      out.noPrompts = txt(document.querySelector('.panel .section-title'));
+      __MS.force.prompts = { status: 'busy' };
+      document.querySelector('#match-retry').click();
+      await until(() => match.draft && match.draft.failed, 3000, 'busy');
+      out.promptsBusy = txt(document.querySelector('.panel .section-title'));
+      out.histAfterRetry = state.history.slice();
+      match.draft = null;
+      return out;
+    });
+    const M = { busy: 'متفاهمين؟ موقفة شوية — جرّب بعدين', expired: 'التحدي انتهى ⌛', not_found: 'ما لكينا تحدي بهذا الكود — تأكد من الأرقام',
+                bad_input: 'صار خطأ — حدّث التطبيق' };
+    for (const k in M) if (r[k] !== M[k]) throw new Error(k + ': ' + r[k]);
+    if (r.weird !== M.busy) throw new Error('status غريب = busy: ' + r.weird);
+    if (r.net !== 'تعذّر الاتصال — تأكد من الإنترنت وجرّب مرة ثانية') throw new Error('النت: ' + r.net);
+    if (r.short !== 'الكود ٦ أرقام' || r.zero !== 'الكود ٦ أرقام' || r.noCall !== 0) throw new Error('الكود الغلط: ' + JSON.stringify([r.short, r.zero, r.noCall]));
+    if (r.closedPrev.indexOf('صاحب التحدي سكّره 🔒') === -1 || r.closedStart) throw new Error('مسكّر: ' + r.closedPrev);
+    if (r.full !== 'التحدي امتلى — اطلب منه يسوي واحد جديد' || r.closed !== 'صاحب التحدي سكّره 🔒') throw new Error('start: ' + JSON.stringify([r.full, r.closed]));
+    if (r.rate !== 'سوّيت هواية تحديات — جرّب بعد شوية') throw new Error('rate_limited: ' + r.rate);
+    if (r.createNet !== 'تعذّر الاتصال — جرّب مرة ثانية' || r.createCalls !== 2) throw new Error('إنشاء بلا نت (بلا إعادة تلقائية): ' + JSON.stringify([r.createNet, r.createCalls]));
+    if (r.noPrompts !== 'تحتاج نت حتى تسوي تحدي' || r.promptsBusy !== M.busy) throw new Error('الأسئلة: ' + JSON.stringify([r.noPrompts, r.promptsBusy]));
+    if (JSON.stringify(r.histAfterRetry) !== '["hub","match-home"]') throw new Error('«جرّب مرة ثانية» خرّب التاريخ: ' + JSON.stringify(r.histAfterRetry));
+  });
+
+  await step('متفاهمين؟: stale_prompts ← الأسئلة تنجاب من جديد، بس اللي انطفى يتبدّل وباقي الأجوبة تبقى، والإنشاء الثاني ينجح', async () => {
+    const r = await mp.evaluate(async () => {
+      const { until, calls } = __mt;
+      __mt.reset();
+      __MS.prompts.forEach(p => { p.active = true; });
+      openMatch();
+      openMatchMake(null);
+      await until(() => match.draft && match.draft.items, 3000, 'الأسئلة');
+      for (let i = 0; i < 7; i++) document.querySelector('.match-opt[data-c="' + (i % 4) + '"]').click();
+      const before = match.draft.items.map(x => x.id);
+      const dead = before[4];
+      __MS.prompts.find(p => p.id === dead).active = false;
+      window.__rpcCalls = [];
+      document.querySelector('#match-create').click();
+      await until(() => match.draft && !match.draft.busy && match.draft.stage === 'answer', 3000, 'stale');
+      const out = { idx: match.draft.idx, picks: match.draft.picks.slice(), ids: match.draft.items.map(x => x.id), dead, before,
+                    refetch: calls('tajammo_match_prompts_get').length, err: match.draft.error };
+      document.querySelector('.match-opt[data-c="3"]').click();
+      document.querySelector('#match-create').click();
+      await until(() => state.screen === 'match-made', 3000, 'الإنشاء الثاني');
+      const c = calls('tajammo_match_create');
+      out.n = c.length; out.second = c[1];
+      __MS.prompts.forEach(p => { p.active = true; });
+      return out;
+    });
+    if (r.refetch !== 1 || r.idx !== 4 || r.picks[4] !== null) throw new Error('stale: ' + JSON.stringify(r));
+    if (r.ids[4] === r.dead || r.ids.filter((id, i) => i !== 4).join() !== r.before.filter((id, i) => i !== 4).join()) throw new Error('التبديل: ' + JSON.stringify(r));
+    if (JSON.stringify(r.picks.filter((p, i) => i !== 4)) !== JSON.stringify([0, 1, 2, 3, 1, 2])) throw new Error('الأجوبة الباقية راحت: ' + JSON.stringify(r.picks));
+    if (r.n !== 2 || r.second.p_prompt_ids.indexOf(r.dead) !== -1 || r.second.p_picks[4] !== 3) throw new Error('الإنشاء الثاني: ' + JSON.stringify(r.second));
+  });
+
+  await step('متفاهمين؟: التحدي التجريبي — أول مرة «جرّب: تحدي تجريبي من فريق تجمّع» ← 777777 بشارته؛ بعدها ما يطلع؛ not_found = يختفي؛ ماكو كمبيوتر', async () => {
+    const r = await mp.evaluate(async () => {
+      const { until, txt, calls } = __mt;
+      __mt.reset();
+      openMatch();
+      const out = { offer: txt(document.querySelector('#match-demo')) };
+      document.querySelector('#match-demo').click();
+      await until(() => match.ch && !match.busy, 3000, 'التجريبي');
+      out.open = calls('tajammo_match_open')[0];
+      out.tag = txt(document.querySelector('.match-preview .match-demo-tag'));
+      out.done = localStorage.getItem('tajammo.matchDemoDone.v1');
+      document.querySelector('#match-start').click();
+      await until(() => state.screen === 'match-guess', 3000, 'حزورة التجريبي');
+      await __mt.play((i, cp) => cp);
+      out.flip = txt(document.querySelector('#match-flip'));
+      out.share = decodeURIComponent(document.querySelector('#match-share-res').getAttribute('href'));
+      matchHome();
+      out.again = !!document.querySelector('#match-demo');
+      localStorage.removeItem('tajammo.matchDemoDone.v1');
+      matchHome();
+      __MS.force.open = { status: 'not_found' };
+      document.querySelector('#match-demo').click();
+      await until(() => !match.busy && match.error, 3000, 'not_found');
+      matchHome();
+      out.gone = !document.querySelector('#match-demo');
+      out.bot = /كمبيوتر|🤖/.test(document.body.innerText);
+      return out;
+    });
+    if (r.offer !== 'جرّب: تحدي تجريبي من فريق تجمّع' || r.open.p_code !== '777777') throw new Error('العرض: ' + JSON.stringify(r));
+    if (r.tag !== '🧪 تحدي تجريبي من فريق تجمّع' || r.done !== '1') throw new Error('الشارة: ' + JSON.stringify(r));
+    if (r.flip !== '🔁 سوّي تحدي عن نفسك' || r.share.indexOf('حزّرت تحديك') !== -1) throw new Error('نتيجة التجريبي: ' + JSON.stringify(r));
+    if (r.again || !r.gone || r.bot) throw new Error('بعدها: ' + JSON.stringify(r));
+  });
+
+  await step('متفاهمين؟: رابط الموقع ?m=CODE (حتى بأرقام عربية) يفتح «عندي كود» ويحمّله وينشال من الرابط؛ m غلط = ولا شي', async () => {
+    const p2 = await mkMatchPage(BASE + '/?m=%D9%A4%D9%A8%D9%A2%D9%A9%D9%A1%D9%A3');
+    try {
+      await p2.waitForFunction(() => typeof match !== 'undefined' && match.ch && !match.busy && state.screen === 'match-join', null, { timeout: 4000 });
+      const a = await p2.evaluate(() => ({ calls: __mt.calls('tajammo_match_open'), search: location.search, hist: state.history.slice(),
+        start: !!document.querySelector('#match-start'), input: document.querySelector('#match-code-in').value }));
+      if (a.calls.length !== 1 || a.calls[0].p_code !== '482913') throw new Error('open: ' + JSON.stringify(a.calls));
+      if (a.search !== '' || JSON.stringify(a.hist) !== '["hub","match-home"]' || !a.start || a.input !== '482913') throw new Error('الشاشة: ' + JSON.stringify(a));
+    } finally { await p2.close(); }
+    const p3 = await mkMatchPage(BASE + '/?m=12ab&x=1');
+    try {
+      await p3.waitForTimeout(300);
+      const b = await p3.evaluate(() => ({ calls: __mt.calls('tajammo_match_open').length, screen: state.screen, search: location.search }));
+      if (b.calls !== 0 || b.screen !== 'hub' || b.search !== '?m=12ab&x=1') throw new Error('m غلط: ' + JSON.stringify(b));
+    } finally { await p3.close(); }
+  });
+
+  await step('متفاهمين؟ (التطبيق): ماكو إعلان بنص الأسئلة أو الحزورة؛ يطلع لمن يطلع من شاشة الكود ومن النتيجة (و«اقلبها» قبل الأسئلة)، وبنفس مهلة المبارزة', async () => {
+    const p = await mkMatchPage();
+    try {
+      await stubNativeAd(p, 'auto');
+      const r = await p.evaluate(async () => {
+        const { until, sleep } = __mt;
+        __mt.reset();
+        duelEntryAdAt = 0;
+        const out = { during: [] };
+        /* كل ما ندخل شاشة أسئلة/حزورة: عدد الإعلانات لازم ما يتغيّر وهو بيها */
+        let base = null;
+        const spy = setInterval(() => {
+          if (MATCH_NO_AD_SCREENS.indexOf(state.screen) !== -1) {
+            if (base === null) base = __ad.show;
+            else if (__ad.show !== base) out.during.push(state.screen + ':' + base + '→' + __ad.show);
+          } else base = null;
+        }, 5);
+        try {
+          openMatch();
+          document.querySelector('#match-new').click();
+          await until(() => match.draft && match.draft.items, 3000, 'الأسئلة');
+          for (let i = 0; i < 7; i++) document.querySelector('.match-opt[data-c="0"]').click();
+          document.querySelector('#match-create').click();
+          await until(() => state.screen === 'match-made', 3000, 'الكود');
+          await sleep(100);
+          out.onMade = __ad.show;
+          out.preloaded = __ad.prepare;
+          document.querySelector('#match-made-done').click();
+          await until(() => __ad.show === 1, 3000, 'إعلان بعد الكود');
+          out.cooldownSet = duelEntryAdAt > 0;
+          await sleep(400);
+          /* المهلة مشتركة: نطلع من النتيجة هسه = بلا إعلان */
+          matchOpenCode('482913');
+          await until(() => match.ch && !match.busy, 3000, 'فتح');
+          document.querySelector('#match-start').click();
+          await until(() => state.screen === 'match-guess', 3000, 'الحزورة');
+          await __mt.play((i, cp) => cp);
+          out.onResult = __ad.show;
+          document.querySelector('#match-res-home').click();
+          await sleep(300);
+          out.cooled = __ad.show;
+          /* بعد المهلة: الطلعة من النتيجة (رجوع) = إعلان */
+          duelEntryAdAt = 0;
+          state.history = ['hub', 'match-home', 'match-join'];
+          match.resultCode = '482913';
+          matchReplace('match-result');
+          await sleep(50);
+          goBack();
+          await until(() => __ad.show === 2, 3000, 'إعلان بعد النتيجة');
+          await sleep(400);
+          /* «اقلبها»: الإعلان أول (طلعة من النتيجة) وبعدها الأسئلة */
+          duelEntryAdAt = 0;
+          matchOpenCode('482913');
+          await until(() => match.ch && !match.busy, 3000, 'فتح ٢');
+          document.querySelector('#match-see-result').click();
+          document.querySelector('#match-flip').click();
+          await until(() => state.screen === 'match-make' && match.draft && match.draft.items, 4000, 'اقلبها');
+          out.flip = __ad.show;
+          await sleep(300);
+          out.afterFlip = __ad.show;
+          match.draft = null;
+        } finally { clearInterval(spy); }
+        return out;
+      });
+      if (r.onMade !== 0 || r.preloaded < 1) throw new Error('شاشة الكود: ' + JSON.stringify(r));
+      if (!r.cooldownSet) throw new Error('duelEntryAdAt ما انحسب');
+      if (r.onResult !== 1 || r.cooled !== 1) throw new Error('المهلة المشتركة: ' + JSON.stringify(r));
+      if (r.flip !== 3 || r.afterFlip !== 3) throw new Error('«اقلبها»: ' + JSON.stringify(r));
+      if (r.during.length) throw new Error('إعلان بنص اللعب: ' + JSON.stringify(r.during));
+    } finally { await p.close(); }
+  });
+
+  await step('متفاهمين؟: كود ٦ أرقام بخانة المبارزة يوجّهه لمتفاهمين (بلا اتصال)، و٥ أرقام بعدها «الكود ٤ أرقام»', async () => {
+    const r = await mp.evaluate(() => {
+      __mt.reset();
+      openDuel();
+      duel.joinInput = '٤٨٢٩١٣';
+      document.querySelector('#duel-join').click();
+      const out = { err: __mt.txt(document.querySelector('.duel-error')), ch: !!duel.channel, max: document.querySelector('#duel-code-in').getAttribute('maxlength') };
+      duel.joinInput = '12345';
+      document.querySelector('#duel-join').click();
+      out.five = __mt.txt(document.querySelector('.duel-error'));
+      duel.error = ''; duel.joinInput = '';
+      goto('hub');
+      return out;
+    });
+    if (r.err.indexOf('هذا كود متفاهمين؟') === -1 || r.ch || r.max !== '6') throw new Error('المبارزة: ' + JSON.stringify(r));
+    if (r.five !== 'الكود ٤ أرقام') throw new Error('٥ أرقام: ' + r.five);
+  });
+  await mp.close();
+  await matchCtx.close();
 
   console.log('\nأخطاء جافاسكربت غير متوقعة');
   if (errors.length) { console.log('  ✗ ' + errors.join('\n  ')); fail++; }

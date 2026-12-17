@@ -47,7 +47,8 @@ const APP_STORE_LINKS = {
 /* شاشات لعبة شغّالة — الحجب ينتظر لحد ما يطلع منها (النهاية والتجهيز عادي) */
 const APP_GATE_BUSY_SCREENS = ['duel-search', 'duel-wait', 'duel-play', 'duel-end', 'board',
   'whoami-reveal', 'whoami-play', 'shd-roles', 'shd-reveal', 'shd-winner',
-  'spy-reveal', 'spy-play', 'spy-vote', 'bomb-play', 'bomb-out'];
+  'spy-reveal', 'spy-play', 'spy-vote', 'bomb-play', 'bomb-out',
+  'match-make', 'match-guess'];
 /* checkedAt: آخر فحص · blocked: المنصة المحجوبة ('' = لا) · hiddenAt: آخر مرة طلعنا من التطبيق */
 const appGate = { checkedAt: 0, busy: false, blocked: '', waitTimer: null, hiddenAt: 0 };
 
@@ -181,6 +182,8 @@ function appGateOpenWeb(url){
 }
 
 render();
+/* رابط «متفاهمين؟» بالموقع (?m=482913): يفتح الكود على طول — بالتطبيق ولا شي (js/game-match.js) */
+if(typeof matchBootLink === 'function') matchBootLink();
 initAdMob();
 /* بنك الأسئلة ينزل بالخلفية من هسه، بينما اللاعب على الشاشة الرئيسية،
    حتى لمن يضغط «لعبة الفئات» ما ينتظر ولا ثانية. */

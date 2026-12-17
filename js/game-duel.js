@@ -1281,6 +1281,8 @@ async function duelJoin(){
   if(duel.busy) return;                          // ضغطتين ورا بعض = دخلة وحدة
   const code = (duel.joinInput || '').replace(/[^0-9٠-٩]/g, '')
     .replace(/[٠-٩]/g, d => String('٠١٢٣٤٥٦٧٨٩'.indexOf(d)));
+  /* كود «متفاهمين؟» (٦ أرقام) انكتب هنا بالغلط: نوجّهه لمكانه */
+  if(code.length === 6 && /^[1-9]/.test(code)){ duel.error = 'هذا كود متفاهمين؟ — افتحه من 🤝 متفاهمين؟ ← عندي كود'; render(); return; }
   if(code.length !== 4){ duel.error = 'الكود ٤ أرقام'; render(); return; }
   if(!sb){ duel.error = 'المبارزة تحتاج إنترنت'; render(); return; }
   duel.error = '';
@@ -2544,7 +2546,7 @@ function renderDuelHome(){
     <div class="panel">
       <div class="section-title" style="font-size:16px;">عندك كود؟</div>
       <div class="duel-join">
-        <input type="text" id="duel-code-in" inputmode="numeric" maxlength="4" dir="ltr" placeholder="١٢٣٤" value="${escapeAttr(duel.joinInput)}"/>
+        <input type="text" id="duel-code-in" inputmode="numeric" maxlength="6" dir="ltr" placeholder="١٢٣٤" value="${escapeAttr(duel.joinInput)}"/>
         <button class="btn btn-gold" id="duel-join" ${duel.busy ? 'disabled' : ''}>${(duel.busy && !duel.busyRandom) ? '...' : 'ادخل'}</button>
       </div>
     </div>

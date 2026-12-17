@@ -200,7 +200,9 @@ async function importCustomTopicByCode(rawCode) {
 
     if (!data) {
       state.importBusy = false;
-      state.importError = 'ما لقيت فئة بهذا الكود. تأكد من الحروف.';
+      state.importError = 'ما لقيت فئة بهذا الكود. تأكد من الحروف.' +
+        /* ٦ أرقام = غالباً كود «متفاهمين؟» انكتب هنا بالغلط */
+        (/^[1-9][0-9]{5}$/.test(code) ? ' هذا كود متفاهمين؟ — افتحه من 🤝 متفاهمين؟ ← عندي كود' : '');
       render();
       return;
     }

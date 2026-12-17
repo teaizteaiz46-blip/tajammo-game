@@ -26,6 +26,8 @@ function render(){
   const focus = overlayFocusSnapshot();
   /* المبارزة: إذا اللاعب طلع من شاشاتها بأي طريقة، نسد الاتصال */
   if(typeof duelCleanupIfLeft === 'function') duelCleanupIfLeft();
+  /* متفاهمين؟: طلعنا من شاشة الكود أو النتيجة = فاصل إعلان (js/game-match.js) */
+  if(typeof matchOnRender === 'function') matchOnRender();
   app.innerHTML = '';
   applyTheme();
   app.appendChild(renderTopbar());
@@ -121,6 +123,13 @@ function renderScreen(){
     case 'duel-play':     return renderDuelPlay();
     case 'duel-end':      return renderDuelEnd();
     case 'friends':       return renderFriends();
+    case 'match-home':    return renderMatchHome();
+    case 'match-make':    return renderMatchMake();
+    case 'match-made':    return renderMatchMade();
+    case 'match-join':    return renderMatchJoin();
+    case 'match-guess':   return renderMatchGuess();
+    case 'match-result':  return renderMatchResult();
+    case 'match-board':   return renderMatchBoard();
     default:              return renderHub();
   }
 }
@@ -184,7 +193,14 @@ function renderTopbar(){
     'duel-wait':'مبارزة · الغرفة',
     'duel-play':'مبارزة · اللعب',
     'duel-end':'مبارزة · النتيجة',
-    friends:'أصدقائي'
+    friends:'أصدقائي',
+    'match-home':'متفاهمين؟ · أونلاين',
+    'match-make':'متفاهمين؟ · جاوب عن نفسك',
+    'match-made':'متفاهمين؟ · الكود',
+    'match-join':'متفاهمين؟ · عندي كود',
+    'match-guess':'متفاهمين؟ · حزّر',
+    'match-result':'متفاهمين؟ · النتيجة',
+    'match-board':'متفاهمين؟ · اللوحة'
   };
   if(crumbMap[state.screen]) bar.querySelector('.crumb').textContent = crumbMap[state.screen];
 
@@ -230,6 +246,11 @@ const HUB_GAMES = [
   { id:'card-duel',   screen:null, open:'duel', art:'⚔️', accent:'gold',
     title:'مبارزة', desc:'ويّا لاعب عشوائي أو أصدقائك بكود، كل واحد بموبايله — والأسرع يفوز',
     players:'٢-١٠ · أونلاين', badge:'جديد' },
+  /* أونلاين بس مو بنفس الوكت: تجاوب عن نفسك وتدز كود، وربعك يحزرون بوقتهم
+     (js/game-match.js). تحتاج إنترنت. */
+  { id:'card-match',  screen:null, open:'match', art:'🤝', accent:'sage',
+    title:'متفاهمين؟', desc:'جاوب عن نفسك ودز الكود لربعك — منو يعرفك صدك؟',
+    players:'٢+ · أونلاين', badge:'جديد' },
   { id:'card-cat',    screen:null,          img:'img/friends.webp',    accent:'gold',
     title:'لعبة الفئات', desc:'فريقين، كل فريق يختار ٣ فئات، وبكل فئة ٦ أسئلة',
     players:'٤+ لاعبين', badge:'الأكثر لعباً' },
@@ -324,7 +345,8 @@ function renderHub(){
       </span>
     </button>`);
     /* لعبة الفئات تمرّ بتحميل البنك أول، فالها مسار خاص */
-    card.addEventListener('click', ()=> g.screen ? goto(g.screen) : g.open === 'duel' ? openDuel() : openCategoryGame());
+    card.addEventListener('click', ()=> g.screen ? goto(g.screen) : g.open === 'duel' ? openDuel()
+      : g.open === 'match' ? openMatch() : openCategoryGame());
     list.appendChild(card);
   });
 
