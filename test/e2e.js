@@ -15,6 +15,8 @@ const path = require('path');
 const BASE = 'http://localhost:8099';
 const PORT = 8099;
 const WWW = path.join(__dirname, '..', 'www');
+/* صفحة الفريق (staff/) مو جزء من www — تنقرا من جذر المشروع، مثل GitHub Pages */
+const STAFF_DIR = path.join(__dirname, '..', 'staff');
 
 /* متصفح الاختبار: بالحاويات مثبّت بمسار ثابت، وعلى ويندوز/ماك
    ينزّله playwright بمكانه الخاص. نستخدم الثابت إذا موجود بس. */
@@ -23,7 +25,8 @@ const LAUNCH = fs.existsSync(PINNED) ? { executablePath: PINNED } : {};
 
 const MIME = { '.html':'text/html; charset=utf-8', '.js':'text/javascript; charset=utf-8',
   '.css':'text/css; charset=utf-8', '.json':'application/json; charset=utf-8',
-  '.png':'image/png', '.jpg':'image/jpeg', '.svg':'image/svg+xml', '.ico':'image/x-icon' };
+  '.png':'image/png', '.jpg':'image/jpeg', '.svg':'image/svg+xml', '.ico':'image/x-icon',
+  '.webmanifest':'application/manifest+json' };
 
 /* نشغّل خادم الملفات جوّا الاختبار — حتى `npm test` يشتغل بأمر واحد
    بلا ما تحتاج تفتح نافذة ثانية وتشغّل خادم بإيدك. */
@@ -32,8 +35,11 @@ function startServer(){
     const srv = http.createServer((req, res)=>{
       let p = decodeURIComponent(req.url.split('?')[0]);
       if(p === '/' || p.endsWith('/')) p += 'index.html';
-      const file = path.join(WWW, path.normalize(p).replace(/^[\\/]+/, ''));
-      if(!file.startsWith(WWW) || !fs.existsSync(file) || fs.statSync(file).isDirectory()){
+      /* /staff/... ← مجلد staff/ بجذر المشروع؛ والباقي (ومنه ../js و../styles.css) ← www */
+      const staff = p.startsWith('/staff/');
+      const root = staff ? STAFF_DIR : WWW;
+      const file = path.join(root, path.normalize(staff ? p.slice('/staff'.length) : p).replace(/^[\\/]+/, ''));
+      if(!file.startsWith(root) || !fs.existsSync(file) || fs.statSync(file).isDirectory()){
         res.writeHead(404); return res.end('404');
       }
       res.writeHead(200, { 'Content-Type': MIME[path.extname(file).toLowerCase()] || 'application/octet-stream' });
@@ -66,11 +72,16 @@ const CANNED_TOPIC = {
 
 const SHIM = `
 window.supabase = {
-  createClient: function(url, key){
+  createClient: function(url, key, opts){
+    /* صفحة الفريق: نحفظ إعدادات كل عميل (عميل اللعبة بلا جلسة + عميل الفريق) */
+    window.__clientOpts = (window.__clientOpts || []).concat([opts ? JSON.parse(JSON.stringify(opts)) : null]);
+    var clientNo = window.__clientOpts.length - 1;
     return {
       auth: {
+        /* صفحة الفريق تسأل عن جلسة محفوظة (التطبيق نفسه ما يناديها) */
+        getSession: async function(){ return { data: { session: window.__staffSession || null }, error: null }; },
         /* نحفظ مستمع main.js — حتى الاختبار يكدر يسجّل دخول «حقيقي» من النافذة */
-        onAuthStateChange: function(cb){ window.__authCb = cb; return { data:{ subscription:{ unsubscribe:function(){} } } }; },
+        onAuthStateChange: function(cb){ window.__authCb = cb; window.__authCbClient = clientNo; return { data:{ subscription:{ unsubscribe:function(){} } } }; },
         /* إذا الاختبار حدد __loginUser: الدخول ينجح، والمستمع ينادى بعدها (مثل Supabase) */
         signInWithPassword: async function(){
           if(window.__loginUser){
@@ -81,11 +92,12 @@ window.supabase = {
           return { error:{ message:'mock' } };
         },
         signUp: async function(){ return { error:{ message:'mock' } }; },
-        signOut: function(){}
+        /* صفحة الفريق: نحفظ شنو انطى (لازم scope: 'local' — مو كل أجهزة الحساب) */
+        signOut: function(o){ window.__signOuts = (window.__signOuts || 0) + 1; window.__signOutArgs = (window.__signOutArgs || []).concat([o === undefined ? null : JSON.parse(JSON.stringify(o))]); return Promise.resolve({ error: null }); }
       },
       rpc: async function(name, params){
         window.__rpcCalls = window.__rpcCalls || [];
-        window.__rpcCalls.push({ name: name, params: params });
+        window.__rpcCalls.push({ name: name, params: params, client: clientNo });
         /* ردود لكل اختبار (المبارزة والأصدقاء): الدالة ترجع { data, error } */
         if(window.__rpcMock && Object.prototype.hasOwnProperty.call(window.__rpcMock, name)){
           return await window.__rpcMock[name](params || {});
@@ -7093,6 +7105,773 @@ const CANNED_BANK = (() => {
     } finally { await p.close(); }
   });
   await duelCtx.close();
+
+  /* ============================ صفحة الفريق (staff/) ============================
+     صفحة خاصة بفريق التطبيق: نفس ملفات اللعبة (بلا main.js) + staff/pre.js وstaff/staff.js.
+     دوال السيرفر tajammo_staff_* هنا مزيّفة بالصفحة (__srv)؛ نصها الحقيقي وفحوصاتها بـ
+     «Claude outputs/staff-concierge/step1*.sql». الاختبار الأخير يشغّل لاعب حقيقي (www/index.html
+     بلا أي تغيير) ويّا صفحة الفريق على طابور مزيّف بـNode (exposeBinding) */
+  console.log('\nصفحة الفريق (staff/)');
+
+  await step('صفحة الفريق: نفس سكربتات التطبيق وبنفس الترتيب (بلا main.js) بين pre.js وstaff.js، البصمات محدّثة، noindex والأيقونات، وwww/ ما بيها staff/', async () => {
+    const appHtml = fs.readFileSync(path.join(__dirname, '..', 'index.html'), 'utf8');
+    const html = fs.readFileSync(path.join(STAFF_DIR, 'index.html'), 'utf8');
+    const srcs = h => Array.from(h.matchAll(/<script\b[^>]*\bsrc="([^"]+)"/g), m => m[1]);
+    const app = srcs(appHtml), got = srcs(html);
+    if (app[app.length - 1] !== 'js/main.js') throw new Error('آخر سكربت بالتطبيق مو main.js: ' + app[app.length - 1]);
+    /* supabase: من unpkg (هسه) أو نسخة محلية (فرع اللعب بلا نت يحطها بـjs/vendor/) — صفحة الفريق لازم نفسها */
+    const sbLocal = /^js\/vendor\/supabase[\w.-]*\.js$/.test(app[0]);
+    if (!sbLocal && !/^https:\/\/unpkg\.com\/@supabase\/supabase-js@2\//.test(app[0])) throw new Error('أول سكربت بالتطبيق مو supabase: ' + app[0]);
+    const want = [sbLocal ? '../' + app[0] : app[0], 'pre.js'].concat(app.slice(1, -1).map(s => '../' + s), ['staff.js']);
+    const bare = got.map(s => s.replace(/\?v=[0-9a-f]{8}$/, ''));
+    if (JSON.stringify(bare) !== JSON.stringify(want)) throw new Error('السكربتات:\n' + bare.join('\n') + '\n≠\n' + want.join('\n') +
+      (bare[0] !== want[0] ? '\n(supabase تبدّل بالتطبيق: بدّل نفس السطر بـstaff/index.html وشغّل npm run stamp-staff)' : ''));
+    const local = got.filter(s => !/^https?:/.test(s));
+    if (!local.every(s => /\?v=[0-9a-f]{8}$/.test(s))) throw new Error('سكربت بلا بصمة: ' + local.join(' '));
+    if (!/href="\.\.\/styles\.css\?v=[0-9a-f]{8}"/.test(html) || !/href="staff\.css\?v=[0-9a-f]{8}"/.test(html)) throw new Error('الستايل بلا بصمة');
+    const stale = require('../staff/stamp.js').stale();
+    if (stale.length) throw new Error('بصمات قديمة — شغّل npm run stamp-staff: ' + stale.map(r => r.url).join('، '));
+    if (!/<meta name="robots" content="noindex">/.test(html)) throw new Error('noindex');
+    const mf = JSON.parse(fs.readFileSync(path.join(STAFF_DIR, 'manifest.webmanifest'), 'utf8'));
+    if (mf.start_url !== './' || mf.scope !== './' || mf.display !== 'standalone') throw new Error('manifest: ' + JSON.stringify(mf));
+    for (const f of ['icon-192.png', 'icon-512.png', 'apple-touch-icon.png'].concat(mf.icons.map(i => i.src)))
+      if (!fs.existsSync(path.join(STAFF_DIR, f))) throw new Error('أيقونة ناقصة: ' + f);
+    if (fs.existsSync(path.join(WWW, 'staff'))) throw new Error('www/ بيها staff/ — صفحة الفريق ما تدخل التطبيق');
+    if (/staff/i.test(fs.readFileSync(path.join(__dirname, '..', 'build.js'), 'utf8'))) throw new Error('build.js يذكر staff');
+  });
+
+  const staffCtx = await browser.newContext();
+  await staffCtx.route('**/*', routeAll);
+
+  /* طابور مزيّف بـNode (بس للاختبار الأخير): نفس منطق tajammo_duel_match و
+     tajammo_staff_poll باختصار — اللاعب ينتظر، وعضو الفريق ياخذ أقدم واحد صارله
+     FQ.grace ثواني (السيرفر الحقيقي: ٥). tajammo_duel_members يرجّع بس اللي حفظوا
+     سكورهم بهاي الجولة (غير السائل) — مثل السيرفر */
+  const FQ = { rows: new Map(), recs: {}, claims: [], log: [], who: new Map(), searches: 0, served: 0, grace: 2, duty: null,
+               staffRoom: null, staffTicket: null, staffSecs: 0 };
+  const fakeQueue = (page, name, q) => {
+    const now = Date.now();
+    const ok = data => ({ data, error: null });
+    const i = FQ.log.length;
+    FQ.log.push({ i, at: now, who: FQ.who.get(page) || '?', name, q: JSON.parse(JSON.stringify(q || {})) });
+    if (name === 'tajammo_duel_match') {
+      let r = FQ.rows.get(q.p_ticket);
+      if (r && r.room) return ok({ status: 'matched', room: r.room, role: r.role, secs: r.secs });
+      if (!r) { r = { ticket: q.p_ticket, created: now }; FQ.rows.set(q.p_ticket, r); FQ.searches++; }
+      Object.assign(r, { ver: q.p_ver, secs: q.p_secs, flex: q.p_flex, seen: now });
+      return ok({ status: 'waiting' });
+    }
+    if (name === 'tajammo_duel_unmatch') {
+      const r = FQ.rows.get(q.p_ticket);
+      if (r && r.room) return ok({ status: 'matched', room: r.room, role: r.role, secs: r.secs });
+      FQ.rows.delete(q.p_ticket);
+      return ok({ status: 'cancelled' });
+    }
+    if (name === 'tajammo_staff_me') return ok({ status: 'ok', label: 'تجربة', duty_until: FQ.duty, claims_enabled: true, grace_secs: FQ.grace });
+    if (name === 'tajammo_staff_set_duty') {
+      FQ.duty = q.p_minutes > 0 ? new Date(now + q.p_minutes * 60000).toISOString() : null;
+      return ok({ status: 'ok', duty_until: FQ.duty });
+    }
+    if (name === 'tajammo_staff_playing') return ok({ status: FQ.staffRoom && FQ.staffRoom === q.p_room ? 'ok' : 'not_in_room' });
+    if (name === 'tajammo_staff_poll') {
+      if (q.p_done_room && q.p_done_room === FQ.staffRoom) FQ.staffRoom = null;
+      if (FQ.staffRoom) return ok(FQ.staffTicket === q.p_ticket ? { status: 'matched', room: FQ.staffRoom, role: 'guest', secs: FQ.staffSecs } : { status: 'in_game' });
+      const waiting = Array.from(FQ.rows.values()).filter(r => !r.room && r.ver === q.p_ver && now - r.seen < 6000).sort((a, b) => a.created - b.created);
+      const pick = waiting.find(r => now - r.created >= FQ.grace * 1000);
+      if (q.p_claim && FQ.duty && Date.parse(FQ.duty) > now && pick) {
+        pick.room = require('crypto').randomBytes(16).toString('hex');
+        pick.role = 'host';
+        FQ.staffRoom = pick.room; FQ.staffTicket = q.p_ticket; FQ.staffSecs = pick.secs; FQ.served++;
+        FQ.claims.push({ i, room: pick.room, ticket: q.p_ticket, waited: now - pick.created, secs: pick.secs });
+        return ok({ status: 'matched', room: pick.room, role: 'guest', secs: pick.secs });
+      }
+      return ok({ status: 'idle', other_ver: 0, claims_enabled: true, grace_secs: FQ.grace, duty_until: FQ.duty,
+        waiting: waiting.map(r => ({ secs: r.secs, wide: !!r.flex, wait_s: Math.floor((now - r.created) / 1000) })),
+        team: [{ label: 'تجربة', state: q.p_auto ? 'ready_auto' : 'ready', me: true }], today: { searches: FQ.searches, served: FQ.served } });
+    }
+    if (name === 'tajammo_record_duel') {
+      (FQ.recs[q.p_game_id] = FQ.recs[q.p_game_id] || []).push({ slot: q.p_slot, page });
+      return ok({ ok: true, dup: false, duel_games: 1, duel_wins: q.p_place === 1 ? 1 : 0, duel_best: q.p_score, games_played: 1, total_points: q.p_score });
+    }
+    if (name === 'tajammo_duel_members')
+      return ok((FQ.recs[q.p_game_id] || []).filter(r => r.page !== page).map(r => ({ slot: r.slot, status: 'none', request_id: null })));
+    if (name === 'tajammo_friend_requests_count') return ok(0);
+    return { data: null, error: { message: 'unknown rpc ' + name } };
+  };
+  await staffCtx.exposeBinding('__fakeQ', (src, name, q) => fakeQueue(src.page, name, q));
+
+  /* صفحة فريق جديدة على شاشة الدخول. كل صفحة تبدي «يدوي» (الافتراضي)، والاختبار
+     يتحكم إذا الصفحة قدامه أو مخفية (__vis). __srv = سيرفر الفريق المزيّف */
+  const mkStaffPage = async () => {
+    const p = await staffCtx.newPage();
+    p.on('pageerror', e => errors.push('PAGEERROR (صفحة الفريق): ' + e.message + ' @ ' +
+      String(e.stack || '').split(/\r?\n/).slice(1, 3).map(x => x.trim()).join(' | ')));
+    await p.addInitScript(() => {
+      try { localStorage.removeItem('tajammo.staff.auto'); } catch (e) {}
+      Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => window.__vis || 'visible' });
+      Object.defineProperty(document, 'hidden', { configurable: true, get: () => (window.__vis || 'visible') !== 'visible' });
+      window.__staffPollMs = 100; window.__staffHeartMs = 250; window.__staffLeftMs = 300;
+    });
+    await p.goto(BASE + '/staff/', { waitUntil: 'domcontentloaded' });
+    await p.waitForFunction(() => typeof STAFF !== 'undefined' && STAFF.phase === 'signin' && !!document.querySelector('#staff-login'), null, { timeout: 10000 });
+    await p.evaluate(() => {
+      window.__bootCalls = (window.__rpcCalls || []).slice();
+      window.__rpcCalls = [];
+      window.__t = {
+        sleep: ms => new Promise(r => setTimeout(r, ms)),
+        until: async (f, ms, what) => {
+          const t0 = Date.now();
+          while (!f()) {
+            if (Date.now() - t0 > (ms || 4000)) throw new Error('ما صار: ' + (what || String(f)));
+            await new Promise(r => setTimeout(r, 20));
+          }
+        },
+        calls: n => (window.__rpcCalls || []).filter(c => c.name === n),
+        txt: e => (e ? e.textContent : '').replace(/\s+/g, ' ').trim(),
+        ok: data => ({ data, error: null })
+      };
+      window.__srv = {
+        me: { status: 'ok', label: 'تجربة', duty_until: null, claims_enabled: true, grace_secs: 5 },
+        waiting: [], delay: 0, inflight: 0, maxInflight: 0, next: null,
+        board: () => ({ status: 'idle', waiting: __srv.waiting, other_ver: 0,
+          team: [{ label: 'تجربة', state: 'ready', me: true }, { label: 'زميل', state: 'playing', me: false }],
+          today: { searches: 3, served: 1 }, claims_enabled: __srv.me.claims_enabled, grace_secs: __srv.me.grace_secs, duty_until: __srv.me.duty_until })
+      };
+      window.__rpcMock = {
+        tajammo_staff_me: async () => __t.ok(Object.assign({}, __srv.me)),
+        tajammo_staff_set_duty: async q => {
+          __srv.me.duty_until = q.p_minutes > 0 ? new Date(Date.now() + q.p_minutes * 60000).toISOString() : null;
+          return __t.ok({ status: 'ok', duty_until: __srv.me.duty_until });
+        },
+        tajammo_staff_poll: async q => {
+          /* hang: طلب ما يرجع أبداً (نت عالق)؛ err: السيرفر يرفض (الجلسة راحت) */
+          if (__srv.hang > 0) { __srv.hang--; return new Promise(() => {}); }
+          if (__srv.err) return { data: null, error: __srv.err };
+          __srv.inflight++; __srv.maxInflight = Math.max(__srv.maxInflight, __srv.inflight);
+          try {
+            if (__srv.delay) await __t.sleep(__srv.delay);
+            return __t.ok((__srv.next && __srv.next(q)) || __srv.board());
+          } finally { __srv.inflight--; }
+        },
+        tajammo_staff_playing: async () => __t.ok({ status: 'ok' })
+      };
+      /* قنوات اللعبة اللي انفتحت (عميل اللعبة) */
+      window.__chNames = [];
+      const orig = sb.channel.bind(sb);
+      /* __chFail: قناة الغرفة ما تنفتح عندي (CHANNEL_ERROR) — مثل نت/Realtime خربان */
+      sb.channel = (n, o) => {
+        window.__chNames.push(n);
+        const ch = orig(n, o);
+        if (window.__chFail) ch.subscribe = cb => { setTimeout(() => cb('CHANNEL_ERROR'), 20); return ch; };
+        return ch;
+      };
+    });
+    return p;
+  };
+  /* دخول عضو الفريق من النموذج (الـshim يقبل أي كلمة سر إذا __loginUser محدد).
+     dutyMin: دوامه شغّال من قبل (يفتح على الانتظار)، وإلا «خارج الدوام» */
+  const staffSignIn = async (p, dutyMin) => {
+    await p.evaluate(m => {
+      if (m) __srv.me.duty_until = new Date(Date.now() + m * 60000).toISOString();
+      window.__loginUser = { id: 'staff-test' };
+    }, dutyMin || 0);
+    await p.fill('#staff-em', 'staff@example.test');
+    await p.fill('#staff-pw', 'not-a-real-password');
+    await p.click('#staff-login');
+    await p.waitForFunction(w => STAFF.phase === w, dutyMin ? 'standby' : 'off', { timeout: 6000 });
+  };
+
+  await step('صفحة الفريق تفتح: دخول الفريق بس (اللعبة مخفية)، عميل اللعبة بلا جلسة وعميل الفريق منفصل بمفتاح خاص، دوال اللعبة موجودة ومبدّلة، main.js ما ينحمّل، يدوي افتراضياً، وولا طلب قبل الدخول', async () => {
+    const p = await mkStaffPage();
+    try {
+      const r = await p.evaluate(() => {
+        const need = ['duelRandomJoin', 'duelMatchOf', 'duelNewTicket', 'duelSubscribe', 'leaveDuel', 'ensureCategoryDatabase', 'duelValidSeconds',
+          'duelClampSeconds', 'duelSecsText', 'duelNum', 'duelLabel', 'escapeAttr', 'el', 'render', 'renderScreen', 'duelHome', 'duelFail',
+          'duelRandomLost', 'duelSearchStart', 'duelSearchOpen', 'duelSearchPoll', 'duelRandom', 'duelPick', 'duelShowQuestion'];
+        return {
+          missing: need.filter(n => typeof window[n] !== 'function'),
+          proto: typeof DUEL_PROTO_VER === 'number' ? DUEL_PROTO_VER : null,
+          swapped: render !== staffOrig.render && renderScreen !== staffOrig.renderScreen && duelPick !== staffOrig.duelPick && duelShowQuestion !== staffOrig.duelShowQuestion,
+          opts: window.__clientOpts, same: sb === STAFF.auth, auth: !!STAFF.auth, user: state.user, auto: STAFF.auto, authCb: window.__authCbClient,
+          mainJs: !!document.querySelector('script[src*="main.js"]'),
+          app: getComputedStyle(document.getElementById('app')).display, staff: getComputedStyle(document.getElementById('staff')).display,
+          banner: document.getElementById('staff-banner').hidden, form: !!document.querySelector('#staff-signin #staff-em'),
+          calls: window.__bootCalls.map(c => c.name)
+        };
+      });
+      if (r.missing.length) throw new Error('دوال اللعبة ناقصة: ' + r.missing.join(' '));
+      if (r.proto !== 1) throw new Error('DUEL_PROTO_VER: ' + r.proto);
+      if (!r.swapped) throw new Error('التبديلات ما اشتغلت');
+      const game = { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false, storageKey: 'tajammo-staff-game' };
+      const staffA = { persistSession: true, autoRefreshToken: true, detectSessionInUrl: false, storageKey: 'tajammo-staff-auth' };
+      if (!r.opts || r.opts.length !== 2 || JSON.stringify(r.opts[0].auth) !== JSON.stringify(game) || JSON.stringify(r.opts[1].auth) !== JSON.stringify(staffA))
+        throw new Error('إعدادات العميلين: ' + JSON.stringify(r.opts));
+      if (r.same || !r.auth) throw new Error('عميل الفريق لازم منفصل عن عميل اللعبة');
+      /* مستمع الدخول الوحيد = عميل الفريق (١) — عميل اللعبة (٠) بلا مستمع لأن main.js ما انحمّل */
+      if (r.user !== null || r.authCb !== 1 || r.mainJs) throw new Error('اللعبة بصفحة الفريق لازم بلا حساب وبلا main.js: ' + JSON.stringify([r.user, r.authCb, r.mainJs]));
+      if (r.auto !== false) throw new Error('الافتراضي لازم يدوي');
+      if (r.app !== 'none' || r.staff === 'none' || !r.banner || !r.form) throw new Error('الشاشة: ' + JSON.stringify(r));
+      if (r.calls.length) throw new Error('طلبات قبل الدخول: ' + r.calls.join(' '));
+    } finally { await p.close(); }
+  });
+
+  await step('صفحة الفريق: كلمة سر غلط ← «تعذّر الدخول»؛ حساب مو من الفريق ← «هذا الحساب مو من الفريق» ويطلع (signOut)، حتى لو صار بنص الدوام؛ كلمة السر تنمسح من الحقل وما تنحفظ؛ tajammo_staff_* من عميل الفريق بس', async () => {
+    const p = await mkStaffPage();
+    try {
+      await p.click('#staff-login');
+      const empty = await p.evaluate(() => __t.txt(document.querySelector('#staff-note')));
+      if (empty !== 'اكتب الإيميل وكلمة السر') throw new Error('بلا إيميل: ' + empty);
+      await p.fill('#staff-em', 'staff@example.test');
+      await p.fill('#staff-pw', 'wrong-pass-1');
+      await p.click('#staff-login');
+      await p.waitForFunction(() => /تعذّر الدخول/.test(document.querySelector('#staff-note').textContent), null, { timeout: 4000 });
+      const a = await p.evaluate(() => ({ pw: document.querySelector('#staff-pw').value, me: __t.calls('tajammo_staff_me').length, phase: STAFF.phase }));
+      if (a.pw !== '' || a.me !== 0 || a.phase !== 'signin') throw new Error('كلمة سر غلط: ' + JSON.stringify(a));
+
+      await p.evaluate(() => { __srv.me = { status: 'not_staff' }; window.__loginUser = { id: 'not-staff' }; window.__signOuts = 0; });
+      await p.fill('#staff-pw', 'pass-not-staff-2');
+      await p.click('#staff-login');
+      await p.waitForFunction(() => /هذا الحساب مو من الفريق/.test(document.querySelector('#staff-note').textContent) && window.__signOuts >= 1, null, { timeout: 4000 });
+      const b = await p.evaluate(() => ({ phase: STAFF.phase, pw: document.querySelector('#staff-pw').value, form: !!document.querySelector('#staff-signin'),
+        me: __t.calls('tajammo_staff_me').map(c => c.client), polls: __t.calls('tajammo_staff_poll').length, match: __t.calls('tajammo_duel_match').length,
+        stored: JSON.stringify(Object.assign({}, localStorage)) + JSON.stringify(Object.assign({}, sessionStorage)) }));
+      if (b.phase !== 'signin' || b.pw !== '' || !b.form) throw new Error('مو من الفريق: ' + JSON.stringify(b));
+      if (JSON.stringify(b.me) !== '[1]') throw new Error('tajammo_staff_me لازم من عميل الفريق (رقم ١): ' + JSON.stringify(b.me));
+      if (b.polls || b.match) throw new Error('سأل الطابور وهو مو من الفريق');
+      if (/wrong-pass-1|pass-not-staff-2/.test(b.stored)) throw new Error('كلمة السر انحفظت بالمتصفح');
+
+      /* شالوه من الفريق وهو بالدوام: أول سؤال يرجّع not_staff ← يطلع ويوكف */
+      await p.evaluate(() => {
+        __srv.me = { status: 'ok', label: 'تجربة', duty_until: new Date(Date.now() + 3600000).toISOString(), claims_enabled: true, grace_secs: 5 };
+        window.__loginUser = { id: 'staff-test' };
+      });
+      await p.fill('#staff-em', 'staff@example.test');
+      await p.fill('#staff-pw', 'pass-3');
+      await p.click('#staff-login');
+      await p.waitForFunction(() => STAFF.phase === 'standby' && __t.calls('tajammo_staff_poll').length >= 1, null, { timeout: 5000 });
+      await p.evaluate(() => { __srv.next = () => ({ status: 'not_staff' }); window.__signOuts = 0; });
+      await p.waitForFunction(() => STAFF.phase === 'signin' && window.__signOuts >= 1 && /مو من الفريق/.test(document.querySelector('#staff-note').textContent), null, { timeout: 4000 });
+      const c = await p.evaluate(async () => {
+        const n = __t.calls('tajammo_staff_poll').length;
+        await __t.sleep(400);
+        return { more: __t.calls('tajammo_staff_poll').length - n, clients: Array.from(new Set(__rpcCalls.filter(x => /^tajammo_staff_/.test(x.name)).map(x => x.client))) };
+      });
+      if (c.more) throw new Error('بعده يسأل بعد not_staff');
+      if (JSON.stringify(c.clients) !== '[1]') throw new Error('tajammo_staff_* من عميل ثاني: ' + JSON.stringify(c.clients));
+      /* signOut لازم محلي (هالصفحة بس) — global يطلّع الحساب من تطبيق المتجر وكل الأجهزة */
+      const so = await p.evaluate(() => window.__signOutArgs || []);
+      if (!so.length || !so.every(a => a && a.scope === 'local')) throw new Error('signOut لازم { scope: "local" }: ' + JSON.stringify(so));
+    } finally { await p.close(); }
+  });
+
+  await step('صفحة الفريق بالدوام: تسأل tajammo_staff_poll كل شوية (طلب واحد بالمرة، نفس التذكرة، p_ver = DUEL_PROTO_VER، يدوي = p_claim:false)، توكف لمن الصفحة تنخفي وترجع على طول لمن تبين، «أنهي الدوام» يوقفها، وأبداً ما تنادي tajammo_duel_match', async () => {
+    const p = await mkStaffPage();
+    try {
+      await p.evaluate(() => { __srv.delay = 40; });
+      await staffSignIn(p, 60);
+      const r = await p.evaluate(async () => {
+        const { sleep, calls, txt, until } = __t;
+        const polls = () => calls('tajammo_staff_poll');
+        await sleep(1200);
+        const first = polls();
+        const board = txt(document.querySelector('#staff'));
+        window.__vis = 'hidden'; document.dispatchEvent(new Event('visibilitychange'));
+        await sleep(150);                                  // اللي بالطريق يخلص
+        const h0 = polls().length;
+        await sleep(700);
+        const h1 = polls().length;
+        window.__vis = 'visible'; document.dispatchEvent(new Event('visibilitychange'));
+        await sleep(60);
+        const v1 = polls().length;
+        await sleep(500);
+        const v2 = polls().length;
+        document.querySelector('#staff-off').click();
+        await until(() => STAFF.phase === 'off', 2000, 'أنهى الدوام');
+        await sleep(150);
+        const o0 = polls().length;
+        await sleep(500);
+        return { n: first.length, params: first.map(c => c.params), clients: Array.from(new Set(polls().map(c => c.client))), maxIn: __srv.maxInflight,
+          h0, h1, v1, v2, o0, o1: polls().length, board, off: txt(document.querySelector('.staff-duty')),
+          duty: calls('tajammo_staff_set_duty').map(c => c.params.p_minutes),
+          match: calls('tajammo_duel_match').length + calls('tajammo_duel_unmatch').length,
+          gameRpc: __rpcCalls.filter(c => c.client !== 1 && /^tajammo_/.test(c.name)).map(c => c.name) };
+      });
+      if (r.n < 5 || r.n > 13) throw new Error('عدد الأسئلة بـ١٫٢ ثانية (كل ~١٤٠ms): ' + r.n);
+      if (r.maxIn !== 1) throw new Error('أكثر من طلب بالمرة: ' + r.maxIn);
+      const t = r.params[0].p_ticket;
+      const bad = r.params.filter(q => JSON.stringify(Object.keys(q)) !== '["p_ticket","p_ver","p_auto","p_claim","p_done_room"]' ||
+        q.p_ticket !== t || q.p_ver !== 1 || q.p_auto !== false || q.p_claim !== false || q.p_done_room !== null);
+      if (!/^[0-9a-f]{32}$/.test(t) || bad.length) throw new Error('شكل السؤال: ' + JSON.stringify(bad[0] || r.params[0]));
+      if (JSON.stringify(r.clients) !== '[1]') throw new Error('السؤال لازم من عميل الفريق: ' + JSON.stringify(r.clients));
+      if (r.h1 !== r.h0) throw new Error('بعده يسأل والصفحة مخفية: ' + (r.h1 - r.h0));
+      if (r.v1 !== r.h1 + 1 || r.v2 - r.v1 < 2) throw new Error('ما رجع يسأل لمن بانت: ' + JSON.stringify([r.h1, r.v1, r.v2]));
+      if (r.o1 !== r.o0) throw new Error('بعده يسأل بعد ما أنهى الدوام');
+      if (JSON.stringify(r.duty) !== '[0]' || !/خارج الدوام/.test(r.off)) throw new Error('أنهي الدوام: ' + JSON.stringify([r.duty, r.off]));
+      if (r.match || r.gameRpc.length) throw new Error('صفحة الفريق نادت الطابور العام أو دوال اللعبة: ' + JSON.stringify([r.match, r.gameRpc]));
+      for (const s of ['ماكو أحد يدوّر هسه 😴', '٣ بحث · لعبنا ويّا ١', 'زميل', 'مناوب لحد'])
+        if (r.board.indexOf(s) === -1) throw new Error('اللوحة بلا «' + s + '»: ' + r.board);
+    } finally { await p.close(); }
+  });
+
+  await step('صفحة الفريق: تنبيه لمن يصير أحد ينتظر (من ماكو ← أكو، مرة وحدة)؛ يدوي: «⚔️ خذ أقدم لاعب» مقفول لحد ما يصيرله ٥ ثواني، والضغطة = p_claim:true بالسؤال الجاي بس؛ تلقائي = p_auto/p_claim true بكل سؤال ويبقى بالجهاز', async () => {
+    const p = await mkStaffPage();
+    try {
+      await staffSignIn(p, 60);
+      const r = await p.evaluate(async () => {
+        const { sleep, calls, until, txt } = __t;
+        const polls = () => calls('tajammo_staff_poll');
+        const out = {};
+        await sleep(300);
+        out.a0 = STAFF.alarms.slice();
+        __srv.waiting = [{ secs: 20, wide: false, wait_s: 2 }];
+        await until(() => STAFF.alarms.length === 1, 2000, 'تنبيه');
+        await sleep(400);
+        const take = document.querySelector('#staff-take');
+        out.a1 = STAFF.alarms.slice();
+        out.dis = !!(take && take.disabled);
+        out.why = txt(document.querySelector('.staff-why'));
+        out.list = txt(document.querySelector('.staff-wait'));
+        __srv.waiting = [{ secs: 10, wide: true, wait_s: 6 }, { secs: 20, wide: false, wait_s: 2 }];
+        await until(() => { const b = document.querySelector('#staff-take'); return b && !b.disabled; }, 2000, 'الزر ينفتح');
+        out.a2 = STAFF.alarms.length;
+        out.wide = !!document.querySelector('.staff-wait .staff-badge');
+        const n0 = polls().length;
+        document.querySelector('#staff-take').click();
+        await until(() => polls().length >= n0 + 3, 2000, 'أسئلة بعد الضغطة');
+        out.after = polls().slice(n0, n0 + 3).map(c => c.params.p_claim);
+        out.before = polls().slice(0, n0).every(c => c.params.p_claim === false && c.params.p_auto === false);
+        /* فرغت وبعدين أحد جديد = تنبيه ثاني */
+        __srv.waiting = [];
+        await until(() => STAFF.lastWaiting === 0, 2000, 'فرغت');
+        __srv.waiting = [{ secs: 20, wide: false, wait_s: 0 }];
+        await until(() => STAFF.alarms.length === 2, 2000, 'تنبيه ثاني');
+        document.querySelector('[data-mode="auto"]').click();
+        const n1 = polls().length;
+        await until(() => polls().length >= n1 + 3, 2000, 'أسئلة تلقائي');
+        out.auto = polls().slice(n1 + 1, n1 + 3).map(c => [c.params.p_auto, c.params.p_claim]);
+        out.stored = localStorage.getItem('tajammo.staff.auto');
+        out.takeInAuto = !!document.querySelector('#staff-take');
+        document.querySelector('[data-mode="manual"]').click();
+        const n2 = polls().length;
+        await until(() => polls().length >= n2 + 3, 2000, 'رجع يدوي');
+        out.manual = polls().slice(n2 + 1, n2 + 3).map(c => [c.params.p_auto, c.params.p_claim]);
+        out.stored2 = localStorage.getItem('tajammo.staff.auto');
+        out.alarms = STAFF.alarms.slice();
+        return out;
+      });
+      if (r.a0.length) throw new Error('تنبيه وماكو أحد: ' + r.a0.join());
+      if (r.a1.join() !== 'wait' || !r.dis || r.why !== 'انتظر ٣ ثواني — نخلي فرصة للاعب حقيقي' || r.list.indexOf('صارله ثانيتين') === -1)
+        throw new Error('قبل المهلة: ' + JSON.stringify(r));
+      if (r.a2 !== 1 || !r.wide) throw new Error('من ١ لـ٢ ينتظرون ما يرن مرة ثانية / «وسّع»: ' + JSON.stringify(r));
+      if (!r.before || JSON.stringify(r.after) !== '[true,false,false]') throw new Error('الضغطة = سؤال واحد يطلب: ' + JSON.stringify(r.after));
+      if (JSON.stringify(r.auto) !== '[[true,true],[true,true]]' || r.stored !== '1' || r.takeInAuto) throw new Error('تلقائي: ' + JSON.stringify(r));
+      if (JSON.stringify(r.manual) !== '[[false,false],[false,false]]' || r.stored2 !== '0') throw new Error('رجع يدوي: ' + JSON.stringify(r));
+      if (r.alarms.join() !== 'wait,wait') throw new Error('التنبيهات: ' + r.alarms.join());
+    } finally { await p.close(); }
+  });
+
+  await step('صفحة الفريق: «matched» ← تدخل الغرفة العشوائية كضيف (نفس الغرفة والوقت، تنبيه، نبض tajammo_staff_playing) بلا tajammo_duel_match وبلا أسئلة للوحة؛ اللاعب ما وصل ← ترجع للانتظار بتذكرة جديدة وp_done_room؛ duplicate/in_game/expired/أخطاء النت/جواب غلط', async () => {
+    const p = await mkStaffPage();
+    const ROOM = 'abcdefabcdefabcdefabcdefabcdef01';
+    try {
+      await staffSignIn(p, 60);
+      const r = await p.evaluate(async room => {
+        const { sleep, calls, until, txt } = __t;
+        const polls = () => calls('tajammo_staff_poll');
+        const note = () => txt(document.querySelector('#staff-note'));
+        const out = {};
+        window.__duelRandomWaitMs = 900;                  // صاحب الغرفة (اللاعب) ما يوصل أبداً
+        __srv.waiting = [{ secs: 10, wide: false, wait_s: 7 }];
+        await until(() => { const b = document.querySelector('#staff-take'); return b && !b.disabled; }, 2000, 'الزر');
+        const t0 = STAFF.ticket;
+        __srv.next = q => q.p_claim ? (__srv.next = null, { status: 'matched', room, role: 'guest', secs: 10 }) : null;
+        document.querySelector('#staff-take').click();
+        await until(() => STAFF.phase === 'game' && state.screen === 'duel-wait', 2000, 'دخل الغرفة');
+        const iMatch = polls().length;
+        out.claimPoll = polls()[iMatch - 1].params;
+        await sleep(100);
+        out.game = { random: duel.random, role: duel.role, room: duel.room, q: duel.qSeconds, phase: duel.phase,
+          body: document.body.classList.contains('staff-game'), banner: !document.getElementById('staff-banner').hidden,
+          app: getComputedStyle(document.getElementById('app')).display, staff: getComputedStyle(document.getElementById('staff')).display,
+          alarms: STAFF.alarms.slice(), ch: window.__chNames.slice() };
+        await until(() => STAFF.phase === 'standby', 3000, 'رجع للانتظار');
+        out.back = { note: note(), screen: state.screen, duel: duel.phase, random: duel.random, body: document.body.classList.contains('staff-game'),
+          banner: document.getElementById('staff-banner').hidden, ticket: STAFF.ticket, t0 };
+        await until(() => polls().length >= iMatch + 2, 2000, 'رجع يسأل');
+        out.next2 = polls().slice(iMatch, iMatch + 2).map(c => c.params);
+        out.playing = calls('tajammo_staff_playing').map(c => [c.params.p_room, c.client]);
+        const beats = calls('tajammo_staff_playing').length;
+        await sleep(700);
+        out.beatsAfter = calls('tajammo_staff_playing').length - beats;
+        out.match = calls('tajammo_duel_match').length + calls('tajammo_duel_unmatch').length;
+
+        __srv.next = () => ({ status: 'duplicate' });
+        await until(() => /شغّال على جهاز ثاني — هذا الجهاز ينتظر/.test(note()), 2000, 'duplicate');
+        __srv.next = null;
+        await until(() => !STAFF.dup && note() === '', 2000, 'الجهاز الثاني سكّر');
+        __srv.next = () => ({ status: 'in_game' });
+        await until(() => /حسابك بلعبة \(هنا قبل التحديث أو بجهاز ثاني\)/.test(note()), 2000, 'in_game');
+        let tk = STAFF.ticket;
+        __srv.next = () => ({ status: 'expired' });
+        await until(() => STAFF.ticket !== tk, 2000, 'expired = تذكرة جديدة');
+        __srv.next = () => { throw new Error('net'); };
+        await until(() => STAFF.fails >= 2 && /تعذّر الاتصال/.test(note()), 3000, 'أخطاء النت');
+        __srv.next = null;
+        await until(() => STAFF.fails === 0 && note() === '', 4000, 'رجع النت');
+        /* «matched» بغرفة غلط أو بدور صاحب غرفة = ينهمل (تذكرة جديدة وبس) */
+        tk = STAFF.ticket;
+        __srv.next = () => ({ status: 'matched', room: 'zz', role: 'guest', secs: 10 });
+        await until(() => STAFF.ticket !== tk, 2000, 'غرفة غلط');
+        tk = STAFF.ticket;
+        __srv.next = () => ({ status: 'matched', room, role: 'host', secs: 10 });
+        await until(() => STAFF.ticket !== tk, 2000, 'دور غلط');
+        __srv.next = null;
+        await sleep(200);
+        out.ignored = { phase: STAFF.phase, duel: duel.phase, ch: window.__chNames.length };
+        return out;
+      }, ROOM);
+      if (r.claimPoll.p_claim !== true) throw new Error('المطابقة بلا p_claim');
+      const g = r.game;
+      if (!g.random || g.role !== 'guest' || g.room !== ROOM || g.q !== 10 || ['connecting', 'waiting'].indexOf(g.phase) === -1) throw new Error('الغرفة: ' + JSON.stringify(g));
+      if (!g.body || !g.banner || g.app === 'none' || g.staff !== 'none') throw new Error('شاشة اللعبة: ' + JSON.stringify(g));
+      if (g.alarms.join() !== 'wait,match') throw new Error('التنبيهات: ' + g.alarms.join());
+      if (JSON.stringify(g.ch) !== JSON.stringify(['tajammo-duel-r-' + ROOM])) throw new Error('القناة: ' + JSON.stringify(g.ch));
+      const b = r.back;
+      if (b.note !== 'اللاعب طلع قبل ما يدخل — رجعنا للانتظار' || b.screen !== 'hub' || b.duel !== 'idle' || b.random || b.body || !b.banner) throw new Error('الرجعة: ' + JSON.stringify(b));
+      if (b.ticket === b.t0 || !/^[0-9a-f]{32}$/.test(b.ticket)) throw new Error('لازم تذكرة جديدة بعد اللعبة');
+      if (r.next2[0].p_done_room !== ROOM || r.next2[0].p_ticket !== b.ticket || r.next2[1].p_done_room !== null)
+        throw new Error('أول سؤال بعد اللعبة (ولا سؤال بنصها): ' + JSON.stringify(r.next2));
+      if (r.playing.length < 3 || !r.playing.every(x => x[0] === ROOM && x[1] === 1) || r.beatsAfter) throw new Error('النبض: ' + JSON.stringify([r.playing, r.beatsAfter]));
+      if (r.match) throw new Error('نادت tajammo_duel_match/unmatch');
+      if (r.ignored.phase !== 'standby' || r.ignored.duel !== 'idle' || r.ignored.ch !== 1) throw new Error('matched غلط ما انهمل: ' + JSON.stringify(r.ignored));
+    } finally { await p.close(); }
+  });
+
+  await step('صفحة الفريق: «ما جاوبت» — ولا جواب على السؤال الأول والثاني («خلص الوقت» مو جواب) ← قبل الثالث يطلع من الغرفة، يطفّي التلقائي ويرن؛ جواب واحد يكفي', async () => {
+    const p = await mkStaffPage();
+    const ROOM = '0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f';
+    try {
+      await staffSignIn(p, 60);
+      const r = await p.evaluate(async room => {
+        const { until, txt } = __t;
+        window.__duelRandomWaitMs = 60000;
+        document.querySelector('[data-mode="auto"]').click();
+        __srv.next = q => q.p_claim ? (__srv.next = () => null, { status: 'matched', room, role: 'guest', secs: 20 }) : null;
+        await until(() => STAFF.phase === 'game' && state.screen === 'duel-wait', 3000, 'دخل');
+        /* الأسئلة نفسها مو موضوعنا هنا: نبدّل رسم السؤال والجواب الأصليين بنسخ صغيرة */
+        window.__shown = [];
+        staffOrig.duelShowQuestion = i => { window.__shown.push(duel.gid.slice(0, 1) + i); };
+        staffOrig.duelPick = idx => { duel.myPick = idx; };
+        const ask = i => { duel.i = i; duel.phase = 'question'; duel.myPick = null; duelShowQuestion(i); };
+        duel.gid = 'aaaaaaaaaaaaaaaaaaaa';
+        ask(0); duelPick(-1);                  // خلص الوقت
+        ask(1); duelPick(2);                   // جواب
+        ask(2); duelPick(0);
+        ask(3);
+        const one = { phase: STAFF.phase, shown: __shown.join(), auto: STAFF.auto, alarms: STAFF.alarms.join() };
+        duel.gid = 'bbbbbbbbbbbbbbbbbbbb';     // جولة ثانية بنفس الغرفة
+        ask(0); duelPick(-1);
+        ask(1);
+        ask(2);
+        await until(() => STAFF.phase === 'standby', 2000, 'طلع');
+        return { one, shown: __shown.join(), auto: STAFF.auto, stored: localStorage.getItem('tajammo.staff.auto'), alarms: STAFF.alarms.join(),
+                 note: txt(document.querySelector('#staff-note')), screen: state.screen, duel: duel.phase };
+      }, ROOM);
+      if (r.one.phase !== 'game' || r.one.shown !== 'a0,a1,a2,a3' || !r.one.auto || r.one.alarms !== 'match') throw new Error('جواب واحد يكفي: ' + JSON.stringify(r.one));
+      if (r.shown !== 'a0,a1,a2,a3,b0,b1') throw new Error('السؤال الثالث انعرض: ' + r.shown);
+      if (r.auto || r.stored !== '0' || r.alarms !== 'match,noanswer') throw new Error('التلقائي/التنبيه: ' + JSON.stringify(r));
+      if (r.note !== 'ما جاوبت — رجعناك للانتظار وطفّينا التلقائي' || r.screen !== 'hub' || r.duel !== 'idle') throw new Error('الطلعة: ' + JSON.stringify(r));
+    } finally { await p.close(); }
+  });
+
+  await step('صفحة الفريق: طلب عالق ينتهي بمهلة ويرجع يسأل؛ جواب طلع قبل «أنهي الدوام» ينهمل؛ «ابدأ» وطلب اللوحة بالطريق = يبدي يسأل؛ الدوام يخلص لحاله ← «خلص وقت الدوام» ويوقف؛ الجلسة راحت ← شاشة الدخول (مو «تعذّر الاتصال» للأبد)؛ الغرفة ما تنفتح عندي ← يطفّي التلقائي ويرن؛ «طلعة» تحتاج ضغطتين؛ «خروج» = signOut محلي بس', async () => {
+    const p = await mkStaffPage();
+    const ROOM = '1234123412341234123412341234abcd';
+    try {
+      await staffSignIn(p, 60);
+      const r = await p.evaluate(async room => {
+        const { sleep, calls, until, txt } = __t;
+        const polls = () => calls('tajammo_staff_poll');
+        const note = () => txt(document.querySelector('#staff-note'));
+        const out = {};
+        /* (٠) الصوت: آيفون يسدّه (suspended) بلا ما يكول — اللوحة لازم تبيّن «🔇 … مطفّي» وزر «🔈 شغّل الصوت»،
+               التنبيه وهو مسدود ينحسب ضايع، وأي ضغطة بالصفحة تفتحه، والرجعة للصفحة تحاول تفتحه */
+        const fake = { state: 'suspended', allow: false, currentTime: 0,
+          addEventListener() {}, resume() { if (this.allow) this.state = 'running'; return Promise.resolve(); } };
+        STAFF.audio = fake;
+        staffDraw();
+        const warn = () => txt(document.querySelector('#staff')).indexOf('🔇 صوت التنبيه مطفّي') !== -1 && !!document.querySelector('#staff-sound');
+        out.a0 = warn();
+        const miss0 = STAFF.audioMissed;
+        staffAlarm('wait');
+        out.a1 = { warn: warn(), missed: STAFF.audioMissed - miss0 };
+        fake.allow = true;
+        document.dispatchEvent(new Event('pointerdown'));
+        await sleep(50);
+        out.a2 = { warn: warn(), state: fake.state };
+        fake.state = 'suspended';
+        window.__vis = 'hidden'; document.dispatchEvent(new Event('visibilitychange'));
+        window.__vis = 'visible'; document.dispatchEvent(new Event('visibilitychange'));
+        await sleep(50);
+        out.a3 = { warn: warn(), state: fake.state };
+        STAFF.alarms.length = 0;
+
+        /* (١) طلب ما يرجع أبداً: بعد المهلة = «تعذّر الاتصال» ويرجع يسأل (مو يوكف للأبد) */
+        window.__staffRpcMs = 300;
+        __srv.hang = 1;
+        const n1 = polls().length;
+        await until(() => /تعذّر الاتصال/.test(note()), 3000, 'مهلة الطلب العالق');
+        await until(() => polls().length >= n1 + 3 && STAFF.fails === 0 && note() === '', 5000, 'رجع يسأل بعد الطلب العالق');
+        window.__staffRpcMs = 4000;
+
+        /* (٢) سؤال بالطريق جوابه «بالدوام»، وبنفس الوقت «أنهي الدوام»: الجواب القديم ينهمل */
+        const future = new Date(Date.now() + 3600000).toISOString();
+        __srv.delay = 300;
+        __srv.next = () => Object.assign(__srv.board(), { duty_until: future });
+        await until(() => STAFF.inflight, 2000, 'سؤال بالطريق');
+        document.querySelector('#staff-off').click();
+        await until(() => STAFF.phase === 'off', 2000, 'أنهى الدوام');
+        await sleep(500);
+        out.stale = { phase: STAFF.phase, duty: txt(document.querySelector('.staff-duty')), until: STAFF.dutyUntil, off: !!document.querySelector('#staff-off') };
+        __srv.next = null;
+
+        /* (٣) خارج الدوام وطلب اللوحة بالطريق، وضغط «ابدأ ساعة»: السؤال الأول انمنع (طلب واحد
+               بالمرة) — لازم يبدي أول ما يرجع ذاك، مو يوكف */
+        const pk = staffPeek();
+        await until(() => STAFF.inflight, 1000, 'طلب اللوحة بالطريق');
+        const n3 = polls().length;
+        document.querySelector('[data-duty="60"]').click();
+        await until(() => STAFF.phase === 'standby', 3000, 'بدا الدوام');
+        await pk;
+        await until(() => polls().length >= n3 + 3, 4000, 'يسأل بعد ما بدا الدوام');
+        __srv.delay = 0;
+
+        /* (٤) الدوام يخلص لحاله: السيرفر يرجّع duty_until فاضي */
+        __srv.next = () => Object.assign(__srv.board(), { duty_until: null });
+        await until(() => STAFF.phase === 'off', 3000, 'الدوام خلص لحاله');
+        await sleep(300);
+        const n4 = polls().length;
+        await sleep(400);
+        out.ended = { note: note(), wake: STAFF.wake, more: polls().length - n4, duty: txt(document.querySelector('.staff-duty')) };
+        __srv.next = null;
+
+        /* (٥) الجلسة راحت (السيرفر يرفض: 42501) ← شاشة الدخول، بلا signOut */
+        document.querySelector('[data-duty="60"]').click();
+        await until(() => STAFF.phase === 'standby', 3000, 'دوام من جديد');
+        const so0 = (window.__signOutArgs || []).length;
+        __srv.err = { code: '42501', message: 'permission denied for function tajammo_staff_poll' };
+        await until(() => STAFF.phase === 'signin', 3000, 'الجلسة راحت');
+        const n5 = polls().length;
+        await sleep(400);
+        out.auth = { note: note(), form: !!document.querySelector('#staff-signin #staff-em'), more: polls().length - n5,
+                     so: (window.__signOutArgs || []).length - so0, fails: STAFF.fails };
+        __srv.err = null;
+        document.querySelector('#staff-em').value = 'staff@example.test';
+        document.querySelector('#staff-pw').value = 'pass-again';
+        document.querySelector('#staff-login').click();
+        await until(() => STAFF.phase === 'standby', 4000, 'دخل من جديد');
+
+        /* (٦) قناة الغرفة ما تنفتح عندي (CHANNEL_ERROR): نرجع، نطفّي التلقائي ونرن —
+               حتى ما ناخذ نفس اللاعب مرة ثانية ونتركه («ما لكينا أحد» عنده) */
+        window.__duelRandomWaitMs = 60000;
+        document.querySelector('[data-mode="auto"]').click();
+        window.__chFail = true;
+        const a6 = STAFF.alarms.length;
+        __srv.next = q => q.p_claim ? (__srv.next = null, { status: 'matched', room, role: 'guest', secs: 10 }) : null;
+        await until(() => STAFF.alarms.slice(a6).indexOf('conn') !== -1 && STAFF.phase === 'standby', 4000, 'الغرفة ما انفتحت');
+        const nC = polls().length;
+        await until(() => polls().length >= nC + 2, 2000, 'يسأل بعدها');
+        const ps = polls(), iM = ps.map(c => c.params.p_claim).lastIndexOf(true);
+        out.conn = { note: note(), auto: STAFF.auto, stored: localStorage.getItem('tajammo.staff.auto'), alarms: STAFF.alarms.slice(a6),
+                     done: ps[iM + 1] && ps[iM + 1].params.p_done_room, after: ps.slice(iM + 1).map(c => [c.params.p_auto, c.params.p_claim]) };
+        window.__chFail = false;
+
+        /* (٧) «طلعة» بنص اللعبة: ضغطة وحدة ما تطلّع (وترجع لحالها)، ضغطتين تطلّع */
+        window.__staffQuitMs = 300;
+        __srv.next = q => q.p_claim ? (__srv.next = null, { status: 'matched', room: '2' + room.slice(1), role: 'guest', secs: 10 }) : null;
+        document.querySelector('[data-mode="auto"]').click();
+        await until(() => STAFF.phase === 'game' && state.screen === 'duel-wait', 3000, 'دخل');
+        await sleep(100);
+        const quit = document.getElementById('staff-quit');
+        quit.click();
+        out.q1 = { phase: STAFF.phase, text: quit.textContent };
+        await sleep(450);
+        out.q2 = { phase: STAFF.phase, text: quit.textContent };
+        quit.click(); await sleep(50); quit.click();
+        await until(() => STAFF.phase === 'standby', 2000, 'طلع بالضغطة الثانية');
+        out.q3 = { note: note(), duel: duel.phase, text: quit.textContent };
+
+        /* (٨) «خروج»: signOut لهاي الصفحة بس */
+        document.querySelector('[data-mode="manual"]').click();
+        window.__signOutArgs = [];
+        document.querySelector('#staff-logout').click();
+        await until(() => STAFF.phase === 'signin' && (window.__signOutArgs || []).length === 1, 3000, 'خروج');
+        out.logout = window.__signOutArgs.slice();
+        out.match = calls('tajammo_duel_match').length + calls('tajammo_duel_unmatch').length;
+        return out;
+      }, ROOM);
+      if (!r.a0 || !r.a1.warn || r.a1.missed !== 1 || r.a2.warn || r.a2.state !== 'running' || r.a3.warn || r.a3.state !== 'running')
+        throw new Error('الصوت المسدود: ' + JSON.stringify([r.a0, r.a1, r.a2, r.a3]));
+      if (r.stale.phase !== 'off' || r.stale.until !== 0 || !/خارج الدوام/.test(r.stale.duty) || r.stale.off) throw new Error('جواب قديم رجّع الدوام: ' + JSON.stringify(r.stale));
+      if (r.ended.note !== 'خلص وقت الدوام' || r.ended.wake !== null || r.ended.more || !/خارج الدوام/.test(r.ended.duty)) throw new Error('الدوام خلص لحاله: ' + JSON.stringify(r.ended));
+      if (r.auth.note !== 'انتهت الجلسة — ادخل مرة ثانية' || !r.auth.form || r.auth.more || r.auth.so || r.auth.fails) throw new Error('الجلسة راحت: ' + JSON.stringify(r.auth));
+      const c = r.conn;
+      if (c.note !== 'تعذّر الاتصال بالغرفة — رجعنا للانتظار وطفّينا التلقائي' || c.auto || c.stored !== '0' || c.alarms.join() !== 'match,conn' ||
+          c.done !== ROOM || !c.after.length || c.after.some(x => x[0] || x[1])) throw new Error('الغرفة ما انفتحت: ' + JSON.stringify(c));
+      if (r.q1.phase !== 'game' || r.q1.text !== 'متأكد؟ اضغط مرة ثانية' || r.q2.phase !== 'game' || r.q2.text !== 'طلعة') throw new Error('«طلعة» بضغطة وحدة: ' + JSON.stringify([r.q1, r.q2]));
+      if (r.q3.note !== 'طلعت من اللعبة' || r.q3.duel !== 'idle' || r.q3.text !== 'طلعة') throw new Error('«طلعة» بضغطتين: ' + JSON.stringify(r.q3));
+      if (JSON.stringify(r.logout) !== '[{"scope":"local"}]') throw new Error('خروج: ' + JSON.stringify(r.logout));
+      if (r.match) throw new Error('نادت tajammo_duel_match/unmatch');
+    } finally { await p.close(); }
+  });
+
+  await step('لاعب حقيقي (www/index.html كما هو) ويّا صفحة الفريق على طابور مزيّف: الفريق ياخذه بعد المهلة بس، اللاعب صاحب الغرفة ويشوف «لاعب ٢» (مو كمبيوتر وبلا حساب)، جولة كاملة، سكور اللاعب ينحفظ وماكو صداقة ويّا الفريق، وصفحة الفريق ما تحفظ ولا تدوّر بالطابور العام وترجع للانتظار بعد النهاية أو لمن اللاعب يطلع؛ «جولة ثانية» بنفس الغرفة تكمل وياه؛ وإذا الفريق ما جاوب، اللاعب ياخذ «الفوز إلك» قبل السؤال الثالث', async () => {
+    const player = await staffCtx.newPage();
+    let staff = null;
+    try {
+      player.on('pageerror', e => errors.push('PAGEERROR (لاعب ويّا الفريق): ' + e.message));
+      await player.goto(BASE, { waitUntil: 'domcontentloaded' });
+      await player.waitForFunction(() => typeof openDuel === 'function' && typeof sb !== 'undefined' && sb, null, { timeout: 10000 });
+      staff = await mkStaffPage();
+      FQ.who.set(player, 'player'); FQ.who.set(staff, 'staff');
+      const wire = pg => pg.evaluate(async () => {
+        try { localStorage.setItem('tajammo.feedbackIntroSeen', '1'); } catch (e) {}
+        await ensureCategoryDatabase();
+        const T = 'اختبار مبارزة', tiers = { 100: [], 200: [], 400: [], 600: [] };
+        let id = 91000;
+        /* ١٢ لكل مستوى: ٤ لعبات × ٧ أسئلة (الدورة ما تعيد سؤال لحد ما تخلص الفئة) */
+        [100, 200, 400].forEach(pt => { for (let i = 0; i < 12; i++) { id++;
+          tiers[pt].push({ bankId: id, text: 'سؤال مبارزة ' + id, answer: 'صح ' + id, decoys: ['غلط أ ' + id, 'غلط ب ' + id], mediaType: null, image: null }); } });
+        CATEGORY_DATA[T] = tiers;
+        if (CATEGORY_TOPICS.indexOf(T) < 0) CATEGORY_TOPICS.push(T);
+        window.__rpcCalls = [];
+        window.__rpcMock = {};
+        ['tajammo_duel_match', 'tajammo_duel_unmatch', 'tajammo_staff_me', 'tajammo_staff_set_duty', 'tajammo_staff_poll', 'tajammo_staff_playing',
+         'tajammo_record_duel', 'tajammo_duel_members', 'tajammo_friend_requests_count'].forEach(n => { window.__rpcMock[n] = q => window.__fakeQ(n, q); });
+      });
+      await wire(player);
+      await wire(staff);
+      /* الفريق: يدخل، تلقائي، يبدي دوام، ويجاوب مثل إنسان (غلط هنا) */
+      await staff.evaluate(() => { window.__loginUser = { id: 'staff-test' }; window.__staffEndMs = 8000; });
+      await staff.fill('#staff-em', 'staff@example.test');
+      await staff.fill('#staff-pw', 'not-a-real-password');
+      await staff.click('#staff-login');
+      await staff.waitForFunction(() => STAFF.phase === 'off', null, { timeout: 5000 });
+      await staff.evaluate(() => { document.querySelector('[data-mode="auto"]').click(); document.querySelector('[data-duty="60"]').click(); });
+      await staff.waitForFunction(() => STAFF.phase === 'standby', null, { timeout: 5000 });
+      await staff.evaluate(() => {
+        window.__auto = setInterval(() => {
+          if (duel.phase === 'question' && duel.myPick === null) { const q = duel.qs[duel.i]; if (q && !q.missing) duelPick((q.c + 1) % 3); }
+        }, 150);
+      });
+      /* اللاعب: مسجّل، يدوّر على «لاعب عشوائي» عادي، ويجاوب صح */
+      await player.evaluate(() => {
+        state.user = { uid: 'uid-player', name: 'اسم اللاعب', coins: 0, gamesPlayed: 0, totalPoints: 0, avatar: null, frame: null, title: null };
+        window.__duelPollMs = 200;
+        window.__auto = setInterval(() => {
+          if (duel.phase === 'question' && duel.myPick === null) { const q = duel.qs[duel.i]; if (q && !q.missing) duelPick(q.c); }
+        }, 100);
+        openDuel(); render();
+        document.querySelector('#duel-random').click();
+      });
+      await staff.waitForFunction(() => STAFF.alarms.indexOf('wait') !== -1, null, { timeout: 4000 });
+      await player.waitForFunction(() => duel.random && duel.role === 'host' && ['countdown', 'question'].indexOf(duel.phase) !== -1, null, { timeout: 12000 });
+      await staff.waitForFunction(() => STAFF.phase === 'game' && ['countdown', 'question'].indexOf(duel.phase) !== -1, null, { timeout: 6000 });
+      const claim = FQ.claims[0];
+      const pl = await player.evaluate(() => ({ room: duel.room, q: duel.qSeconds, labels: duel.players.map(p => duelLabel(p)), acct: duel.players.map(p => p.acct), text: document.body.innerText }));
+      const st = await staff.evaluate(() => ({ room: duel.room, role: duel.role, q: duel.qSeconds, labels: duel.players.map(p => duelLabel(p)), user: state.user, alarms: STAFF.alarms.join() }));
+      if (!claim || FQ.claims.length !== 1 || claim.waited < FQ.grace * 1000) throw new Error('الفريق أخذ اللاعب قبل المهلة: ' + JSON.stringify(claim));
+      if (pl.room !== claim.room || st.room !== claim.room || st.role !== 'guest') throw new Error('الغرفة: ' + JSON.stringify([claim, pl.room, st.room, st.role]));
+      if (pl.q !== 20 || st.q !== 20 || claim.secs !== 20) throw new Error('الوقت: ' + JSON.stringify([pl.q, st.q, claim.secs]));
+      if (pl.labels.join() !== 'أنت,لاعب ٢' || st.labels.join() !== 'لاعب ١,أنت') throw new Error('الأسماء: ' + JSON.stringify([pl.labels, st.labels]));
+      if (pl.acct[1] !== false || st.user !== null) throw new Error('الفريق طلع «عنده حساب»');
+      if (/كمبيوتر|🤖/.test(pl.text)) throw new Error('اللاعب شاف «كمبيوتر»');
+      if (st.alarms !== 'wait,match') throw new Error('تنبيهات الفريق: ' + st.alarms);
+      const pv = FQ.log.find(e => e.who === 'player' && e.name === 'tajammo_duel_match');
+      const sv = FQ.log.find(e => e.who === 'staff' && e.name === 'tajammo_staff_poll');
+      if (!pv || !sv || pv.q.p_ver !== sv.q.p_ver) throw new Error('p_ver مال الفريق ≠ مال التطبيق: ' + JSON.stringify([pv && pv.q, sv && sv.q]));
+
+      await player.waitForFunction(() => duel.phase === 'end', null, { timeout: 60000 });
+      await staff.waitForFunction(() => duel.phase === 'end', null, { timeout: 10000 });
+      await player.waitForFunction(() => /انحفظ سكورك/.test(document.body.innerText) && __rpcCalls.some(c => c.name === 'tajammo_duel_members'), null, { timeout: 6000 });
+      await player.waitForTimeout(400);
+      const pe = await player.evaluate(() => ({ fr: document.querySelectorAll('[data-fr-add], .duel-fr').length, rec: __rpcCalls.filter(c => c.name === 'tajammo_record_duel').length }));
+      const se = await staff.evaluate(() => ({ phase: STAFF.phase, duel: duel.phase, user: state.user, rec: duel.rec && duel.rec.status,
+        shown: ['#app .topbar', '#duel-next', '#duel-signin', '.duel-rec', '.duel-fr', '#duel-new', '#duel-hub', '#duel-random']
+          .filter(s => { const e = document.querySelector(s); return e && getComputedStyle(e).display !== 'none'; }) }));
+      if (se.phase !== 'game' || se.duel !== 'end') throw new Error('الفريق لازم بعده بالنهاية وقت الفحص: ' + JSON.stringify(se));
+      if (pe.fr) throw new Error('صداقة ويّا الفريق ظهرت عند اللاعب');
+      if (pe.rec !== 1) throw new Error('سكور اللاعب ما انحفظ');
+      if (se.user !== null || se.rec !== 'signin') throw new Error('صفحة الفريق عندها حساب باللعبة: ' + JSON.stringify(se));
+      if (se.shown.length) throw new Error('أزرار ما إلها مكان بصفحة الفريق ظاهرة: ' + se.shown.join(' '));
+
+      /* «جولة ثانية» بنفس الغرفة: اللاعب (صاحب الغرفة) يضغطها قبل ما تخلص مهلة نهاية الفريق —
+         صفحة الفريق تبقى باللعبة وتلعب الجولة الثانية (gid جديد)، وولا سؤال للوحة بنصها */
+      const g1 = await staff.evaluate(() => duel.gid);
+      const staffPolls = () => FQ.log.filter(e => e.who === 'staff' && e.name === 'tajammo_staff_poll').length;
+      const sp0 = staffPolls();
+      await player.evaluate(() => document.querySelector('#duel-again').click());
+      await staff.waitForFunction(g => STAFF.phase === 'game' && duel.gid && duel.gid !== g && ['countdown', 'question', 'reveal'].indexOf(duel.phase) !== -1, g1, { timeout: 8000 });
+      await player.waitForFunction(g => duel.phase === 'end' && duel.gid && duel.gid !== g, g1, { timeout: 60000 });
+      await staff.waitForFunction(g => duel.phase === 'end' && duel.gid !== g, g1, { timeout: 10000 });
+      const r2 = await staff.evaluate(() => ({ phase: STAFF.phase, round: duel.round }));
+      if (r2.phase !== 'game' || r2.round < 2 || staffPolls() !== sp0) throw new Error('الجولة الثانية بنفس الغرفة: ' + JSON.stringify([r2, sp0, staffPolls()]));
+      /* اللاعب يبقى على بطاقة النهاية: الفريق يرجع للانتظار بعد __staffEndMs */
+      await staff.waitForFunction(() => STAFF.phase === 'standby', null, { timeout: 15000 });
+      const n1 = await staff.evaluate(() => __t.txt(document.querySelector('#staff-note')));
+      if (n1 !== 'خلصت المبارزة — رجعنا للانتظار') throw new Error('بعد النهاية: ' + n1);
+
+      /* مبارزة ثانية، واللاعب يطلع بنصها */
+      await player.evaluate(() => { duelHome(); render(); document.querySelector('#duel-random').click(); });
+      await player.waitForFunction(r0 => duel.random && duel.role === 'host' && duel.room !== r0 && ['countdown', 'question'].indexOf(duel.phase) !== -1, claim.room, { timeout: 12000 });
+      await staff.waitForFunction(() => STAFF.phase === 'game' && ['countdown', 'question'].indexOf(duel.phase) !== -1, null, { timeout: 6000 });
+      const claim2 = FQ.claims[1];
+      await player.evaluate(() => { clearInterval(window.__auto); duelHome(); });
+      await staff.waitForFunction(() => STAFF.phase === 'standby', null, { timeout: 6000 });
+      const s2 = await staff.evaluate(() => ({ note: __t.txt(document.querySelector('#staff-note')), screen: state.screen, duel: duel.phase }));
+      if (!s2.note || s2.screen !== 'hub' || s2.duel !== 'idle') throw new Error('اللاعب طلع: ' + JSON.stringify(s2));
+
+      /* مبارزة ثالثة بـ٥ ثواني، والفريق ما يجاوب أبداً: قبل السؤال الثالث صفحة الفريق تطلع
+         طبيعي (bye) — اللاعب ياخذ «الفوز إلك» على طول (مو ينتظر للآخر)، والتلقائي ينطفي ويرن */
+      await staff.evaluate(() => clearInterval(window.__auto));
+      await player.evaluate(() => {
+        window.__auto = setInterval(() => {
+          if (duel.phase === 'question' && duel.myPick === null) { const q = duel.qs[duel.i]; if (q && !q.missing) duelPick(q.c); }
+        }, 100);
+        duelHome(); duel.randomSeconds = 5; render();
+        document.querySelector('#duel-random').click();
+      });
+      await staff.waitForFunction(() => STAFF.phase === 'game', null, { timeout: 12000 });
+      const claim3 = FQ.claims[2];
+      await player.waitForFunction(() => duel.phase === 'left' && /الفوز إلك/.test(duel.endReason || ''), null, { timeout: 45000 });
+      await staff.waitForFunction(() => STAFF.phase === 'standby', null, { timeout: 6000 });
+      const s3 = await staff.evaluate(() => ({ note: __t.txt(document.querySelector('#staff-note')), auto: STAFF.auto, alarms: STAFF.alarms.slice(-2).join(),
+        stored: localStorage.getItem('tajammo.staff.auto') }));
+      const p3 = await player.evaluate(() => ({ i: duel.i, q: duel.qSeconds, text: document.body.innerText }));
+      await player.evaluate(() => clearInterval(window.__auto));
+      if (!claim3 || claim3.secs !== 5 || p3.q !== 5) throw new Error('المبارزة الثالثة (٥ ثواني): ' + JSON.stringify([claim3, p3.q]));
+      if (p3.i > 2 || p3.text.indexOf('الفوز إلك') === -1) throw new Error('اللاعب لازم ياخذ «الفوز إلك» أول ما الفريق يطلع (السؤال الثالث): ' + JSON.stringify([p3.i, p3.text.slice(0, 200)]));
+      if (s3.note !== 'ما جاوبت — رجعناك للانتظار وطفّينا التلقائي' || s3.auto || s3.stored !== '0' || s3.alarms !== 'match,noanswer')
+        throw new Error('«ما جاوبت» بالغرفة الحقيقية: ' + JSON.stringify(s3));
+      await staff.waitForTimeout(400);
+      const sLog = FQ.log.filter(e => e.who === 'staff');
+      const bad = sLog.filter(e => ['tajammo_duel_match', 'tajammo_duel_unmatch', 'tajammo_record_duel', 'tajammo_duel_members'].indexOf(e.name) !== -1);
+      if (bad.length) throw new Error('صفحة الفريق نادت: ' + bad.map(e => e.name).join(' '));
+      for (const c of [claim, claim2, claim3]) {
+        const after = sLog.filter(e => e.i > c.i && e.name === 'tajammo_staff_poll');
+        if (!after.length || after[0].q.p_done_room !== c.room || after[0].q.p_ticket === c.ticket)
+          throw new Error('أول سؤال بعد اللعبة لازم p_done_room وتذكرة جديدة (ولا سؤال بنص اللعبة): ' + JSON.stringify(after[0] && after[0].q));
+      }
+      const beats = sLog.filter(e => e.name === 'tajammo_staff_playing');
+      if (!beats.length || !beats.every(e => [claim.room, claim2.room, claim3.room].indexOf(e.q.p_room) !== -1)) throw new Error('النبض: ' + JSON.stringify(beats.map(e => e.q)));
+      if (FQ.staffRoom !== null) throw new Error('السيرفر المزيّف بعده يحسب الفريق بلعبة');
+      await staff.evaluate(() => clearInterval(window.__auto));
+    } finally {
+      await player.close();
+      if (staff) await staff.close();
+    }
+  });
+  await staffCtx.close();
 
   console.log('\nأخطاء جافاسكربت غير متوقعة');
   if (errors.length) { console.log('  ✗ ' + errors.join('\n  ')); fail++; }

@@ -7,7 +7,8 @@
     "build": "node build.js",
     "sync": "npm run build && npx cap sync",
     "sync:android": "npm run build && npx cap sync android",
-    "test": "node build.js && node test/e2e.js"
+    "test": "node build.js && node test/e2e.js",
+    "stamp-staff": "node staff/stamp.js"
   },
   "repository": {
     "type": "git",
