@@ -144,6 +144,9 @@
   .gate-check{display:flex; align-items:center; gap:8px; color:var(--ivory); font-size:14.5px; margin:0 0 12px; cursor:pointer;}
   .gate-check input{width:18px; height:18px; accent-color:var(--gold);}
   .gate-on{color:#ffb2b2; font-weight:700;}
+  /* تبويب ردود الفعل */
+  #tab-r .card{max-width:620px;}
+  .rx-sw-on{color:var(--sage); font-weight:700;}
   /* تبويب الأسماء والبلاغات — الشارة ذهبية، وتحمرّ إذا أقدم شي فات عليه ١٢ ساعة */
   .tabs{flex-wrap:wrap;}
   #m-badge{background:rgba(212,175,95,.22); color:var(--gold);}
@@ -227,6 +230,7 @@
       <button data-t="u" id="tab-btn-u" class="hidden">⬆️ إجبار التحديث</button>
       <button data-t="m" id="tab-btn-m" class="hidden">👤 الأسماء والبلاغات <span class="badge hidden" id="m-badge"></span></button>
       <button data-t="p" id="tab-btn-p" class="hidden">🏆 اللاعبين</button>
+      <button data-t="r" id="tab-btn-r" class="hidden">😀 ردود الفعل</button>
     </div>
 
     <!-- ══════════ تبويب الأسماء والبلاغات (المشرف بس) ══════════
@@ -372,6 +376,29 @@
       <div class="card">
         <div class="e-wrap" id="p-list"></div>
         <div class="p-more"><button class="btn btn-ghost btn-sm hidden" id="p-more">⬇️ عرض المزيد</button></div>
+      </div>
+    </div>
+
+    <!-- ══════════ تبويب ردود الفعل (المشرف بس) ══════════
+         زر إطفاء لردود الفعل بالمبارزة للكل (قرار ١٠ — docs/reactions-design). نفس
+         tajammo_app_gate_get اللي يقراه إجبار التحديث يرجّع حقل rx، والتطبيق (3.7 وطالع)
+         والويب وصفحة الفريق يقرونه. الكتابة بدالة tajammo_app_gate_set_rx — تفحص
+         is_app_admin بقاعدة البيانات نفسها. ماكو الحقل = rx-switch.sql بعده ما انطبق. -->
+    <div class="hidden" id="tab-r">
+      <div class="card">
+        <h2>ردود الفعل بالمبارزة</h2>
+        <div class="hint" style="margin:-6px 0 0;">
+          زر إطفاء لردود الفعل الجاهزة بالمبارزة (زر 😀: ٦ إيموجي و٣ جمل كتبناها إحنا) — <b>للكل مرة وحدة، بلا تحديث للمتاجر</b>.
+          إذا طفّيتها: الزر يختفي عند كل اللاعبين، واللي توصل ما تطلع.
+          الأجهزة تقرا الحالة لمن تنفتح المبارزة، ويّا كل جولة جديدة، ولمن ينفتح التطبيق أو يرجعله اللاعب — مرة كل ١٠ دقايق بالأكثر،
+          <b>فتوصل للكل خلال ١٠ دقايق تقريباً</b> (اللي بنص جولة هسه، بالجولة الجاية).
+          النسخ ٣٫٦ وأقدم ما بيها ردود الفعل أصلاً. بلا نت أو إذا الفحص فشل، الجهاز يبقى على آخر حالة وصلته (وبالبداية شغّالة).
+          استعمله إذا صار إزعاج أو خلل، ورجّعه لمن تنحل.
+        </div>
+        <div class="stat" style="margin-top:12px;"><span>المحفوظ هسه</span><span id="r-now">…</span></div>
+        <label class="gate-check"><input type="checkbox" id="r-on"> ردود الفعل شغّالة للكل</label>
+        <button class="btn btn-gold btn-sm" id="r-save" disabled>حفظ</button>
+        <div class="msg" id="r-msg"></div>
       </div>
     </div>
 
@@ -803,6 +830,8 @@ async function enter(session){
   $('tab-btn-m').classList.toggle('hidden', role !== 'admin');
   // قائمة اللاعبين بيها أسماء وإيميلات حقيقية — للمشرف بس (والدالة نفسها ترفض غيره)
   $('tab-btn-p').classList.toggle('hidden', role !== 'admin');
+  // زر إطفاء ردود الفعل يأثر على كل اللاعبين — للمشرف بس (والدالة نفسها ترفض غيره)
+  $('tab-btn-r').classList.toggle('hidden', role !== 'admin');
   await loadSections();
   await loadTopics();
   if(role === 'admin'){ loadFeedbackBadge(); loadEditors(); loadModSummary(); }
@@ -1268,12 +1297,14 @@ $('tabs').addEventListener('click', e=>{
   $('tab-u').classList.toggle('hidden', b.dataset.t !== 'u' || role !== 'admin');
   $('tab-m').classList.toggle('hidden', b.dataset.t !== 'm' || role !== 'admin');
   $('tab-p').classList.toggle('hidden', b.dataset.t !== 'p' || role !== 'admin');
+  $('tab-r').classList.toggle('hidden', b.dataset.t !== 'r' || role !== 'admin');
   if(b.dataset.t === 's') fillSongTopics();
   if(b.dataset.t === 'e') fillEditTopics();
   if(b.dataset.t === 'f') loadFeedback();
   if(b.dataset.t === 'u' && role === 'admin') loadGate();
   if(b.dataset.t === 'm' && role === 'admin') loadMod();
   if(b.dataset.t === 'p' && role === 'admin') loadPlayers();
+  if(b.dataset.t === 'r' && role === 'admin') loadRx();
 });
 
 /* ═════════ إجبار التحديث (المشرف بس) ═════════
@@ -1370,6 +1401,71 @@ async function saveGate(p){
     : '✓ انحفظ — الإجبار مطفّي على ' + plat.name, 'ok');
 }
 Object.keys(GATE_PLATS).forEach(p => $('u-save-' + p).addEventListener('click', ()=> saveGate(p)));
+
+/* ═════════ ردود الفعل بالمبارزة (المشرف بس) ═════════
+   زر إطفاء للكل (قرار ١٠). tajammo_app_gate_get يرجّع rx: true/false ويّا إجبار
+   التحديث، وtajammo_app_gate_set_rx(p_on) يحفظ (يفحص is_app_admin). إذا الجواب بلا
+   rx = rx-switch.sql بعده ما انطبق: نكول هالشي والحفظ يبقى مقفول (والتطبيق يعتبرها
+   شغّالة — شوف duelRxSetRemote بـgame-duel.js) */
+const RX_NO_SQL = 'زر الإطفاء بعده مو موجود بقاعدة البيانات — لازم ينطبق ملف rx-switch.sql أول (بعد الفحص). لحد ذاك ردود الفعل شغّالة للكل، وما يتغير شي من هنا.';
+let rxSaved = null;     // true/false بعد ما توصل الحالة؛ null = بعدها ما وصلت
+
+function rxRender(fill){
+  $('r-now').innerHTML = rxSaved === null ? '—'
+    : rxSaved ? '<span class="rx-sw-on">شغّالة للكل</span>'
+    : '<span class="gate-on">مطفّية للكل</span> — الزر 😀 ما يطلع لأحد';
+  if(fill) $('r-on').checked = rxSaved !== false;
+  /* الحفظ (والمربع) مقفول لحد ما توصل الحالة: «حفظ» على مربع فاضي چان يطفّيها للكل بالغلط،
+     ومربع فاضي يبين كأنها «مطفّية» */
+  $('r-save').disabled = rxSaved === null;
+  $('r-on').disabled = rxSaved === null;
+}
+
+async function loadRx(){
+  say($('r-msg'), '', '');
+  rxSaved = null;
+  rxRender(false);
+  $('r-now').textContent = '…';
+  const { data, error } = await sb.rpc('tajammo_app_gate_get');
+  if(error){
+    rxRender(false);
+    return say($('r-msg'), gateNoRpc(error) ? RX_NO_SQL : 'تعذّر تحميل الحالة: ' + error.message, 'err');
+  }
+  if(!data || typeof data !== 'object' || typeof data.rx !== 'boolean'){
+    rxRender(false);
+    return say($('r-msg'), RX_NO_SQL, 'warn');
+  }
+  rxSaved = data.rx;
+  rxRender(true);
+}
+
+async function saveRx(){
+  const msg = $('r-msg'), btn = $('r-save');
+  if(role !== 'admin' || rxSaved === null) return;     // الحالة بعدها ما وصلت
+  const on = $('r-on').checked;
+  /* حالة جديدة قبل المقارنة: مشرف ثاني ممكن غيّرها من فتحت التبويب (إذا فشل، نكمل بالقديمة) */
+  btn.disabled = true;
+  const fresh = await sb.rpc('tajammo_app_gate_get');
+  btn.disabled = false;
+  if(!fresh.error && fresh.data && typeof fresh.data.rx === 'boolean') rxSaved = fresh.data.rx;
+  if(on === rxSaved){ rxRender(false); return say(msg, on ? 'هي أصلاً شغّالة' : 'هي أصلاً مطفّية', 'warn'); }
+  if(!on && !confirm(
+    'تطفّي ردود الفعل بالمبارزة للكل؟\n\n' +
+    'الزر 😀 يختفي عند كل اللاعبين، واللي توصل ما تطلع.\n' +
+    'توصل للكل خلال ١٠ دقايق تقريباً (اللي بنص جولة، بالجولة الجاية).\n\n' +
+    'تكمل؟')) return;
+  btn.disabled = true;
+  say(msg, 'جاري الحفظ…', 'warn');
+  const { data, error } = await sb.rpc('tajammo_app_gate_set_rx', { p_on: on });
+  btn.disabled = false;
+  if(error) return say(msg, gateNoRpc(error) ? RX_NO_SQL : 'ما انحفظ: ' + gateErrText(error), 'err');
+  rxSaved = (data && typeof data.rx === 'boolean') ? data.rx : on;
+  rxRender(true);
+  say(msg, rxSaved
+    ? '✓ انحفظ — ردود الفعل رجعت شغّالة (توصل للاعبين خلال ١٠ دقايق تقريباً)'
+    : '✓ انحفظ — ردود الفعل مطفّية للكل (توصل للاعبين خلال ١٠ دقايق تقريباً)', 'ok');
+}
+$('r-save').addEventListener('click', saveRx);
 
 /* ═════════ الأسماء والبلاغات (المشرف بس) ═════════
    كلشي بدوال names.sql (tajammo_admin_*) — كل وحدة تفحص is_app_admin وإلا NOT_ADMIN:
