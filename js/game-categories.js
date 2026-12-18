@@ -158,7 +158,8 @@ function finishBoard(wrap, topics){
   const allUsed = topics.every(t => t.questions.every(q => q.usedBy !== undefined));
   if(allUsed){
     const finishBtn = el(`<div class="btn-row"><button class="btn btn-gold" id="finish">إنهاء اللعبة وعرض النتيجة</button></div>`);
-    finishBtn.querySelector('#finish').addEventListener('click', ()=> goto('end'));
+    /* 🔥 اللعبة خلصت (js/rewards.js) — هنا مو برسم النتيجة: الرجوع لها ما ينحسب */
+    finishBtn.querySelector('#finish').addEventListener('click', ()=>{ if(typeof streakBump === 'function') streakBump(); goto('end'); });
     wrap.appendChild(finishBtn);
   }
 

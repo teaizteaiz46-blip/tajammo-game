@@ -47,6 +47,7 @@ function render(){
     const b = body.querySelector('#err-hub');
     if(b) b.addEventListener('click', ()=>{ state.screen='hub'; state.history=[]; render(); });
   }
+  if(typeof streakDecorate === 'function') streakDecorate(body);
   app.appendChild(body);
   maybePlayWinFx();
 
@@ -290,6 +291,7 @@ function renderHub(){
           <span class="hub-me-text">
             <span class="hub-hello">أهلاً ${escapeAttr(u.name)} 👋</span>
             <span class="hub-sub">${u.title ? `${titleName(u.title)} · ` : ''}لعبت ${u.gamesPlayed || 0} لعبة</span>
+            ${typeof streakHubHtml === 'function' ? streakHubHtml() : ''}
           </span>
         </button>
         <button type="button" class="hub-friends" id="hub-friends"
@@ -300,6 +302,7 @@ function renderHub(){
         <span class="hub-me-text">
           <span class="hub-hello">اختاروا لعبة والعبوها سوا</span>
           <span class="hub-sub">سجّل حساب حتى تجمع كوينز وتلبس صورة وإطار</span>
+          ${typeof streakHubHtml === 'function' ? streakHubHtml() : ''}
         </span>
         <button type="button" class="btn btn-gold btn-sm" id="hub-login">تسجيل الدخول</button>
       `}

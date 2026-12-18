@@ -302,6 +302,13 @@ const duel = {
   adRound: 0,          // آخر جولة خلصت عندي وقرّرت بيها الإعلان — تطلع بوجودي (endr)
   trackSeq: 0,         // تسلسل كل track — إذا عند لاعب أكثر من نسخة وجود، الأحدث أكبر n
   againWait: false,    // صاحب الغرفة ضغط «جولة ثانية» وينتظر اللي بإعلان يخلص
+  rdyRound: 0,         // ضغطت «🔁 جولة ثانية» بنهاية هاي الجولة (رقمها) — يطلع بوجودي (rdy)؛ ٠ = بعد ما ضغطت
+  voteSig: '',         // آخر عدّ أصوات «جولة ثانية» انرسم بالبطاقة — نعيد الرسم بس إذا تغيّر
+  noVote: new Set(),   // مفاتيح شفناها بهاي الغرفة بلا rdy (نسخ 3.3–3.5) — تبقى «قديمة» حتى لو غابت لحظة
+  hostOld: false,      // الضيف: صاحب الغرفة شفناه بلا rdy (نسخة قديمة) — يبقى حتى لو غاب لحظة
+  rematchHeld: false,  // صاحب الغرفة: الكل صوّتوا بس البداية وكفت على نافذة فاتحها — تبدي لمن تنسد
+  fxDue: false,        // احتفال الفوز (اللي لابسه) ينتظر يطلع بهاي النهاية — بعد الإعلان إذا أكو
+  seenNoted: new Set(),// أسئلة هاي الجولة اللي انحسبت «طلعت» بدورة الجهاز — حتى ما تنحسب مرتين
   endAt: 0,            // وكت ما خلصت الجولة الحالية
   endSentAt: {},       // صاحب الغرفة: key ← وكت ما رجعنا دزّينا النهاية للي رجع (مهلة قراره تبدي من هناك)
   // ---- إثبات المكان (شوف فوق) — جديد بكل دخلة غرفة ----
@@ -397,6 +404,11 @@ function duelPresenceMeta(role){
   meta.sb = DUEL_BONUS;
   if(duel.adRound) meta.endr = duel.adRound;
   if(duel.inAd) meta.ad = 1;
+  /* rdy: رقم الجولة اللي ضغطت بنهايتها «🔁 جولة ثانية» (٠ = بعد ما ضغطت). وجوده
+     نفسه يكول «هذا الجهاز يصوّت» — النسخ القديمة (3.3–3.5) بلاه، فصاحب الغرفة يقرر
+     عنها مثل قبل، والضيف ويّا صاحب غرفة قديم يرجع لـ«صاحب الغرفة يكدر يبدي».
+     رقم بس، ما ينحفظ بمكان — شوف «جولة ثانية: الكل يصوّت» */
+  meta.rdy = duel.rdyRound || 0;
   return meta;
 }
 
@@ -759,7 +771,8 @@ async function duelBreakAd(){
   const round = duel.round, gid = duel.gid;
   /* بعده على نفس النتيجة؟ (طلع، أو بدت جولة ثانية): ما نطلّعه */
   const wanted = () => state.screen === 'duel-end' && duel.phase === 'end' && duel.round === round && duel.gid === gid && !duelOverlayOpen();
-  const done = () => { duel.inAd = false; duelTrack(); duelRenderEnd(); };
+  /* بعد الإعلان: احتفال الفوز (إذا بعدنا على نفس البطاقة)، وصاحب الغرفة يشوف إذا الكل صوّتوا وهو بالإعلان */
+  const done = () => { duel.inAd = false; duelTrack(); duelRenderEnd(); duelMaybeWinFx(); duelRematchCheck(); };
   let sent = 'error';
   try{ sent = await duelTrackNow(); }catch(e){}
   /* السيرفر ما أكد «عندي إعلان» (نت ضعيف): صاحب الغرفة ممكن ما ينتظرنا — فبلا
@@ -814,16 +827,112 @@ async function duelAgain(){
   else duelRenderEnd();                          // طلعوا وهو ينتظر: «ما بقى لاعبين»
 }
 
+/* ---------------- «🔁 جولة ثانية»: الكل يصوّت (3.6) ----------------
+   قبل چانت بيد صاحب الغرفة بس، والضيف (خصوصاً بالعشوائي) يبقى ينتظر. هسه كل
+   لاعب يضغط «🔁 جولة ثانية» = صوته (rdy بوجوده = رقم الجولة)، والزر يصير
+   «⏳ ينتظر N من M» (N = اللي بعدهم ما ضغطوا، M = اللي بقوا بالغرفة). أول ما
+   الكل يصوّتون، جهاز صاحب الغرفة يبدي بنفس duelAgain — فانتظار الإعلانات يبقى
+   مثل ما هو: الصوت أبداً ما يبدي جولة تحت إعلان أحد.
+   - النسخ القديمة (بلا rdy بوجودها) ما تصوّت: صاحب الغرفة يقرر عنها مثل قبل
+     (ضغطته تكفي إذا الباقين كلهم قدام أو صوّتوا).
+   - صاحب الغرفة بعد ما يصوّت، إذا أحد بعده ما ضغط، يطلعله «ابدأ هسه» — حتى
+     لاعب ساكت ما يوكّف الغرفة كلها (نفس قدرته قبل).
+   - الضيف ويّا صاحب غرفة قديم: يرجع للسطر القديم «صاحب الغرفة يكدر يبدي».
+   - اللي يطلع ما ينحسب (duelActivePlayers)، والغايب لحظة ينحسب «ما ضغط» — إلا إذا شفناه
+     قبل نسخة قديمة (noVote/hostOld): يبقى قديم لآخر الغرفة.
+   - صاحب الغرفة صوّت وفتح نافذة (بلاغ، دخول، اسم): الجولة ما تبدي فوقها — تنتظر لمن تنسد.
+   - الصوت إله هاي الجولة بس: الجولة الجاية تصفّره (duelBeginCountdown).
+   ضد الكمبيوتر ما يتغيّر شي: «جولة ثانية» تبدي فوراً. */
+/* منو بالغرفة نسخة قديمة (بلا rdy)؟ نتذكره لآخر الغرفة: الغايب لحظة (طلع للواتساب،
+   أو صاحب الغرفة بمهلة الـ٨ ثواني) ما يصير «بعده ما صوّت» — وإلا الضيف ويّا صاحب
+   غرفة قديم يشوف زر تصويت ما يسوي شي، والبطاقة تقلب وترجع. نسخة الجهاز ما تتغيّر
+   بنص الغرفة، وكل track بـ3.6 بيه rdy (duelPresenceMeta) */
+function duelNoteVoters(others){
+  others.forEach(o=>{
+    if(o.rdy !== -1) return;
+    duel.noVote.add(o.key);
+    if(o.role === 'host') duel.hostOld = true;
+  });
+}
+
+function duelVoteState(){
+  const round = duel.round;
+  const others = duelOthers();
+  duelNoteVoters(others);
+  const present = new Map(others.map(o => [o.key, o]));
+  const active = duelActivePlayers();
+  let ready = 0, waiting = 0, readyOthers = 0;
+  active.forEach(p=>{
+    if(p.key === duel.myKey){ if(duel.rdyRound === round) ready++; else waiting++; return; }
+    if(duel.noVote.has(p.key)) return;          // نسخة قديمة (حتى لو غايبة لحظة) — ما تنحسب بالعد
+    const o = present.get(p.key);
+    if(o && o.rdy === round){ ready++; readyOthers++; }
+    else waiting++;
+  });
+  return { round, total: active.length, ready, waiting, readyOthers, mine: duel.rdyRound === round,
+           oldHost: duel.role === 'guest' && duel.hostOld };
+}
+
+/* الزر نفسه — أي لاعب. يصوّت مرة وحدة لكل جولة */
+function duelVoteAgain(){
+  if(duel.bot || duel.phase !== 'end' || duel.inAd || duel.againWait || duel.endReason) return;
+  if(duelActivePlayers().length < DUEL_MIN_PLAYERS) return;
+  if(duel.rdyRound !== duel.round){
+    duel.rdyRound = duel.round;
+    duelTrack();
+  }
+  duel.voteSig = '';
+  duelRenderEnd();
+  duelRematchCheck();
+}
+
+/* صاحب الغرفة: الكل صوّتوا (أو نسخ قديمة) ← نبدي بـduelAgain (هي تنتظر الإعلانات).
+   بس مو وهو فاتح نافذة (بلاغ يكتبه، دخول، اسم الأصدقاء، شروط): البداية تسدها
+   (duelCloseEndModals) واللي كتبه يروح — قبل 3.6 هو بس چان يبدي، فأبداً ما تنسد
+   عليه. ننتظر لمن تنسد (rematchHeld): سدّها يرسم البطاقة، وrenderDuelEnd يرجع يفحص */
+function duelRematchCheck(){
+  if(duel.role !== 'host' || duel.bot || duel.phase !== 'end' || !duel.channel) return;
+  if(duel.inAd || duel.againWait || duel.endReason) return;
+  const v = duelVoteState();
+  if(!v.mine || v.waiting > 0 || v.total < DUEL_MIN_PLAYERS) return;
+  if(duelOverlayOpen()){ duel.rematchHeld = true; return; }
+  duel.rematchHeld = false;
+  duelAgain();
+}
+
+/* وجود تغيّر بالنهاية: نعيد رسم البطاقة بس إذا العد تغيّر (مو بكل track) — ولا
+   فوق نافذة مفتوحة (اللي يكتبه بالبلاغ يبقى) */
+function duelVotePresence(){
+  if(duel.bot || duel.phase !== 'end' || state.screen !== 'duel-end') return;
+  const v = duelVoteState();
+  const sig = [v.round, v.total, v.ready, v.waiting, v.mine ? 1 : 0, v.oldHost ? 1 : 0].join(',');
+  if(sig !== duel.voteSig && !duelOverlayOpen()){ duel.voteSig = sig; duelRenderEnd(); }
+  duelRematchCheck();
+}
+
+/* احتفال الفوز (اللي لابسه من المتجر) بنهاية المبارزة — مرة وحدة، بس إذا طلعت
+   الأول ضد ناس حقيقيين (ولا ضد الكمبيوتر، ولا بالخسارة). إذا أكو إعلان، بعد ما
+   ينسد. playWinFx نفسها تحترم «تقليل الحركة» وما تسوي شي إذا ما لابس احتفال */
+function duelMaybeWinFx(){
+  if(!duel.fxDue || duel.inAd || duel.phase !== 'end' || state.screen !== 'duel-end') return;
+  duel.fxDue = false;
+  if(typeof playWinFx === 'function') playWinFx();
+}
+
 /* ---------------- اختيار الأسئلة (صاحب الغرفة) ---------------- */
 
 function duelSectionOf(topic){
   return (CATEGORY_SECTIONS.byTopic && CATEGORY_SECTIONS.byTopic[topic]) || 'منوعات';
 }
 
-/* السؤال يصلح للمبارزة إذا نصّي (بلا صورة ولا صوت) وعنده خيارات غلط مكتوبة */
+/* السؤال يصلح للمبارزة إذا نصّي (بلا صورة ولا صوت) وعنده خيارات غلط مكتوبة.
+   duelBankUsable = من البنك نفسه (ثابت) — عليه تخلص دورة «طلعت» بالجهاز؛
+   duelUsable = وبعده ما طلع بمبارزات هاي الجلسة */
+function duelBankUsable(q){
+  return !!(q && !q.mediaType && !q.image && Array.isArray(q.decoys) && q.decoys.length >= 2 && q.text && q.answer);
+}
 function duelUsable(q){
-  return q && !q.mediaType && !q.image && Array.isArray(q.decoys) && q.decoys.length >= 2
-    && q.text && q.answer && !duel.used.has(q.bankId);
+  return duelBankUsable(q) && !duel.used.has(q.bankId);
 }
 
 function duelTopicsFor(section){
@@ -834,36 +943,67 @@ function duelTopicsFor(section){
   });
 }
 
+/* المستويات اللي تنقرا من البنك (نفس أرقام نقاط الفئات) */
+const DUEL_BANK_TIERS = [100, 200, 400, 600];
+
+/* (3.6) الأسئلة ما تتكرر بين الجلسات بنفس الجهاز: نفس دورة الفئات
+   (seenCycles — pickFromTier/markQuestionSeen بـdb-and-supabase.js، فئة|نقاط).
+   الجهاز اللي يختار (صاحب الغرفة، أو ضد الكمبيوتر) ياخذ «اللي ما طالع» أول
+   بكل القواعد، وإذا ما بقى ولا واحد ياخذ «مكمّل» (الأقدم ظهوراً أول). و«طلع»
+   ينحسب لمن ينفتح السؤال على الشاشة (duelNoteSeen) — بكل جهاز بالجولة، حتى
+   الضيوف. البروتوكول ما تغيّر: البداية بعدها {id, order} بس.
+   - «ما طالع» أبداً ما يغيّر المستوى: إذا المستوى بالفئة بيه أسئلة تصلح بس كلها
+     طالعة، ناخذ من نفس المستوى (فئة ثانية، وإلا مكمّل) — مو من مستوى ثاني. «أي
+     مستوى» بس للفئة اللي ما بيها ولا سؤال يصلح بهذا المستوى (مثل قبل 3.6).
+   - الدورة تخلص على الأسئلة اللي تصلح للمبارزة بس (cycleAllow) — وإلا سؤال صورة
+     واحد بالمستوى يخليها ما تخلص أبداً، والمكمّلات تتكرر بنفس الترتيب كل جلسة */
 function duelBuildQuestions(section){
   const topics = shuffled(duelTopicsFor(section));
   const picked = [];
+  const pickedIds = new Set();
   const usedTopics = new Set();
-  DUEL_TIERS.forEach((tier, n)=>{
+  const ok = q => duelUsable(q) && !pickedIds.has(q.bankId);
+  /* المستوى بالفئة بيه سؤال يصلح هسه (طالع لو لا)؟ */
+  const hasTier = (topic, pts) => ((CATEGORY_DATA[topic] || {})[pts] || []).some(ok);
+  /* سؤال من مستوى وحد بفئة وحدة: fresh = بس اللي ما طالع بدورة الجهاز */
+  const fromTier = (topic, pts, fresh) => {
+    const tier = (CATEGORY_DATA[topic] || {})[pts] || [];
+    if(!tier.some(ok)) return null;
+    const got = (typeof pickFromTier === 'function')
+      ? pickFromTier(tier, topic, pts, 1, { allow: ok, cycleAllow: duelBankUsable })[0]
+      : shuffled(tier.filter(ok))[0];
+    if(!got || (fresh && got.seenCarry)) return null;
+    return Object.assign({}, got, { topic, pts });
+  };
+  DUEL_TIERS.forEach(tier=>{
     /* نحاول كل سؤال من فئة جديدة؛ إذا خلصت الفئات نسمح بالتكرار.
-       وإذا المستوى فاضي بالفئة، ناخذ من أي مستوى بيها. */
+       وإذا المستوى فاضي بالفئة (ولا سؤال يصلح — مو «كلها طالعة»)، ناخذ من أي مستوى بيها. */
     const attempts = [
       t => !usedTopics.has(t) && tier,
-      t => !usedTopics.has(t) && 'any',
+      t => !usedTopics.has(t) && !hasTier(t, tier) && 'any',
       t => tier,
-      t => 'any'
+      t => !hasTier(t, tier) && 'any'
     ];
-    for(const rule of attempts){
-      let found = null;
-      for(const topic of topics){
-        const mode = rule(topic);
-        if(!mode) continue;
-        const tiers = CATEGORY_DATA[topic] || {};
-        const pool = mode === 'any'
-          ? [].concat(tiers[100]||[], tiers[200]||[], tiers[400]||[], tiers[600]||[])
-          : (tiers[mode] || []);
-        const ok = shuffled(pool.filter(q => duelUsable(q) && !picked.some(p => p.bankId === q.bankId)));
-        if(ok.length){ found = { q: ok[0], topic }; break; }
+    /* أول لفة: اللي ما طالع بس؛ الثانية: أي واحد (مكمّل) — حتى ما يتكرر سؤال
+       وأكو غيره بعده ما طالع بأي فئة تصلح */
+    let found = null;
+    for(const fresh of [true, false]){
+      for(const rule of attempts){
+        for(const topic of topics){
+          const mode = rule(topic);
+          if(!mode) continue;
+          const tiersToTry = mode === 'any' ? shuffled(DUEL_BANK_TIERS) : [mode];
+          for(const pts of tiersToTry){ found = fromTier(topic, pts, fresh); if(found) break; }
+          if(found) break;
+        }
+        if(found) break;
       }
-      if(found){
-        usedTopics.add(found.topic);
-        picked.push(Object.assign({ topic: found.topic }, found.q));
-        break;
-      }
+      if(found) break;
+    }
+    if(found){
+      usedTopics.add(found.topic);
+      pickedIds.add(found.bankId);
+      picked.push(found);
     }
   });
   return picked.map(q=>{
@@ -880,7 +1020,20 @@ function duelQFromBank(row, order){
   if(!Array.isArray(order) || order.length !== 3 || new Set(order).size !== 3 || order.indexOf(-1) === -1) return null;
   const o = order.map(k => k === -1 ? row.answer : ((Number.isInteger(k) && k >= 0) ? row.decoys[k] : undefined));
   if(o.some(s => typeof s !== 'string' || !s)) return null;
-  return { id: row.bankId, order: order.slice(), t: row.text, o, c: order.indexOf(-1), topic: row.topic || '' };
+  /* pts: مستوى السؤال بالبنك — لدورة «طلعت» بالجهاز بس (ما ينبعث: البداية {id, order}) */
+  return { id: row.bankId, order: order.slice(), t: row.text, o, c: order.indexOf(-1), topic: row.topic || '',
+           pts: DUEL_BANK_TIERS.indexOf(row.pts) !== -1 ? row.pts : 0 };
+}
+
+/* السؤال انفتح على الشاشة ← «طلع» بدورة هذا الجهاز (نفس دورة الفئات). مرة وحدة
+   لكل سؤال بالجولة، وcarry = true دايماً: إذا مو طالع ينحسب «طلع»، وإذا طالع
+   أصلاً (مكمّل عند صاحب الغرفة، أو ضيف شافه قبل) ينحسب على الدورة الجاية —
+   نفس منطق المكمّل بالفئات. السؤال الناقص (بلا نص أو مستوى) ما ينحسب */
+function duelNoteSeen(q){
+  if(!q || q.missing || !q.topic || !q.pts || !Number.isInteger(q.id) || typeof markQuestionSeen !== 'function') return;
+  if(duel.seenNoted.has(q.id)) return;
+  duel.seenNoted.add(q.id);
+  try{ markQuestionSeen(q.topic, q.pts, '#' + q.id, true); }catch(e){ /* الذاكرة ممنوعة — ما يأثر على اللعب */ }
 }
 
 /* الضيف: الأسئلة توصل أرقام ({id, order}) ونقراها من بنكنا. السؤال اللي
@@ -889,7 +1042,7 @@ function duelResolveQs(list){
   const idx = new Map();
   CATEGORY_TOPICS.forEach(t=>{
     const tiers = CATEGORY_DATA[t] || {};
-    [100, 200, 400, 600].forEach(p => (tiers[p] || []).forEach(q => idx.set(q.bankId, Object.assign({ topic: t }, q))));
+    DUEL_BANK_TIERS.forEach(p => (tiers[p] || []).forEach(q => idx.set(q.bankId, Object.assign({ topic: t, pts: p }, q))));
   });
   return (Array.isArray(list) ? list.slice(0, DUEL_Q_COUNT) : []).map(x=>{
     if(!x || !Number.isInteger(x.id)) return null;
@@ -902,17 +1055,23 @@ async function duelFetchMissing(round){
   const miss = duel.qs.filter(q => q && q.missing);
   if(!miss.length || typeof SUPABASE_URL === 'undefined') return;
   try{
-    const res = await fetch(SUPABASE_URL + '/rest/v1/category_questions?select=id,topic,question,answer,image,media_type,' +
+    const res = await fetch(SUPABASE_URL + '/rest/v1/category_questions?select=id,topic,points,question,answer,image,media_type,' +
       'category_question_choices(decoys)&id=in.(' + miss.map(q => q.id).join(',') + ')',
       { headers: { 'apikey': SUPABASE_ANON_KEY, 'Authorization': 'Bearer ' + SUPABASE_ANON_KEY } });
     if(!res.ok) return;
     const rows = await res.json();
     if(duel.role !== 'guest' || duel.round !== round || !Array.isArray(rows)) return;
     rows.forEach(r=>{
-      const row = { bankId: r.id, topic: r.topic, text: r.question, answer: r.answer, image: r.image,
+      const row = { bankId: r.id, topic: r.topic, pts: r.points, text: r.question, answer: r.answer, image: r.image,
                     mediaType: r.media_type, decoys: bankRowDecoys(r) };
       duel.qs.forEach((q, n)=>{
-        if(q && q.missing && q.id === r.id){ const got = duelQFromBank(row, q.order); if(got) duel.qs[n] = got; }
+        if(q && q.missing && q.id === r.id){
+          const got = duelQFromBank(row, q.order);
+          if(!got) return;
+          duel.qs[n] = got;
+          /* وصل نصّه وهو مفتوح هسه («لحظة» صار سؤال): ينحسب «طلع» */
+          if(n === duel.i && duel.phase === 'question') duelNoteSeen(got);
+        }
       });
     });
     if(state.screen === 'duel-play' && duel.phase === 'question') render();
@@ -955,7 +1114,9 @@ function duelOthers(){
                               (metas[0] && typeof metas[0] === 'object') ? metas[0] : {});
     out.push({ key: k, role: meta.role, at: meta.at || 0, look: duelSafeLook(meta.look), acct: meta.acct === 1, sh: duelSafeSh(meta.sh),
                ad: meta.ad === 1, adw: meta.adw === 1, endr: Number.isInteger(meta.endr) ? meta.endr : 0,
-               sb: meta.sb === DUEL_BONUS });
+               sb: meta.sb === DUEL_BONUS,
+               /* -1 = نسخة قديمة ما تصوّت (بلا rdy)، ٠ = بعده ما ضغط، غيرها = رقم الجولة اللي صوّت بيها */
+               rdy: Number.isInteger(meta.rdy) && meta.rdy >= 0 ? meta.rdy : -1 });
   });
   return out;
 }
@@ -990,6 +1151,12 @@ function leaveDuel(){
   duel.busy = false;
   duel.busyAd = false;
   duel.againWait = false;
+  duel.rdyRound = 0;
+  duel.voteSig = '';
+  duel.noVote = new Set();
+  duel.hostOld = false;
+  duel.rematchHeld = false;
+  duel.fxDue = false;
   duel.adRound = 0;          // أرقام الجولات تبدي من جديد بكل غرفة
   duel.endSentAt = {};
   duel.bonus = DUEL_BONUS_OLD; // كل جولة تقرره من جديد (البداية)
@@ -1298,6 +1465,9 @@ function duelHostOnPresence(others){
 function duelHostAfterChange(){
   duelHostBroadcastRoster();
   if(duelActivePlayers().length < DUEL_MIN_PLAYERS && duel.phase !== 'end' && duel.phase !== 'left'){
+    /* 🔥 الباقين طلعوا بنص الجولة والفوز إله (ما يوصل duelShowEnd): لعب وخلّصها — ينحسب
+       لعب اليوم. قبل أول سؤال (الانتظار أو العد التنازلي) ما ينحسب */
+    if((duel.phase === 'question' || duel.phase === 'reveal') && typeof streakBump === 'function') streakBump();
     duelEndForMe('كل اللاعبين طلعوا — الفوز إلك 🏆');
     /* نسد الاتصال: اللي يرجع بعدين يعرف إن اللعبة انتهت بدل ما يبقى ينتظر */
     duelDropChannel();
@@ -1306,6 +1476,8 @@ function duelHostAfterChange(){
   /* يمكن اللي طلع جان آخر واحد ما جاوب — نشوف إذا نكشف هسه */
   if(duel.phase === 'question') duelHostTryReveal(duel.i, false);
   render();
+  /* بالنهاية: يمكن اللي طلع هو الوحيد اللي بعده ما صوّت لـ«جولة ثانية» */
+  duelRematchCheck();
 }
 
 /* واحد طلع بقصد (رجوع، طلعة) */
@@ -1437,8 +1609,10 @@ function duelOnFull(p){
 function duelOnPresence(){
   if(!duel.channel) return;
   const others = duelOthers();
+  duelNoteVoters(others);    // نسخ قديمة بالغرفة (حتى قبل النهاية — يمكن تغيب لحظتها)
   if(duel.role === 'host') duelHostOnPresence(others);
   else duelGuestOnPresence(others);
+  duelVotePresence();        // بالنهاية: عدّ «🔁 جولة ثانية» (وصاحب الغرفة يبدي إذا الكل صوّتوا)
 }
 
 /* اللعبة خلصت لهذا الجهاز (صاحب الغرفة طلع، أو بقى لحاله، أو انقطع النت) */
@@ -1502,6 +1676,12 @@ function duelBeginCountdown(){
   duelClearTimers();
   duelResetRoundEnd();       // حفظ السكور والصداقة مال الجولة اللي فاتت
   duelCloseEndModals();      // «سجّل حسابك» أو اسم الأصدقاء من الجولة اللي فاتت — اللعبة ما تبدي تحتهن
+  /* صوت «🔁 جولة ثانية» إله الجولة اللي فاتت بس (وجودي يتحدّث بأول track) */
+  duel.rdyRound = 0;
+  duel.voteSig = '';
+  duel.rematchHeld = false;
+  duel.fxDue = false;
+  duel.seenNoted = new Set();
   duel.i = 0;
   duel.last = null;
   duel.endReason = '';
@@ -1578,6 +1758,7 @@ function duelShowQuestion(i){
   duel.myPick = null;
   duel.myPts = 0;
   duel.qStartedAt = Date.now();
+  duelNoteSeen(duel.qs[i]);  // انفتح على الشاشة ← «طلع» بدورة هذا الجهاز (حتى لو مو أنا اللي اخترته)
   if(state.screen !== 'duel-play') duelScreen('duel-play'); else render();
   duelScrollBack();          // نزلنا بالكشف: السؤال الجديد يبين من راسه
   duel.ticker = setInterval(duelTick, 100);
@@ -1739,10 +1920,19 @@ function duelShowEnd(){
   /* كل ٣ لعبات إعلان (شوف «إعلان بين اللعبات») — القرار قبل الرسم، حتى البطاقة
      تنرسم مقفولة إذا أكو إعلان */
   const ad = duelEndAd();
+  /* 🔥 أيام اللعب (بالجهاز بس) — قبل الرسم حتى سطرها يطلع بالبطاقة */
+  if(typeof streakBump === 'function') streakBump();
+  const first = duelPlace(duelPlayer(duel.myKey)) === 1;
+  /* احتفال الفوز: بس ضد ناس حقيقيين (التعادل على الأول ينحسب فوز — مثل السيرفر) */
+  duel.fxDue = first && !duel.bot;
+  duel.voteSig = '';
   duelScreen('duel-end');
-  if(duelPlace(duelPlayer(duel.myKey)) === 1) playTick(1180);
+  if(first) playTick(1180);
   if(ad) duelBreakAd();
-  else if(duel.role === 'guest') duelTrack();  // نخبّر صاحب الغرفة: خلصت وبلا إعلان (endr)
+  else {
+    if(duel.role === 'guest') duelTrack();     // نخبّر صاحب الغرفة: خلصت وبلا إعلان (endr)
+    duelMaybeWinFx();
+  }
 }
 
 /* ============================ السكور والصداقة بالنهاية ============================
@@ -1854,9 +2044,11 @@ async function duelSaveResult(res){
       p_game_id: res.gid, p_slot: res.slot, p_score: res.score, p_place: res.place, p_players: res.players,
       p_nonce: res.nonce, p_map: res.map
     });
+    const u0 = state.user;
+    const before = u0 && u0.uid === uid ? { wins: u0.duelWins || 0, best: u0.duelBest || 0 } : null;
     duelApplyStats(uid, data);                     // حتى لو طلع من الشاشة — الأرقام صحيحة
     if(!duelIsCurrent(res.gid)) return;
-    duel.rec = { gid: res.gid, status: 'saved' };
+    duel.rec = { gid: res.gid, status: 'saved', prog: duelProgress(before, data, res) };
     duelRenderEnd();
     /* انحفظ هسه (مو تكرار): نخبّر الكل «أحد حفظ» — اللي حفظوا قبلي يرجعون
        يسألون السيرفر، فيلكوني حتى لو سجّلت دخول متأخر */
@@ -1901,6 +2093,19 @@ function duelRecErrorText(code){
     case 'NO_PROOF':    return 'سكور هاي الجولة ما ينحفظ — تكدر تلعب جولة ثانية عادي';
     default:            return 'تعذّر حفظ سكورك — تأكد من الإنترنت';
   }
+}
+
+/* (3.6) تقدّم ظاهر بالبطاقة بعد الحفظ: «فوزك رقم N» إذا فزت (عدد السيرفر زاد)،
+   و«رقم قياسي جديد» إذا أحسن نتيجة إلك صارت هاي الجولة. الأرقام من رد السيرفر
+   مقارنة باللي جان عندنا قبل الحفظ — بلا XP ولا مستويات ولا كوينات.
+   التكرار (dup) أو رد ناقص = ولا سطر. أول نتيجة بحياته (القديمة ٠) مو «رقم قياسي» */
+function duelProgress(before, data, res){
+  if(!before || !data || typeof data !== 'object' || data.dup === true || !res) return null;
+  const out = {};
+  const wins = data.duel_wins, best = data.duel_best;
+  if(res.place === 1 && typeof wins === 'number' && isFinite(wins) && wins > before.wins) out.wins = wins;
+  if(typeof best === 'number' && isFinite(best) && before.best > 0 && best > before.best && res.score === best) out.best = best;
+  return (out.wins || out.best) ? out : null;
 }
 
 /* أرقام الحساب من رد السيرفر (مو من حسابنا هنا) */
@@ -2264,7 +2469,10 @@ function duelRecHtml(){
   const r = duel.rec;
   if(!r || r.gid !== duel.gid) return '';
   if(r.status === 'signin'){
+    /* فاز وهو بلا حساب: سطر قصير يوضّح شنو يضيع (بلا ضغط زايد) */
+    const won = !duel.bot && duelPlace(duelPlayer(duel.myKey)) === 1;
     return `<div class="reward-line muted duel-rec">
+      ${won ? '<div class="duel-prog-win">🏆 سجّل حسابك حتى ينحسب فوزك</div>' : ''}
       إذا تريد تسجّل سكورك وتضيف اللاعبين لقائمة أصدقائك، سجّل حسابك
       <div class="btn-row" style="justify-content:center; margin-top:10px;">
         <button type="button" class="btn btn-gold btn-sm" id="duel-signin">سجّل حسابك</button>
@@ -2273,7 +2481,10 @@ function duelRecHtml(){
   if(r.status === 'saving') return `<div class="reward-line muted duel-rec">...جاري حفظ سكورك</div>`;
   if(r.status === 'saved'){
     const canAdd = Object.keys(duel.members).some(s => duel.members[s].status === 'none');
-    return `<div class="reward-line duel-rec">✓ انحفظ سكورك</div>
+    const pg = r.prog;
+    const prog = pg ? `<div class="duel-prog">${pg.wins ? `<div class="duel-prog-win">🏆 فوزك رقم ${duelNum(pg.wins)}</div>` : ''}${
+      pg.best ? `<div class="duel-prog-best">أحسن نتيجة ${duelNum(pg.best)} — رقم قياسي جديد! 🏅</div>` : ''}</div>` : '';
+    return `<div class="reward-line duel-rec">✓ انحفظ سكورك</div>${prog}
       ${canAdd ? '<div class="section-sub duel-rec-hint">اضغط «➕ صداقة» جنب اللاعب حتى تضيفه لأصدقائك</div>' : ''}`;
   }
   return `<div class="reward-line muted duel-rec">${escapeAttr(r.msg || '')}
@@ -3080,11 +3291,37 @@ function renderDuelEnd(){
   const title = !myPlace ? 'انتهت المبارزة'
     : myPlace === 1 ? (tiedTop ? 'تعادل على المركز الأول! 🤝' : 'فزت! 🏆')
     : `طلعت بالمركز ${duelNum(myPlace)} 😅`;
-  const canAgain = duel.role === 'host' && duelActivePlayers().length >= DUEL_MIN_PLAYERS;
-  const againHtml = duel.role === 'host'
-    ? `<button class="btn btn-gold" id="duel-again" ${canAgain && !duel.againWait ? '' : 'disabled'}>${duel.againWait ? '...لحظة' : canAgain ? 'جولة ثانية' : 'ما بقى لاعبين'}</button>`
-    : `<div class="section-sub" style="width:100%;">${duel.endReason ? escapeAttr(duel.endReason)
+  const canAgain = duelActivePlayers().length >= DUEL_MIN_PLAYERS;
+  const oldText = () => `<div class="section-sub" style="width:100%;">${duel.endReason ? escapeAttr(duel.endReason)
         : (duel.random ? 'اللاعب الثاني يكدر يبدي جولة ثانية' : 'صاحب الغرفة يكدر يبدي جولة ثانية') + ' <span class="duel-dots"></span>'}</div>`;
+  let againHtml = '', voteHint = '';
+  if(duel.bot){
+    /* ضد الكمبيوتر: مثل قبل بالضبط — تبدي فوراً */
+    againHtml = `<button class="btn btn-gold" id="duel-again" ${canAgain && !duel.againWait ? '' : 'disabled'}>${duel.againWait ? '...لحظة' : canAgain ? 'جولة ثانية' : 'ما بقى لاعبين'}</button>`;
+  } else if(duel.endReason){
+    againHtml = oldText();                       // صاحب الغرفة طلع أو انقطع النت — ماكو جولة ثانية
+  } else {
+    /* «🔁 جولة ثانية» = صوت (شوف «الكل يصوّت» فوق) */
+    const v = duelVoteState();
+    duel.voteSig = [v.round, v.total, v.ready, v.waiting, v.mine ? 1 : 0, v.oldHost ? 1 : 0].join(',');
+    if(v.oldHost){
+      againHtml = oldText();                     // صاحب غرفة قديم: هو بس يبدي (مثل قبل)
+    } else {
+      const label = duel.againWait ? '...لحظة' : !canAgain ? 'ما بقى لاعبين'
+        : !v.mine ? '🔁 جولة ثانية'
+        : v.waiting > 0 ? `⏳ ينتظر ${duelNum(v.waiting)} من ${duelNum(v.total)}` : '...لحظة';
+      againHtml = `<button class="btn btn-gold" id="duel-again" ${canAgain && !duel.againWait && !v.mine ? '' : 'disabled'}>${label}</button>`;
+      /* صاحب الغرفة صوّت وأحد بعده ما ضغط: يكدر يبدي بلاه (لاعب ساكت ما يوكّف الغرفة) */
+      if(duel.role === 'host' && v.mine && v.waiting > 0 && canAgain && !duel.againWait)
+        againHtml += '<button class="btn btn-ghost btn-sm" id="duel-again-now">ابدأ هسه</button>';
+      if(!v.mine && v.readyOthers > 0 && canAgain)
+        voteHint = `<div class="section-sub duel-vote-hint">🔁 ${v.total === 2 ? 'اللاعب الثاني يريد'
+          : duelNum(v.readyOthers) + ' من ' + duelNum(v.total) + ' يريدون'} جولة ثانية</div>`;
+      /* الكل صوّتوا بس البداية وكفت على نافذة چان فاتحها صاحب الغرفة (duelRematchCheck):
+         هذا الرسم جا من سدّها — نفحص بعده، مو بنصه */
+      if(duel.rematchHeld && !duelOverlayOpen()){ duel.rematchHeld = false; setTimeout(duelRematchCheck, 0); }
+    }
+  }
   /* ضد الكمبيوتر: بلا حفظ ولا صداقة ولا «سجّل حسابك» — سطر يوضّح ليش.
      عشوائي: «🎲 لاعب جديد» (يطلع من الغرفة ويدوّر من جديد) */
   const nextHtml = duel.bot ? '<button class="btn btn-ghost" id="duel-bot-search">🎲 دوّر على لاعب</button>'
@@ -3094,6 +3331,8 @@ function renderDuelEnd(){
     ${duelRankListHtml(!duel.bot)}
     ${duel.bot ? '<div class="reward-line muted duel-bot-note">لعبت ضد الكمبيوتر — النتيجة ما تنحسب بإحصائياتك</div>' : duelRecHtml()}
     ${duel.frMsg && !duel.bot ? `<div class="section-sub duel-error">${escapeAttr(duel.frMsg)}</div>` : ''}
+    ${typeof streakEndLine === 'function' ? streakEndLine() : ''}
+    ${voteHint}
     <div class="btn-row" style="justify-content:center;">
       ${againHtml}
       ${nextHtml}
@@ -3111,8 +3350,10 @@ function renderDuelEnd(){
     wrap.querySelectorAll('button:not(#duel-quit)').forEach(b => { b.disabled = true; });
   }
   const again = wrap.querySelector('#duel-again');
-  /* ضد الكمبيوتر: لعبة جديدة بلا إعلان دخول (بس تنحسب بـ«كل ٣ لعبات») */
-  if(again) again.addEventListener('click', ()=>{ if(canAgain) duelAgain(); });
+  /* ضد الكمبيوتر: لعبة جديدة بلا إعلان دخول (بس تنحسب بـ«كل ٣ لعبات»). ويّا ناس: صوت */
+  if(again) again.addEventListener('click', ()=>{ if(!canAgain) return; if(duel.bot) duelAgain(); else duelVoteAgain(); });
+  const now = wrap.querySelector('#duel-again-now');
+  if(now) now.addEventListener('click', ()=>{ if(duel.role === 'host' && canAgain) duelAgain(); });
   const next = wrap.querySelector('#duel-next') || wrap.querySelector('#duel-bot-search');
   if(next) next.addEventListener('click', ()=>{ partyAudio(); duelSearchStart('', true); });
   wrap.querySelector('#duel-quit').addEventListener('click', duelHome);

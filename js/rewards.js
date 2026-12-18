@@ -116,6 +116,85 @@ function playWinFx(fxId){
   setTimeout(()=> layer.remove(), 4200);
 }
 
+/* ============================ 🔥 أيام اللعب (3.6) ============================
+   عدّاد بالجهاز بس (localStorage — ما ينرسل ولا ينحفظ بالسيرفر، بلا كوينات ولا
+   جوائز): كم يوم ورا بعض خلّصت بيه لعبة. مو مسابقة — ما يطلع لأحد غيرك.
+   - اليوم يبدي ٤ الفجر بتوقيت بغداد (UTC+3، بلا توقيت صيفي): اللي يلعب لنص
+     الليل تنحسب ليلته يوم واحد.
+   - أول لعبة تخلص باليوم: إذا آخر يوم چان البارحة ← +١، إذا قبلها (فات يوم) ← ١.
+   - «خلصت» = لحظة ما اللعبة نفسها تخلص (streakBump من كود كل لعبة: الفئات، من أنا،
+     الحلفاء والشياطين، الدخيل، القنبلة، المبارزة، «متفاهمين؟») — مو رسم شاشة
+     النتيجة: الرجوع لها (goBack) أو إعادة رسمها بعد ٤ الفجر ما تحسب يوم بلا لعب.
+   - نفس اليوم ← ولا شي (مرة وحدة باليوم).
+   - الساعة رجعت لورا: يوم ← ولا شي (أبداً ما يزيد)؛ أكثر من يوم (الساعة چانت
+     غلط لقدّام وانصلحت) ← يبدي من ١ حتى ما يعلك.
+   المكافأة اليومية مال الإعلان (السلسلة بالسيرفر) شي ثاني — ما تتأثر.
+   كل الدوال تقبل now (ملي ثانية) للاختبار. */
+const STREAK_KEY = 'tajammo.playStreak.v1';
+const STREAK_DAY_SHIFT_MS = 3600 * 1000;       // UTC+3 ناقص ٤ ساعات = ساعة: يوم بغداد يبدي ٤ الفجر
+/* شاشات نتيجة الألعاب — بيها سطر «🔥 يوم N — تعال باچر» (رسم بس، ما تحسب). المبارزة
+   ترسم سطرها بنفسها */
+const STREAK_END_SCREENS = ['end', 'whoami-end', 'shd-end', 'spy-result', 'bomb-end'];
+/* شاشات يطلع بيها السطر */
+const STREAK_LINE_SCREENS = STREAK_END_SCREENS.concat(['match-made', 'match-result']);
+
+function streakDay(now){
+  return Math.floor(((typeof now === 'number' ? now : Date.now()) - STREAK_DAY_SHIFT_MS) / 86400000);
+}
+function streakLoad(){
+  try{
+    const v = JSON.parse(localStorage.getItem(STREAK_KEY) || 'null');
+    if(v && Number.isInteger(v.d) && Number.isInteger(v.n) && v.n > 0) return { d: v.d, n: v.n };
+  }catch(e){ /* تالف أو ممنوع — نبدي من الصفر */ }
+  return null;
+}
+/* لعبة خلصت هسه */
+function streakBump(now){
+  const today = streakDay(now);
+  const cur = streakLoad();
+  let next;
+  if(!cur) next = { d: today, n: 1 };
+  else if(today === cur.d || today === cur.d - 1) return cur;   // نفس اليوم، أو الساعة رجعت يوم
+  else if(today === cur.d + 1) next = { d: today, n: cur.n + 1 };
+  else next = { d: today, n: 1 };                               // فات يوم أو أكثر (أو الساعة رجعت هواية)
+  try{ localStorage.setItem(STREAK_KEY, JSON.stringify(next)); }catch(e){}
+  return next;
+}
+/* كم يوم هسه — ٠ إذا انقطعت (آخر لعبة قبل البارحة). اليوم أو البارحة = بعدها حية */
+function streakCount(now){
+  const cur = streakLoad();
+  if(!cur) return 0;
+  return cur.d >= streakDay(now) - 1 ? cur.n : 0;
+}
+function streakNum(n){ return String(n).replace(/[0-9]/g, d => '٠١٢٣٤٥٦٧٨٩'[d]); }
+/* «يوم واحد / يومين / ٣ أيام / ١١ يوم» */
+function streakDaysText(n){
+  if(n === 1) return 'يوم واحد';
+  if(n === 2) return 'يومين';
+  return streakNum(n) + (n <= 10 ? ' أيام' : ' يوم');
+}
+/* بالرئيسية: «🔥 ٤ أيام» — بس إذا بعدها حية */
+function streakHubHtml(now){
+  const n = streakCount(now);
+  return n ? `<span class="hub-streak" id="hub-streak">🔥 ${streakDaysText(n)}</span>` : '';
+}
+/* سطر هادي بنهاية اللعبة */
+function streakEndLine(now){
+  const n = streakCount(now);
+  return n ? `<div class="streak-line">🔥 يوم ${streakNum(n)} — تعال باچر</div>` : '';
+}
+/* بعد رسم الشاشة: السطر فوق أزرار النهاية (آخر btn-row مباشرة بالشاشة — مو اللي
+   داخل بطاقة الترتيب أو «ضاعفها») — بلا ما نلمس كل لعبة */
+function streakDecorate(body){
+  if(!body || !body.children || STREAK_LINE_SCREENS.indexOf(state.screen) === -1 || body.querySelector('.streak-line')) return;
+  const html = streakEndLine();
+  if(!html) return;
+  const line = el(html);
+  const row = Array.prototype.filter.call(body.children, c => c.classList && c.classList.contains('btn-row')).pop();
+  if(row) body.insertBefore(line, row);
+  else body.appendChild(line);
+}
+
 /* بعد الدخول: حالة المتجر والباقات، وإذا أكو باقة مفتوحة نجيب محتواها */
 async function onUserChanged(){
   if(!state.user){

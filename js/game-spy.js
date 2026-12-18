@@ -326,6 +326,7 @@ function renderSpyVoteDone(wrap){
       spyGuessedRight: spyGuessedRight
     };
     applySpyScores(state.spyRoundResult);
+    if(typeof streakBump === 'function') streakBump();   // 🔥 الجولة خلصت (js/rewards.js)
     goto('spy-result');
   };
   panel.querySelector('#sp-guess-yes').addEventListener('click', ()=> finish(true));

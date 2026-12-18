@@ -182,6 +182,7 @@ function renderWhoamiPlay(){
 
   const remaining = activeWhoamiPlayers();
   if(remaining.length === 0){
+    if(typeof streakBump === 'function') streakBump();   // 🔥 اللعبة خلصت (js/rewards.js)
     goto('whoami-end');
     return wrap;
   }
@@ -223,6 +224,7 @@ function renderWhoamiPlay(){
     state.whoamiFinishOrder.push(player.name);
     const stillLeft = activeWhoamiPlayers();
     if(stillLeft.length === 0){
+      if(typeof streakBump === 'function') streakBump();   // 🔥 اللعبة خلصت (js/rewards.js)
       goto('whoami-end');
     } else {
       state.whoamiTurn = (state.whoamiTurn + 1) % state.whoamiPlayers.length;

@@ -111,6 +111,7 @@ function shdApplyWin(winnerSide){
     if(onWinningSide){ state.shdScores[p.name] = (state.shdScores[p.name]||0) + 1; }
     else if(!(p.name in state.shdScores)){ state.shdScores[p.name] = 0; }
   });
+  if(typeof streakBump === 'function') streakBump();   // 🔥 اللعبة خلصت (js/rewards.js)
   goto('shd-end');
 }
 

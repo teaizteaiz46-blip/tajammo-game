@@ -6,11 +6,13 @@ body.staff-game #staff{ display:none; }
 #staff, #staff-banner{ max-width:620px; margin:0 auto; }
 
 /* شي من اللعبة ما إله مكان بصفحة الفريق: الشريط العلوي (رجوع/الحساب/الشعار)،
-   البحث العام وزر «🎲 لاعب جديد»، الكمبيوتر، تسجيل الدخول وحفظ السكور، والصداقة.
+   البحث العام وزر «🎲 لاعب جديد»، الكمبيوتر، تسجيل الدخول وحفظ السكور، والصداقة،
+   و(3.6) تقدّم الحساب و🔥 أيام اللعب (أيام جهاز الفريق مو إلها معنى).
    (المنطق نفسه مقفول بـstaff.js — هذا بس حتى ما تبين أزرار ما تشتغل) */
 #app .topbar,
 #duel-random, #duel-next, #duel-bot-search, #duel-new, #duel-hub,
-#duel-signin, .duel-rec, .duel-rec-hint, .duel-fr,
+#duel-signin, .duel-rec, .duel-rec-hint, .duel-fr, .duel-prog,
+.streak-line, .hub-streak,
 #open-auth{ display:none !important; }
 
 /* شريط «وضع الفريق» فوق اللعبة */

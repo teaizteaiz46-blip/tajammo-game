@@ -327,6 +327,10 @@ function markQuestionSeen(topicName, pts, key, carry){
 /* يسحب n أسئلة من مستوى وحد. حالة الدورة تنحسب على المستوى كله (tier)؛
    opts.allow يحدد منو يصلح هالمرة (مثلاً بلا صور)، وopts.exclude مفاتيح
    أسئلة ما تنسحب (اللي باللوح هسه) — حتى البديل ما يطلع نفس سؤال باللوح.
+   opts.cycleAllow: لعبة ما تعرض أبداً غير قسم من المستوى (المبارزة: بلا صور ولا
+   أصوات) — الدورة عندها تخلص لمن هذا القسم كله يطلع، وإلا ما تخلص أبداً (الصورة
+   ما تطلع بيها) وتبقى تكمّل بنفس المكمّلات. اللي برّا القسم يبقى «طالع» أو «ما
+   طالع» مثل ما هو، حتى الفئات (اللي تعرضه) ما ترجع تطلّعه قبل وكته.
    كل سؤال يرجع وياه seenKey، وseenCarry إذا انسحب «مكمّل». */
 function pickFromTier(tier, topicName, pts, n, opts){
   tier = tier || [];
@@ -339,11 +343,14 @@ function pickFromTier(tier, topicName, pts, n, opts){
   const c = all[id] || adoptRenamedCycle(all, id, pts, keys) || { s: [], n: [] };
   /* أسئلة انحذفت من البنك تطلع من الدورة، والسؤال الجديد يدخل «ما طالع» */
   let seen = c.s.filter(inTier), next = c.n.filter(inTier);
-  /* كل أسئلة المستوى طلعت ← الدورة خلصت. الجديدة تبدي بالمكمّلات (طلعت
-     بآخر الدورة القديمة)؛ ولو المكمّلات هي كل المستوى، تبدي فاضية */
-  if(keys.length && keys.every(k => seen.indexOf(k) >= 0)){
-    seen = next; next = [];
-    if(keys.every(k => seen.indexOf(k) >= 0)) seen = [];
+  /* كل أسئلة المستوى (أو قسم cycleAllow) طلعت ← الدورة خلصت. الجديدة تبدي
+     بالمكمّلات (طلعت بآخر الدورة القديمة)؛ ولو المكمّلات هي كل المستوى، تبدي
+     فاضية. اللي برّا القسم (keep) يبقى مثل ما چان */
+  const cyc = opts.cycleAllow ? keys.filter((k, i) => opts.cycleAllow(tier[i])) : keys;
+  if(cyc.length && cyc.every(k => seen.indexOf(k) >= 0)){
+    const keep = seen.filter(k => cyc.indexOf(k) < 0);
+    seen = keep.concat(next.filter(k => keep.indexOf(k) < 0)); next = [];
+    if(cyc.every(k => seen.indexOf(k) >= 0)) seen = keep;
   }
   if(all[id] !== c || seen.length !== c.s.length || next.length !== c.n.length){
     all[id] = { s: seen, n: next };

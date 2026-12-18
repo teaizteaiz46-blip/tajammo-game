@@ -88,6 +88,8 @@
   .hub-hello{ font-family:'Changa', sans-serif; font-weight:700; font-size:18px; color:var(--ivory);
     line-height:1.3; overflow-wrap:anywhere; }
   .hub-sub{ font-size:12.5px; color:var(--muted); }
+  /* 🔥 أيام اللعب (بالجهاز بس) — صغير وهادي، مو مسابقة */
+  .hub-streak{ font-size:12.5px; font-weight:700; color:var(--gold); }
   .hub-coins{
     display:inline-flex; align-items:center; gap:6px; flex:0 0 auto; cursor:pointer;
     font-family:'Changa', sans-serif; font-weight:700; font-size:16px; color:var(--gold);
@@ -989,6 +991,15 @@
   .duel-rv-t{color:var(--ivory); font-weight:500; opacity:.75;}
   /* نهاية المبارزة: حفظ السكور + أزرار الصداقة جنب كل لاعب */
   .duel-rec{margin:4px auto 10px;}
+  /* تقدّم بعد الحفظ (3.6): «فوزك رقم N» و«رقم قياسي جديد» — سطرين صغار تحت «انحفظ» */
+  .duel-prog{margin:-2px auto 10px; display:flex; flex-direction:column; gap:3px; align-items:center;
+    font-family:'Changa', sans-serif; font-weight:700; font-size:14px; color:var(--gold);}
+  .duel-prog-best{color:var(--ivory);}
+  .duel-rec .duel-prog-win{color:var(--gold); font-weight:700; margin-bottom:4px;}
+  /* «🔁 اللاعب الثاني يريد جولة ثانية» + «ابدأ هسه» لصاحب الغرفة */
+  .duel-vote-hint{text-align:center; margin:2px 0 8px; color:var(--gold); font-weight:700;}
+  /* سطر «🔥 يوم N — تعال باچر» بنهاية كل لعبة */
+  .streak-line{text-align:center; margin:10px auto 6px; font-size:13px; color:var(--muted);}
   .duel-rec-hint{text-align:center; margin:0 0 10px;}
   .duel-fr{display:flex; flex-wrap:wrap; align-items:center; gap:6px; margin-top:5px;}
   .duel-fr .btn{padding:5px 11px; font-size:12px; border-radius:8px;}

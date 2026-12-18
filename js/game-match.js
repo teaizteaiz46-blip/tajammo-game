@@ -490,6 +490,7 @@ async function matchCreate(){
                     expires_at: res.expires_at || null, reply_to: params.p_reply_code || null, closed: false };
     matchMineSave([entry].concat(matchMineAll()));
     d.items.forEach(it => markQuestionSeen(MATCH_TOPIC, 0, it.seenKey, it.seenCarry));
+    if(typeof streakBump === 'function') streakBump();    // 🔥 سوّى تحدي = لعب اليوم (js/rewards.js)
     match.made = { code: res.code, expires_at: res.expires_at || null, reply: res.reply === true };
     if(match.draft === d) match.draft = null;
     if(state.screen === 'match-make') matchReplace('match-made');
@@ -639,6 +640,7 @@ async function matchGuess(canon){
       const score = matchIsInt(res.score, 0, MATCH_N) ? res.score : r.answers.filter(a => a.correct).length;
       r.done = true;
       r.score = score;
+      if(typeof streakBump === 'function') streakBump();  // 🔥 خلّص الحزر = لعب اليوم
       r.pct = matchIsInt(res.pct, 0, 100) ? res.pct : Math.round(score / MATCH_N * 100);
       r.pair_pct = matchIsInt(res.pair_pct, 0, 100) ? res.pair_pct : null;
       r.their_pct = matchIsInt(res.their_pct, 0, 100) ? res.their_pct : null;

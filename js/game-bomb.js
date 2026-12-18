@@ -144,6 +144,7 @@ function startBombRound(){
   const alive = bombAlivePlayers();
   if(alive.length <= 1){
     state.bombWinner = alive.length ? alive[0].name : null;
+    if(typeof streakBump === 'function') streakBump();   // 🔥 اللعبة خلصت (js/rewards.js)
     goto('bomb-end');
     return;
   }
@@ -300,6 +301,7 @@ function renderBombOut(){
   actions.querySelector('#bo-next').addEventListener('click', ()=> startBombRound());
   actions.querySelector('#bo-quit').addEventListener('click', ()=>{
     state.bombWinner = null;
+    if(typeof streakBump === 'function') streakBump();   // 🔥 «إنهاء اللعبة» بعد جولات = لعب اليوم
     goto('bomb-end');
   });
   wrap.appendChild(actions);
