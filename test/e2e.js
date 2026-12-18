@@ -9141,6 +9141,110 @@ window.supabase = { createClient: function(){
       if (!r.badgeHidden || r.lists) throw new Error('الدوال مو موجودة: ' + JSON.stringify(r));
     } finally { await p.close(); }
   });
+
+  /* «🏆 اللاعبين» (players.sql): قراءة بس — tajammo_admin_players(p_sort, p_search, p_limit, p_offset).
+     السيرفر يرتّب ويقص؛ المزيّف هنا يقص بس، والترتيب نشيك عليه من القيم اللي انرسلت */
+  await step('لوحة الإدارة: «🏆 اللاعبين» — للمشرف بس، الترتيب والبحث و«عرض المزيد» يرسلون القيم الصح، والأسماء والإيميلات حرفية', async () => {
+    const ed = await mkAdminPage('editor');
+    try {
+      const r = await ed.evaluate(async () => {
+        const out = { btnHidden: document.getElementById('tab-btn-p').classList.contains('hidden') };
+        document.getElementById('tab-btn-p').click();            // حتى لو انضغط برمجياً
+        await new Promise(r => setTimeout(r, 200));
+        out.tabHidden = document.getElementById('tab-p').classList.contains('hidden');
+        out.calls = (window.__adminCalls || []).filter(c => c.name === 'tajammo_admin_players').length;
+        return out;
+      });
+      if (!r.btnHidden || !r.tabHidden || r.calls) throw new Error('المحرر: ' + JSON.stringify(r));
+    } finally { await ed.close(); }
+
+    const p = await mkAdminPage('admin');
+    try {
+      await p.evaluate(() => {
+        window.__xss = 0;
+        const RAW = '<img src=x onerror="window.__xss=1">';
+        const all = Array.from({ length: 250 }, (_, i) => ({
+          user_id: 'cccccccc-0000-4000-8000-' + String(i).padStart(12, '0'),
+          name: i === 0 ? RAW : 'لاعب ' + i, email: i === 0 ? '<b>x</b>@example.test' : 'p' + i + '@example.test',
+          friend_name: i === 1 ? '<i>صديق</i>' : null, name_status: i === 1 ? 'approved' : null,
+          games: 10, points: 1000 - i, duel_games: 3, duel_wins: 1, duel_best: 700, coins: 50,
+          last_played_at: new Date(Date.now() - 2 * 3600000).toISOString(), created_at: '2026-12-01T10:00:00Z',
+          staff: i === 2 ? 'موظف ١' : null }));
+        window.__modMock = { tajammo_admin_players: q => {
+          const rows = all.filter(r => !q.p_search || r.name.indexOf(q.p_search) !== -1);
+          return { data: { total: rows.length, offset: q.p_offset,
+            items: rows.slice(q.p_offset, q.p_offset + q.p_limit).map((r, i) => Object.assign({ rank: q.p_offset + i + 1 }, r)),
+            summary: { total: 250, played: 200, duel_players: 50, active_7d: 40, new_7d: 30 } }, error: null };
+        } };
+      });
+      const calls = () => p.evaluate(() => (window.__adminCalls || []).filter(c => c.name === 'tajammo_admin_players').map(c => c.params));
+      const rowsIs = n => p.waitForFunction(n => document.querySelectorAll('#p-list tbody tr').length === n, n, { timeout: 3000 });
+
+      await p.click('#tab-btn-p');
+      await rowsIs(100);
+      const shown = await p.evaluate(() => {
+        const trs = document.querySelectorAll('#p-list tbody tr');
+        return { tab: !document.getElementById('tab-p').classList.contains('hidden'),
+          tags: document.querySelectorAll('#p-list img, #p-list b, #p-list i').length, xss: window.__xss,
+          first: trs[0].querySelector('.p-name').textContent, mail: trs[0].querySelector('.p-mail').textContent,
+          rank: trs[0].querySelector('.p-rank').textContent, friend: trs[1].textContent, staff: trs[2].textContent,
+          on: [...document.querySelectorAll('#p-list th.p-on')].map(e => e.textContent),
+          sum: document.getElementById('p-sum').textContent, count: document.getElementById('p-count').textContent,
+          more: document.getElementById('p-more').textContent, moreHidden: document.getElementById('p-more').classList.contains('hidden') };
+      });
+      if (!shown.tab || shown.tags || shown.xss) throw new Error('اسم أو إيميل انقرى كـHTML: ' + JSON.stringify(shown));
+      if (shown.first !== '<img src=x onerror="window.__xss=1">' || shown.mail !== '<b>x</b>@example.test' || shown.rank !== '١')
+        throw new Error('النص مو حرفي: ' + JSON.stringify(shown));
+      if (shown.friend.indexOf('<i>صديق</i>') === -1 || shown.friend.indexOf('✅ موافَق') === -1 || shown.staff.indexOf('🛡 فريق') === -1)
+        throw new Error('اسم الأصدقاء/الفريق: ' + JSON.stringify(shown));
+      if (JSON.stringify(shown.on) !== JSON.stringify(['🏆 نقاط']) || shown.sum.indexOf('٢٥٠') === -1 || shown.count !== '(٢٥٠)'
+          || shown.moreHidden || shown.more.indexOf('١٠٠ من ٢٥٠') === -1) throw new Error('الرأس/المزيد: ' + JSON.stringify(shown));
+
+      /* «عرض المزيد» مرتين: يعيد الطلب من الأول بـp_limit ٢٠٠ ثم ٣٠٠ (لقطة وحدة)، والترقيم يكمل،
+         والصفحة الناقصة (٢٥٠ < ٣٠٠) تخفي الزر */
+      await p.click('#p-more');
+      await rowsIs(200);
+      await p.click('#p-more');
+      await rowsIs(250);
+      const paged = await p.evaluate(() => ({ hidden: document.getElementById('p-more').classList.contains('hidden'),
+        last: [...document.querySelectorAll('#p-list tbody tr')].pop().querySelector('.p-rank').textContent }));
+      if (!paged.hidden || paged.last !== '٢٥٠') throw new Error('بعد آخر صفحة: ' + JSON.stringify(paged));
+
+      /* ترتيب ثاني ← من الأول (p_offset 0) */
+      await p.click('#p-sort [data-s="duel_wins"]');
+      await rowsIs(100);
+      const onWins = await p.evaluate(() => [...document.querySelectorAll('#p-list th.p-on')].map(e => e.textContent));
+      if (JSON.stringify(onWins) !== JSON.stringify(['🥇 فوز'])) throw new Error('عمود الترتيب: ' + JSON.stringify(onWins));
+
+      /* البحث (بعد ٣٠٠ ملي ثانية) */
+      await p.fill('#p-q', '  لاعب 12 ');
+      await rowsIs(11);
+      const found = await p.evaluate(() => document.getElementById('p-count').textContent);
+      if (found !== '(١١ نتيجة)') throw new Error('عدد البحث: ' + found);
+      await p.fill('#p-q', 'zzz');
+      await p.waitForFunction(() => /ماكو لاعب بهذا البحث/.test(document.getElementById('p-list').textContent), null, { timeout: 3000 });
+
+      const sent = await calls();
+      const want = [
+        { p_sort: 'points', p_search: null, p_limit: 100, p_offset: 0 },
+        { p_sort: 'points', p_search: null, p_limit: 200, p_offset: 0 },
+        { p_sort: 'points', p_search: null, p_limit: 300, p_offset: 0 },
+        { p_sort: 'duel_wins', p_search: null, p_limit: 100, p_offset: 0 },
+        { p_sort: 'duel_wins', p_search: 'لاعب 12', p_limit: 100, p_offset: 0 },
+        { p_sort: 'duel_wins', p_search: 'zzz', p_limit: 100, p_offset: 0 }];
+      if (JSON.stringify(sent) !== JSON.stringify(want)) throw new Error('القيم اللي انرسلت: ' + JSON.stringify(sent));
+    } finally { await p.close(); }
+
+    const miss = await mkAdminPage('admin', { __modMissing: true });
+    try {
+      await miss.click('#tab-btn-p');
+      await miss.waitForFunction(() => /players\.sql/.test(document.getElementById('p-msg').textContent), null, { timeout: 3000 });
+      const r = await miss.evaluate(() => ({ rows: document.querySelectorAll('#p-list tbody tr').length,
+        list: document.getElementById('p-list').textContent, moreHidden: document.getElementById('p-more').classList.contains('hidden') }));
+      /* الطلب فشل — لا نكول «ماكو لاعبين» (ما نعرف) */
+      if (r.rows || /ماكو/.test(r.list) || !r.moreHidden) throw new Error('الدالة مو موجودة: ' + JSON.stringify(r));
+    } finally { await miss.close(); }
+  });
   await adminCtx.close();
 
   /* ============================ صفحة الفريق (staff/) ============================

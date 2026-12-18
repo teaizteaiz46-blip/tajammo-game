@@ -170,6 +170,21 @@
   .m-sample bdi{border:1px solid var(--line); border-radius:999px; padding:2px 10px; font-size:12.5px; color:var(--ivory); unicode-bidi:isolate;}
   .m-out{margin-top:10px; font-size:13.5px; line-height:1.8; color:var(--ivory);}
   .m-out:empty{display:none;}
+  /* تبويب «🏆 اللاعبين» */
+  .p-sum{display:flex; flex-wrap:wrap; gap:4px 20px; font-size:14px; line-height:1.9; color:var(--ivory);}
+  .p-sum b{color:var(--gold);}
+  .p-tools{display:grid; gap:10px; margin-top:12px;}
+  .p-tbl{min-width:960px;}
+  .p-tbl th, .p-tbl td{white-space:nowrap;}
+  .p-tbl .p-num{text-align:center; font-variant-numeric:tabular-nums;}
+  .p-tbl .p-on{color:var(--gold); font-weight:700;}
+  .p-tbl td.p-who{white-space:normal; min-width:150px; max-width:260px; word-break:break-word;}
+  .p-name{font-weight:700; color:var(--ivory); unicode-bidi:isolate;}
+  .p-mail{display:block; font-size:11px; color:var(--muted); direction:ltr; unicode-bidi:isolate; text-align:right; margin-top:2px;}
+  .p-rank{color:var(--gold); font-weight:700;}
+  .p-staff{border-color:var(--gold-dim); color:var(--gold); margin-inline-start:6px;}
+  .p-st{margin-inline-start:6px;}
+  .p-more{text-align:center; margin-top:12px;}
 </style>
 </head>
 <body>
@@ -211,6 +226,7 @@
       <button data-t="f" id="tab-btn-f">ملاحظات اللاعبين <span class="badge hidden" id="f-badge"></span></button>
       <button data-t="u" id="tab-btn-u" class="hidden">⬆️ إجبار التحديث</button>
       <button data-t="m" id="tab-btn-m" class="hidden">👤 الأسماء والبلاغات <span class="badge hidden" id="m-badge"></span></button>
+      <button data-t="p" id="tab-btn-p" class="hidden">🏆 اللاعبين</button>
     </div>
 
     <!-- ══════════ تبويب الأسماء والبلاغات (المشرف بس) ══════════
@@ -317,6 +333,45 @@
           <div class="m-out" id="m-check-out"></div>
           <div class="hint">نفس فحص التطبيق قبل ما ينحفظ الاسم — ما يحفظ شي ولا يغيّر شي.</div>
         </div>
+      </div>
+    </div>
+
+    <!-- ══════════ تبويب اللاعبين (المشرف بس) ══════════
+         كل حسابات تجمّع (tajammo_profiles) بأسمائهم وأرقامهم — قراءة بس، ماكو زر يغيّر شي.
+         الدالة tajammo_admin_players (players.sql) تفحص is_app_admin بقاعدة البيانات نفسها،
+         وترجّع ١٠٠ بالمرة. بيها أسماء وإيميلات حقيقية — للمشرف بس، وكلشي ينحط بـtextContent،
+         أبداً بـinnerHTML. -->
+    <div class="hidden" id="tab-p">
+      <div class="card">
+        <div class="m-card-title" style="margin-bottom:10px;">
+          <h2>🏆 اللاعبين <span class="tiny" id="p-count"></span></h2>
+          <button class="btn btn-ghost btn-sm" id="p-refresh">🔄 حدّث</button>
+        </div>
+        <div class="p-sum" id="p-sum">…</div>
+        <div class="p-tools">
+          <input type="text" id="p-q" maxlength="100" autocomplete="off" dir="auto" placeholder="🔍 دوّر بالاسم أو اسم الأصدقاء أو الإيميل">
+          <div class="seg" id="p-sort">
+            <button data-s="points" class="on">🏆 النقاط</button>
+            <button data-s="games">🎮 الألعاب</button>
+            <button data-s="duel_wins">🥇 فوز المبارزة</button>
+            <button data-s="duel_best">🔥 أعلى سكور مبارزة</button>
+            <button data-s="duel_games">⚔️ عدد المبارزات</button>
+            <button data-s="coins">🪙 الكوينز</button>
+            <button data-s="recent">🕒 آخر لعب</button>
+            <button data-s="new">🆕 الأحدث</button>
+          </div>
+        </div>
+        <div class="hint">
+          بس اللي سوّوا حساب وسجّلوا دخول — الضيوف ما ينحسبون.
+          <b>الألعاب والنقاط</b> = كل ألعابه (الفئات والمبارزة سوا). <b>المبارزة</b>: كم لعب، كم مرة طلع الأول، وأعلى سكور بجولة وحدة.
+          <b>اسم الأصدقاء</b> ويّا حالته (⏳ ينتظر، ✅ موافَق، ❌ مرفوض، ⛔ موقوف) — القرار عليه من تبويب «👤 الأسماء والبلاغات».
+          «🛡 فريق» = حساب من فريق تجمّع. حط الماوس على الاسم تطلع 🆔 الحساب.
+        </div>
+        <div class="msg" id="p-msg"></div>
+      </div>
+      <div class="card">
+        <div class="e-wrap" id="p-list"></div>
+        <div class="p-more"><button class="btn btn-ghost btn-sm hidden" id="p-more">⬇️ عرض المزيد</button></div>
       </div>
     </div>
 
@@ -746,6 +801,8 @@ async function enter(session){
   $('tab-btn-u').classList.toggle('hidden', role !== 'admin');
   // الأسماء والبلاغات بيها أسماء لاعبين وملاحظاتهم — للمشرف بس (والدوال نفسها ترفض غيره)
   $('tab-btn-m').classList.toggle('hidden', role !== 'admin');
+  // قائمة اللاعبين بيها أسماء وإيميلات حقيقية — للمشرف بس (والدالة نفسها ترفض غيره)
+  $('tab-btn-p').classList.toggle('hidden', role !== 'admin');
   await loadSections();
   await loadTopics();
   if(role === 'admin'){ loadFeedbackBadge(); loadEditors(); loadModSummary(); }
@@ -1210,11 +1267,13 @@ $('tabs').addEventListener('click', e=>{
   $('tab-x').classList.toggle('hidden', b.dataset.t !== 'x');
   $('tab-u').classList.toggle('hidden', b.dataset.t !== 'u' || role !== 'admin');
   $('tab-m').classList.toggle('hidden', b.dataset.t !== 'm' || role !== 'admin');
+  $('tab-p').classList.toggle('hidden', b.dataset.t !== 'p' || role !== 'admin');
   if(b.dataset.t === 's') fillSongTopics();
   if(b.dataset.t === 'e') fillEditTopics();
   if(b.dataset.t === 'f') loadFeedback();
   if(b.dataset.t === 'u' && role === 'admin') loadGate();
   if(b.dataset.t === 'm' && role === 'admin') loadMod();
+  if(b.dataset.t === 'p' && role === 'admin') loadPlayers();
 });
 
 /* ═════════ إجبار التحديث (المشرف بس) ═════════
@@ -2649,6 +2708,151 @@ $('x-ed-add').addEventListener('click', async ()=>{
   $('x-ed-email').value = ''; $('x-ed-note').value = '';
   loadEditors();
 });
+
+/* ═════════ اللاعبين (المشرف بس) ═════════
+   قراءة بس — tajammo_admin_players (مرتبين بالسيرفر). أول مرة ١٠٠، و«عرض المزيد» يعيد الطلب
+   **من الأول** بعدد أكبر (٢٠٠، ٣٠٠… لحد ١٠٠٠ = سقف الدالة): لقطة وحدة متناسقة، فإذا لاعب لعب
+   وطلع لفوق بين الضغطتين ما يضيع ولا يتكرر، والترقيم يبقى صح. بعد الألف بس يصير بـp_offset
+   (ونشيل المكرر، ونوكف إذا الصفحة رجعت ناقصة أو ما زادت شي). كل طلب برقم (pSeq): إذا تغيّر
+   الترتيب أو البحث والجواب القديم بعده بالطريق، يتجاهل. كل نص من اللاعبين (الاسم، اسم
+   الأصدقاء، الإيميل) بـmEl = textContent. */
+const P_PAGE = 100, P_MAX = 1000;
+const P_SORTS = ['points', 'games', 'duel_wins', 'duel_best', 'duel_games', 'coins', 'recent', 'new'];
+const P_NO_RPC = 'دالة «اللاعبين» بعدها مو موجودة بقاعدة البيانات — لازم ينطبق players.sql أول.';
+// الأعمدة الرقمية: [المفتاح بجواب السيرفر، العنوان] — المفتاح نفسه اسم الترتيب
+const P_COLS = [['games', '🎮 ألعاب'], ['points', '🏆 نقاط'], ['duel_games', '⚔️ مبارزات'],
+                ['duel_wins', '🥇 فوز'], ['duel_best', '🔥 أعلى سكور'], ['coins', '🪙 كوينز']];
+let pSort = 'points', pQuery = '', pRows = [], pTotal = 0, pSeq = 0, pBusy = false, pTimer = null;
+let pEnd = false, pErr = false;   // pEnd: ماكو بعد شي نجيبه — pErr: آخر طلب للصفحة الأولى فشل
+
+function pErrText(error){
+  if(gateNoRpc(error)) return P_NO_RPC;
+  if(modIs(error, 'NOT_ADMIN')) return 'هذا الحساب مو مشرف — قاعدة البيانات رفضت قائمة اللاعبين (NOT_ADMIN).';
+  if(modIs(error, 'BAD_INPUT')) return 'البحث أطول من ١٠٠ حرف، أو الطلب غلط — حدّث الصفحة وجرّب.';
+  return (error && error.message) || 'خطأ غير معروف';
+}
+function pAgo(ts){
+  const t = ts ? Date.parse(ts) : NaN;
+  if(isNaN(t)) return '—';
+  const m = Math.max(0, Math.floor((Date.now() - t) / 60000));
+  if(m < 1) return 'هسه';
+  if(m < 60) return 'قبل ' + arNum(m) + ' دقيقة';
+  const h = Math.floor(m / 60);
+  return h < 24 ? 'قبل ' + arNum(h) + ' ساعة' : 'قبل ' + arNum(Math.floor(h / 24)) + ' يوم';
+}
+function pDay(ts){
+  const t = ts ? new Date(ts) : null;
+  return t && !isNaN(t) ? t.toLocaleDateString('ar-IQ', { dateStyle: 'medium' }) : '—';
+}
+const pInt = v => arNum(Math.max(0, Math.trunc(+v || 0)));
+
+async function loadPlayers(more){
+  if(role !== 'admin') return;
+  const seq = ++pSeq;
+  const want = more ? pRows.length + P_PAGE : P_PAGE;
+  const snap = want <= P_MAX;      // لقطة من الأول — إلا بعد الألف
+  const lim = snap ? want : P_PAGE, off = snap ? 0 : pRows.length;
+  pBusy = true;
+  $('p-more').disabled = true;
+  if(!more){ mPut($('p-list'), mEl('div', { class: 'spin' }, '…')); }
+  const { data, error } = await sb.rpc('tajammo_admin_players',
+    { p_sort: pSort, p_search: pQuery || null, p_limit: lim, p_offset: off });
+  if(seq !== pSeq) return;          // انطلب غيره بعده — هذا قديم
+  pBusy = false;
+  if(error){
+    // «عرض المزيد» فشل: اللي بالقائمة يبقى. الصفحة الأولى فشلت: لا نكول «ماكو لاعبين» — ما نعرف
+    if(!more){ pRows = []; pTotal = 0; pEnd = true; pErr = true; mPut($('p-sum'), '—'); }
+    renderPlayers();
+    return say($('p-msg'), pErrText(error), 'err');
+  }
+  say($('p-msg'), '', '');
+  pErr = false;
+  const items = (data && Array.isArray(data.items) ? data.items : [])
+    .filter(r => r && typeof r === 'object' && typeof r.user_id === 'string');
+  let added = items.length;
+  if(more && !snap){
+    // بعد الألف (offset): إذا الترتيب تزحلق بين الصفحتين لا نكرر نفس اللاعب
+    const seen = new Set(pRows.map(r => r.user_id));
+    const fresh = items.filter(r => !seen.has(r.user_id));
+    added = fresh.length;
+    pRows = pRows.concat(fresh);
+  } else pRows = items;
+  pTotal = data && Number.isFinite(+data.total) ? +data.total : pRows.length;
+  // الصفحة رجعت ناقصة = وصلنا الآخر؛ وبالـoffset إذا ما زادت شي لا نخلي الزر يدور بمكانه
+  pEnd = items.length < lim || (more && !snap && !added);
+  renderPlayersSummary(data && data.summary);
+  renderPlayers();
+}
+
+function renderPlayersSummary(s){
+  if(!s || typeof s !== 'object') return;
+  // كل رقم بعنصر وحده بمسافة بيناتهم — بلا «·» لأن النقطة جنب الأرقام العربية تنقرا صفر (٠)
+  const n = (label, v) => mEl('span', null, label, mEl('b', null, pInt(v)));
+  mPut($('p-sum'),
+    n('👥 الحسابات: ', s.total),
+    n('🎮 لعبوا: ', s.played),
+    n('⚔️ لعبوا مبارزة: ', s.duel_players),
+    n('🔥 لعبوا بآخر ٧ أيام: ', s.active_7d),
+    n('🆕 جدد بآخر ٧ أيام: ', s.new_7d));
+}
+
+function renderPlayers(){
+  const box = $('p-list'), more = $('p-more');
+  $('p-count').textContent = pTotal ? '(' + arNum(pTotal) + (pQuery ? ' نتيجة' : '') + ')' : '';
+  more.classList.toggle('hidden', pEnd || pRows.length >= pTotal);
+  more.disabled = pBusy;
+  more.textContent = '⬇️ عرض المزيد (' + arNum(pRows.length) + ' من ' + arNum(pTotal) + ')';
+  if(!pRows.length){
+    mPut(box, pErr ? null : mEl('div', { class: 'tiny', style: 'padding:10px;' }, pQuery ? 'ماكو لاعب بهذا البحث' : 'ماكو لاعبين'));
+    return;
+  }
+  const th = (label, key, num) =>
+    mEl('th', { class: [num ? 'p-num' : '', key && key === pSort ? 'p-on' : ''].filter(Boolean).join(' ') || null }, label);
+  mPut(box, mEl('table', { class: 'p-tbl' },
+    mEl('thead', null, mEl('tr', null,
+      th('#', null, true), th('الاسم'), th('اسم الأصدقاء'),
+      P_COLS.map(([k, label]) => th(label, k, true)),
+      th('🕒 آخر لعب', 'recent'), th('🆕 انضم', 'new'))),
+    mEl('tbody', null, pRows.map(pRow))));
+}
+
+function pRow(r){
+  const name = mStr(r.name), fr = typeof r.friend_name === 'string' ? r.friend_name : '';
+  const st = typeof r.name_status === 'string' && MOD_NAME_ST[r.name_status] ? r.name_status : null;
+  const on = k => k === pSort ? 'p-on' : null;
+  return mEl('tr', null,
+    mEl('td', { class: 'p-num p-rank' }, pInt(r.rank)),
+    mEl('td', { class: 'p-who', title: '🆔 ' + mStr(r.user_id) },
+      mEl('bdi', { class: 'p-name', dir: 'auto' }, name || '—'),
+      r.staff ? mEl('span', { class: 'tag p-staff', title: 'حساب من فريق تجمّع: ' + mStr(r.staff) }, '🛡 فريق') : null,
+      r.email ? mEl('span', { class: 'p-mail' }, mStr(r.email)) : null),
+    mEl('td', { class: 'p-who' },
+      fr ? mEl('bdi', { dir: 'auto' }, fr) : mEl('span', { class: 'tiny' }, '—'),
+      st ? mEl('span', { class: 'tag p-st', title: MOD_NAME_ST[st] }, MOD_NAME_ST[st].split(' ').slice(0, 2).join(' ')) : null),
+    P_COLS.map(([k]) => mEl('td', { class: 'p-num' + (k === pSort ? ' p-on' : '') }, pInt(r[k]))),
+    mEl('td', { class: on('recent'), title: r.last_played_at ? modWhen(r.last_played_at) : null }, pAgo(r.last_played_at)),
+    mEl('td', { class: on('new'), title: r.created_at ? modWhen(r.created_at) : null }, pDay(r.created_at)));
+}
+
+$('p-sort').addEventListener('click', e => {
+  const b = e.target.closest('button[data-s]');
+  if(!b || !P_SORTS.includes(b.dataset.s)) return;
+  $('p-sort').querySelectorAll('button').forEach(x => x.classList.toggle('on', x === b));
+  pSort = b.dataset.s;
+  loadPlayers();
+});
+// البحث يستنى ٣٠٠ ملي ثانية بعد آخر حرف — مو طلب لكل حرف
+$('p-q').addEventListener('input', () => {
+  clearTimeout(pTimer);
+  pTimer = setTimeout(() => {
+    const q = $('p-q').value.trim().slice(0, 100);
+    if(q === pQuery) return;
+    pQuery = q;
+    loadPlayers();
+  }, 300);
+});
+$('p-refresh').addEventListener('click', () => loadPlayers());
+$('p-more').addEventListener('click', () => { if(!pBusy) loadPlayers(true); });
 
 boot();
 </script>
