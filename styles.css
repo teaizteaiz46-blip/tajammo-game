@@ -995,6 +995,14 @@
   .duel-fr-note{font-size:12px; color:var(--muted);}
   .duel-fr-note.ok{color:var(--sage); font-weight:700;}
   .duel-fr-note.lead{flex-basis:100%;}
+  /* «اسم الأصدقاء» بنهاية المبارزة (من السيرفر): معزول الاتجاه، ورقمه جنبه دايماً */
+  bdi.duel-name{unicode-bidi:isolate; font-weight:700; color:var(--ivory); overflow-wrap:anywhere;}
+  .duel-slot-chip{display:inline-block; margin-inline-start:2px; padding:0 6px; border-radius:999px;
+    border:1px solid var(--line); background:var(--bg-2); color:var(--muted); font-size:11px; line-height:1.6; vertical-align:middle;}
+  /* «🚩 بلّغ» / «🚫 احظر» جنب كل لاعب مسجّل */
+  .duel-mod{display:flex; flex-wrap:wrap; align-items:center; gap:6px; margin-top:5px;}
+  .duel-mod .btn{padding:4px 10px; font-size:11.5px; border-radius:8px;}
+  .duel-mod .duel-blocked{color:var(--rose);}
 
   /* زر «أصدقائي» بالرئيسية + شارة الطلبات */
   .hub-friends{
@@ -1030,6 +1038,11 @@
   .fr-name-btn{padding:4px 10px; font-size:12px; border-radius:8px;}
   .fr-locked{color:var(--rose);}
   .fr-name-rules{font-size:12px; color:var(--muted); margin-top:-4px;}
+  /* حالة مراجعة «اسم الأصدقاء» للغرباء (me.review) */
+  .fr-review{display:flex; flex-wrap:wrap; align-items:center; gap:6px 8px; margin:-2px 0 8px;
+    font-size:12.5px; line-height:1.7; color:var(--muted);}
+  .fr-review.approved{color:var(--sage);}
+  .fr-review.rejected{color:var(--rose);}
   /* ---------- متفاهمين؟ 🤝 (أونلاين بكود — js/game-match.js) ---------- */
   .match-home-btns{display:grid; grid-template-columns:1fr 1fr; gap:10px;}
   .match-home-btns .btn{width:100%; padding:14px 10px; font-size:15.5px;}

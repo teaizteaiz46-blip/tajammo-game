@@ -461,7 +461,7 @@ async function loadOrCreateProfile(authUser){
     const { data: inserted, error: insertErr } = await sb.from('tajammo_profiles').insert(fresh).select().single();
     if(insertErr){
       console.warn('تعذّر إنشاء الملف الشخصي', insertErr);
-      return { uid: authUser.id, name: fresh.name, photo: '', gamesPlayed: 0, totalPoints: 0, coins: 0, termsAcceptedAt: null };
+      return { uid: authUser.id, name: fresh.name, photo: '', gamesPlayed: 0, totalPoints: 0, coins: 0, termsAcceptedAt: null, termsVersion: null };
     }
     data = inserted;
   }
@@ -478,6 +478,9 @@ async function loadOrCreateProfile(authUser){
     title: data.equipped_title || null,
     fx: data.equipped_fx || null,
     termsAcceptedAt: data.terms_accepted_at || null,
+    /* نسخة الشروط اللي وافق عليها ('1.0' / '1.1'...) — «اسم الأصدقاء» يحتاج آخر
+       نسخة (needsTermsUpdate بـcustom-topics.js) */
+    termsVersion: typeof data.terms_accepted_version === 'string' ? data.terms_accepted_version : null,
     // المبارزة: تنحسب بالسيرفر بس (tajammo_record_duel)
     duelGames: data.duel_games || 0,
     duelWins: data.duel_wins || 0,

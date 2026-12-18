@@ -550,7 +550,10 @@ function renderShareCodeOverlay() {
  *   ٣) موافقة على الشروط قبل نشر أي محتوى
  */
 
-const TERMS_VERSION = '1.0';
+/* نسخة الشروط الحالية — تنكتب ويّا الموافقة (terms_accepted_version). 1.1: «اسم
+   الأصدقاء» يبين للي تدزله طلب وللاعبين بنهاية المبارزة بعد ما نراجعه، و«🚩/🚫»
+   بنهاية المبارزة. لازم تطابق النسخة المكتوبة بآخر terms.html */
+const TERMS_VERSION = '1.1';
 
 /* سعر نشر موضوع بالكوينات. لازم يطابق public.topic_publish_cost() بالقاعدة —
    هنا للعرض بس، الخصم الحقيقي يصير بالسيرفر. */
@@ -699,20 +702,50 @@ function renderReportOverlay(){
 
 /* ============================ الموافقة على الشروط ============================ */
 
+/* نشر فئة خاصة: يكفي وافق على أي نسخة من الشروط */
 function needsTermsAcceptance(){
   return !!(state.user && !state.user.termsAcceptedAt);
 }
 
-async function acceptTerms(){
+/* «اسم الأصدقاء» (اختيار أو تغيير): لازم وافق على آخر نسخة (TERMS_VERSION) — اللي
+   وافق على 1.0 بس، وافق على «اسمك يطلع لأصدقائك وللي تدزله طلب» وبس، فيرجع يوافق
+   على 1.1 (الاسم يبين بنهاية المبارزة بعد المراجعة) قبل ما يختار أو يغيّر اسمه */
+function needsTermsUpdate(){
+  if(!state.user) return false;
+  return !state.user.termsAcceptedAt || !termsVersionAtLeast(state.user.termsVersion, TERMS_VERSION);
+}
+
+/* نفس مقارنة السيرفر (tajammo_terms_public_ok): أرقام بنقاط، رقم رقم، والأقصر أصغر
+   إذا متساوين لحد نهايته ('1' < '1.0' < '1.1' < '1.1.0' < '2'). شكل غريب = لا */
+function termsVersionAtLeast(v, want){
+  const re = /^[0-9]{1,4}(\.[0-9]{1,4}){0,2}$/;
+  if(typeof v !== 'string' || !re.test(v) || !re.test(want)) return false;
+  const a = v.split('.').map(Number), b = want.split('.').map(Number);
+  for(let i = 0; i < Math.min(a.length, b.length); i++){
+    if(a[i] !== b[i]) return a[i] > b[i];
+  }
+  return a.length >= b.length;
+}
+
+/* نسخة الشروط اللي تنكتب من نافذة نشر الفئة: نافذتها ما تحچي عن الأسماء، فما نكتب 1.1
+   منها (السيرفر يحسب 1.1 موافقة إن «اسم الأصدقاء» يبين للغرباء بالمبارزة —
+   tajammo_terms_public_ok). كذا لمن يختار اسم بعدين، نافذة شروط الأسماء تطلعله مرة */
+const TERMS_TOPICS_VERSION = '1.0';
+
+async function acceptTerms(forFriends){
   if(!sb || !state.user) return false;
+  /* الفئة: 1.0، بس ما ننزّل اللي وافق قبل على 1.1 أو أحدث */
+  const ver = forFriends || termsVersionAtLeast(state.user.termsVersion, TERMS_VERSION)
+    ? TERMS_VERSION : TERMS_TOPICS_VERSION;
   try{
     const now = new Date().toISOString();
     const { error } = await sb.from('tajammo_profiles').update({
       terms_accepted_at: now,
-      terms_accepted_version: TERMS_VERSION
+      terms_accepted_version: ver
     }).eq('id', state.user.uid);
     if(error) throw error;
     state.user.termsAcceptedAt = now;
+    state.user.termsVersion = ver;
     return true;
   }catch(e){
     state.customError = translateCustomError(e);
@@ -725,12 +758,15 @@ async function acceptTerms(){
    يكتبه اللاعب ويشوفه غيره. بعد الموافقة كل وحدة تكمل شغلتها. */
 function renderTermsOverlay(){
   const forFriends = state.termsFor === 'friends';
+  /* «وافق على الشروط الجديدة» من سطر حالة الاسم بـ«👥 أصدقائي» (عنده اسم أصلاً، بس
+     وافق على 1.0) — نفس النافذة بعنوان يناسب */
+  const termsOnly = forFriends && typeof friends !== 'undefined' && !!friends && !!friends.termsOnly;
   const overlay = el(`<div class="overlay"></div>`);
   const modal = el(`<div class="q-modal" style="max-width:460px; text-align:right;">
-    <div class="section-title">${forFriends ? 'قبل ما تختار اسمك' : 'قبل ما تنشر فئتك'}</div>
+    <div class="section-title">${termsOnly ? 'الشروط الجديدة لاسمك' : forFriends ? 'قبل ما تختار اسمك' : 'قبل ما تنشر فئتك'}</div>
     <div class="section-sub" style="margin-bottom:14px;">
       ${forFriends
-        ? 'اسمك راح يطلع لأصدقائك وللي تدزله طلب صداقة. بالموافقة إنت توافق على:'
+        ? 'اسمك راح يطلع لأصدقائك، وبعد ما نراجعه للي تدزله طلب صداقة وللاعبين المسجّلين بنهاية المبارزة. بالموافقة إنت توافق على:'
         : 'فئتك راح تكون متاحة لأي شخص يوصله الكود. بالنشر إنت توافق على:'}
     </div>
     <div class="panel" style="text-align:right; margin-bottom:16px;">
@@ -740,7 +776,8 @@ function renderTermsOverlay(){
         • ما بيه رقم تلفون أو رابط أو حساب سوشيال<br>
         • ما تنتحل اسم شخص ثاني<br>
         • الاسم المخالف ينوقف، والحساب المتكرر ينحظر<br>
-        • أي لاعب يكدر يبلّغ عنك أو يحظرك` : `
+        • أي لاعب يكدر يبلّغ عنك أو يحظرك<br>
+        • نراجع الأسماء والبلاغات ونتصرف خلال ٢٤ ساعة — ماكو تسامح ويّا الاسم المسيء أو المستخدم المسيء` : `
         • ما تنشر محتوى مسيء، جنسي، عنيف، أو يحرّض على الكراهية<br>
         • ما تنشر معلومات شخصية عن أحد بلا إذنه<br>
         • ما تنشر إعلانات أو سبام<br>
@@ -754,7 +791,7 @@ function renderTermsOverlay(){
     </div>
     ${state.termsError ? `<div style="color:var(--rose); font-size:13px; margin-bottom:10px;">${escapeAttr(state.termsError)}</div>` : ''}
     <div class="btn-row" style="justify-content:center; margin-top:0;">
-      <button class="btn btn-gold" id="terms-ok">${state.termsBusy ? '...' : (forFriends ? 'أوافق وكمّل' : 'أوافق وانشر')}</button>
+      <button class="btn btn-gold" id="terms-ok">${state.termsBusy ? '...' : (termsOnly ? 'أوافق' : forFriends ? 'أوافق وكمّل' : 'أوافق وانشر')}</button>
       <button class="btn btn-ghost" id="terms-no">رجوع</button>
     </div>
   </div>`);
@@ -763,7 +800,7 @@ function renderTermsOverlay(){
   modal.querySelector('#terms-ok').addEventListener('click', async ()=>{
     const wasFor = state.termsFor;
     state.termsBusy = true; state.termsError = ''; render();
-    const ok = await acceptTerms();
+    const ok = await acceptTerms(wasFor === 'friends');
     state.termsBusy = false;
     /* انسدت وهي تنتظر (مثلاً المبارزة بدت جولة ثانية) — ما نكمل شي */
     if(!state.showTermsModal || state.termsFor !== wasFor){ render(); return; }

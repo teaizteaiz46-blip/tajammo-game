@@ -144,6 +144,32 @@
   .gate-check{display:flex; align-items:center; gap:8px; color:var(--ivory); font-size:14.5px; margin:0 0 12px; cursor:pointer;}
   .gate-check input{width:18px; height:18px; accent-color:var(--gold);}
   .gate-on{color:#ffb2b2; font-weight:700;}
+  /* تبويب الأسماء والبلاغات — الشارة ذهبية، وتحمرّ إذا أقدم شي فات عليه ١٢ ساعة */
+  .tabs{flex-wrap:wrap;}
+  #m-badge{background:rgba(212,175,95,.22); color:var(--gold);}
+  #m-badge.late{background:#c1443a; color:#fff;}
+  .m-toast{position:sticky; top:8px; z-index:3;}
+  .m-toast .msg{margin:0 0 12px; box-shadow:0 6px 18px rgba(0,0,0,.35);}
+  .m-head{font-size:14.5px; line-height:1.9; color:var(--ivory);}
+  .m-late{color:#ffb2b2; font-weight:700;}
+  .m-card-title{display:flex; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap;}
+  .m-card-title h2{margin:0;}
+  .m-name{font-size:18px; font-weight:700; color:var(--ivory); unicode-bidi:isolate;}
+  .m-len{font-size:11.5px; color:var(--muted); margin-inline-start:6px;}
+  .m-names{font-size:14px; line-height:1.8; color:var(--muted);}
+  .m-names bdi{color:var(--ivory); font-weight:700; unicode-bidi:isolate;}
+  .m-line{font-size:12.5px; color:var(--muted); margin-top:6px; line-height:1.7;}
+  .m-line bdi{color:var(--ivory); unicode-bidi:isolate;}
+  .m-id{font-size:10.5px; color:var(--muted); opacity:.8; direction:ltr; unicode-bidi:isolate; user-select:all; word-break:break-all;}
+  .m-item.m-flag{border-color:rgba(198,80,80,.55);}
+  .m-item.m-stale{border-style:dashed;}
+  .m-ok{color:var(--sage);}
+  .m-all{display:inline-flex; align-items:center; gap:6px; margin:0; color:var(--muted); font-size:12.5px; cursor:pointer;}
+  .m-all input{width:16px; height:16px; accent-color:var(--gold);}
+  .m-sample{display:flex; flex-wrap:wrap; gap:6px; margin-top:8px;}
+  .m-sample bdi{border:1px solid var(--line); border-radius:999px; padding:2px 10px; font-size:12.5px; color:var(--ivory); unicode-bidi:isolate;}
+  .m-out{margin-top:10px; font-size:13.5px; line-height:1.8; color:var(--ivory);}
+  .m-out:empty{display:none;}
 </style>
 </head>
 <body>
@@ -184,6 +210,114 @@
       <button data-t="x">📥 رفع ملف إكسل</button>
       <button data-t="f" id="tab-btn-f">ملاحظات اللاعبين <span class="badge hidden" id="f-badge"></span></button>
       <button data-t="u" id="tab-btn-u" class="hidden">⬆️ إجبار التحديث</button>
+      <button data-t="m" id="tab-btn-m" class="hidden">👤 الأسماء والبلاغات <span class="badge hidden" id="m-badge"></span></button>
+    </div>
+
+    <!-- ══════════ تبويب الأسماء والبلاغات (المشرف بس) ══════════
+         «اسم الأصدقاء» ما يبين للغرباء (بنهاية المبارزة وبطلبات الصداقة) إلا بعد ما المشرف
+         يوافق عليه من هنا، والبلاغات (من «👥 أصدقائي» ومن نهاية المبارزة) تنتابع هنا.
+         كلشي بدوال tajammo_admin_* (names.sql) — كل وحدة تفحص is_app_admin بقاعدة البيانات
+         نفسها، والجداول بلا policies. وعدنا بالمتاجر نتصرف خلال ٢٤ ساعة، فالشارة تحمرّ بعد ١٢.
+         الأسماء والملاحظات يكتبها لاعبين — تنحط بـtextContent بس، أبداً بـinnerHTML. -->
+    <div class="hidden" id="tab-m">
+      <div class="m-toast"><div class="msg" id="m-msg"></div></div>
+      <div class="card">
+        <div class="m-card-title" style="margin-bottom:10px;">
+          <h2>👤 الأسماء والبلاغات</h2>
+          <button class="btn btn-ghost btn-sm" id="m-refresh">🔄 حدّث</button>
+        </div>
+        <div class="m-head" id="m-head">…</div>
+        <div class="hint">
+          وعدنا بالمتاجر نتصرف <b>خلال ٢٤ ساعة</b> — الشارة تحمرّ إذا أقدم اسم أو بلاغ فات عليه ١٢ ساعة. الهدف كل يوم ترجع صفر.
+        </div>
+      </div>
+
+      <!-- (أ) الأسماء -->
+      <div class="card">
+        <div class="m-card-title" style="margin-bottom:12px;">
+          <h2>(أ) الأسماء <span class="tiny" id="m-n-count"></span></h2>
+        </div>
+        <div class="seg" id="m-n-filter">
+          <button data-f="pending" class="on">⏳ بانتظار</button>
+          <button data-f="approved">✅ موافَق</button>
+          <button data-f="rejected">❌ مرفوض</button>
+          <button data-f="locked">⛔ موقوف</button>
+          <button data-f="all">الكل</button>
+        </div>
+        <div class="hint">
+          <b>✅ وافق</b>: يبين للغرباء بنهاية المبارزة وبطلبات الصداقة (إذا صاحبه وافق على الشروط الجديدة).
+          <b>❌ ارفض</b>: يبقى لأصدقائه بس.
+          <b>⛔ أوقف</b>: يطلع «لاعب» للكل حتى لأصدقائه، وما يكدر يغيّره ولا يدز أو يقبل طلب صداقة.
+          كل زر يرسل الاسم اللي تشوفه بالضبط — إذا اللاعب غيّره بنفس اللحظة يطلعلك «حدّث القائمة».
+          المُخفاة من البلاغات (🙈) تطلع أول، بعدين الأقدم.
+        </div>
+      </div>
+      <div id="m-n-list"></div>
+
+      <!-- (ب) البلاغات -->
+      <div class="card">
+        <div class="m-card-title" style="margin-bottom:12px;">
+          <h2>(ب) البلاغات <span class="tiny" id="m-r-count"></span></h2>
+        </div>
+        <div class="seg" id="m-r-filter">
+          <button data-f="open" class="on">🚩 مفتوحة</button>
+          <button data-f="closed">المسدودة</button>
+          <button data-f="all">الكل</button>
+        </div>
+        <div class="hint">
+          المفتوحة: الأقدم أول. <b>المبلِّغ ما يطلع أبداً</b> — بس كم بلاغ سوّى بآخر ٣٠ يوم (حتى تعرف المبلِّغ المزعج).
+          «ارفض الاسم» و«أوقف الاسم» يرسلون «الاسم هسه» اللي تشوفه، ويسدّون هم باقي بلاغات «اسم مسيء» المفتوحة عليه.
+          <b>المخالف المتكرر:</b> أوقف اسمه أول؛ إذا رجع خالف احذف حسابه بيدك من Supabase ← Authentication ← Users بمعرّفه (🆔 تحت كل بلاغ).
+          ⚠️ الحساب مشترك ويّا تطبيقات المشروع الثانية — تأكد قبل لا تحذف، وسجّلها بسجل الامتثال (بلا اسم).
+        </div>
+      </div>
+      <div id="m-r-list"></div>
+
+      <div class="gate-grid">
+        <!-- (ج) كلمة ممنوعة -->
+        <div class="card">
+          <h2>(ج) كلمة ممنوعة</h2>
+          <div class="row"><div>
+            <label for="m-term">الكلمة</label>
+            <input type="text" id="m-term" maxlength="40" autocomplete="off" dir="auto" placeholder="كلمة وحدة">
+          </div></div>
+          <label class="gate-check"><input type="checkbox" id="m-term-whole" checked> كلمة كاملة بس</label>
+          <label class="gate-check"><input type="checkbox" id="m-term-exact"> بالضبط (بلا شيل سوابق ولواحق)</label>
+          <div class="btn-row" style="margin-top:4px; gap:8px;">
+            <button class="btn btn-ghost btn-sm" id="m-term-prev">🔍 معاينة</button>
+            <button class="btn btn-gold btn-sm" id="m-term-add" disabled>➕ أضف</button>
+          </div>
+          <div class="msg" id="m-term-msg"></div>
+          <div class="m-out" id="m-term-out"></div>
+          <div class="hint">
+            المعاينة ما تحفظ شي — تكلك شلون تنكتب الكلمة وكم اسم ظاهر هسه راح يختفي (تقريبي). «أضف» يشتغل بس بعد المعاينة.
+            <b>لا تضيف أسماء عادية (علي، محمد) — تخفي ناس كثار.</b>
+            بلا «كلمة كاملة» تنمنع حتى إذا جزء من كلمة ثانية. «بالضبط» = كلمة كاملة دائماً.
+          </div>
+          <div style="margin-top:16px; padding-top:14px; border-top:1px solid var(--line);">
+            <div class="row"><div>
+              <label for="m-unterm">شيل كلمة أضفتها من هنا</label>
+              <input type="text" id="m-unterm" maxlength="40" autocomplete="off" dir="auto">
+            </div></div>
+            <button class="btn btn-ghost btn-sm" id="m-unterm-go">✕ شيل</button>
+            <div class="msg" id="m-unterm-msg"></div>
+            <div class="hint">بس الكلمات اللي انضافت من هاللوحة. كلمات القائمة الأصلية تنشال بـSQL بس.</div>
+          </div>
+        </div>
+
+        <!-- (د) جرّب اسم -->
+        <div class="card">
+          <h2>(د) جرّب اسم</h2>
+          <div class="row"><div>
+            <label for="m-check">الاسم</label>
+            <input type="text" id="m-check" maxlength="100" autocomplete="off" dir="auto" placeholder="مثلاً: أبو علي">
+          </div></div>
+          <button class="btn btn-ghost btn-sm" id="m-check-go">جرّب</button>
+          <div class="msg" id="m-check-msg"></div>
+          <div class="m-out" id="m-check-out"></div>
+          <div class="hint">نفس فحص التطبيق قبل ما ينحفظ الاسم — ما يحفظ شي ولا يغيّر شي.</div>
+        </div>
+      </div>
     </div>
 
     <!-- ══════════ تبويب إجبار التحديث (المشرف بس) ══════════
@@ -610,9 +744,11 @@ async function enter(session){
   $('x-editors-card').classList.toggle('hidden', role !== 'admin');
   // إجبار التحديث يحبس لاعبين — للمشرف بس (والدالة نفسها ترفض غيره)
   $('tab-btn-u').classList.toggle('hidden', role !== 'admin');
+  // الأسماء والبلاغات بيها أسماء لاعبين وملاحظاتهم — للمشرف بس (والدوال نفسها ترفض غيره)
+  $('tab-btn-m').classList.toggle('hidden', role !== 'admin');
   await loadSections();
   await loadTopics();
-  if(role === 'admin'){ loadFeedbackBadge(); loadEditors(); }
+  if(role === 'admin'){ loadFeedbackBadge(); loadEditors(); loadModSummary(); }
 }
 
 $('logout').addEventListener('click', async ()=>{
@@ -1073,10 +1209,12 @@ $('tabs').addEventListener('click', e=>{
   $('tab-f').classList.toggle('hidden', b.dataset.t !== 'f');
   $('tab-x').classList.toggle('hidden', b.dataset.t !== 'x');
   $('tab-u').classList.toggle('hidden', b.dataset.t !== 'u' || role !== 'admin');
+  $('tab-m').classList.toggle('hidden', b.dataset.t !== 'm' || role !== 'admin');
   if(b.dataset.t === 's') fillSongTopics();
   if(b.dataset.t === 'e') fillEditTopics();
   if(b.dataset.t === 'f') loadFeedback();
   if(b.dataset.t === 'u' && role === 'admin') loadGate();
+  if(b.dataset.t === 'm' && role === 'admin') loadMod();
 });
 
 /* ═════════ إجبار التحديث (المشرف بس) ═════════
@@ -1173,6 +1311,490 @@ async function saveGate(p){
     : '✓ انحفظ — الإجبار مطفّي على ' + plat.name, 'ok');
 }
 Object.keys(GATE_PLATS).forEach(p => $('u-save-' + p).addEventListener('click', ()=> saveGate(p)));
+
+/* ═════════ الأسماء والبلاغات (المشرف بس) ═════════
+   كلشي بدوال names.sql (tajammo_admin_*) — كل وحدة تفحص is_app_admin وإلا NOT_ADMIN:
+   - الأسماء: tajammo_admin_names(p_filter, p_limit). وافق/ارفض/أوقف بـ
+     tajammo_admin_name_decide(p_user, p_name, p_approve, p_lock) — p_name = نفس النص اللي
+     رجّعه السيرفر وانعرض (مو من الصفحة)؛ إذا اللاعب غيّره بالنص ← STALE ونكوله «حدّث».
+     فك الإيقاف بـtajammo_admin_name_lock(p_user, p_locked=false) — يرجّعه «بانتظار».
+   - البلاغات: tajammo_admin_reports(p_status, p_limit) ← tajammo_admin_report_close(p_report,
+     p_action, p_all_for_user, p_name). «ارفض/أوقف الاسم» لازم p_name = name_now اللي انعرض.
+   - كلمة ممنوعة: tajammo_admin_ban_term بـp_apply=false (معاينة) أول، وبعدين نفس القيم بـtrue.
+   الأسماء والملاحظات يكتبها لاعبين: كلشي هنا ينبني بـmEl (textContent)، ولا حرف منها يمر
+   بـinnerHTML. والمبلِّغ ما يطلع أبداً — السيرفر أصلاً ما يرجّع معرّفه. */
+const MOD_LATE_H = 12;        // الشارة تحمرّ — الوعد ٢٤ ساعة، فنص الوقت احتياط
+const MOD_LIMIT = 200;        // أقصى شي ترجّعه دوال القوائم
+const MOD_NO_RPC = 'دوال الإشراف بعدها مو موجودة بقاعدة البيانات — لازم ينطبق names.sql أول. لحد ذاك ماكو مراجعة ولا أسماء تبين للغرباء.';
+const MOD_ERR = {
+  NOT_ADMIN: 'هذا الحساب مو مشرف — قاعدة البيانات رفضت دوال الإشراف (NOT_ADMIN).',
+  STALE: 'اللاعب غيّر اسمه — حدّث القائمة (🔄) وقرر على الاسم الجديد. ما انحفظ شي.',
+  NAME_FILTERED: 'الفلتر يرفضه هسه — ما ينفع توافق عليه.',
+  NAME_LOCKED: 'الاسم موقوف — فك الإيقاف أول (من «⛔ موقوف»).',
+  BAD_TERM: 'الكلمة لازم وحدة، من ٢ لـ٢٠ حرف، حروف وأرقام بس (بلا مسافات ولا رموز).',
+  PROTECTED: 'هاي الكلمة من القائمة الأصلية — ما تنشال من اللوحة (بـSQL بس).',
+  NOT_FOUND: 'ما موجود — يمكن اللاعب شال اسمه أو انحذف حسابه. حدّث القائمة.',
+  BAD_INPUT: 'طلب غلط — حدّث الصفحة وجرّب مرة ثانية.'
+};
+const MOD_NAME_ST = { pending: '⏳ بانتظار', approved: '✅ موافَق', rejected: '❌ مرفوض — لأصدقائه بس', locked: '⛔ موقوف' };
+const MOD_PROBLEM = { NAME_OFFENSIVE: 'بيه كلمة ممنوعة', NAME_CONTACT: 'بيه رقم أو رابط أو حساب سوشيال',
+  NAME_CHARS: 'بيه رموز مو مسموحة', NAME_LENGTH: 'طوله مو من ٢ لـ٢٠' };
+const MOD_REASON = { name: 'اسم مسيء', abuse: 'إساءة', other: 'غير ذلك' };
+const MOD_SOURCE = { duel: '⚔️ مبارزة', friends: '👥 أصدقاء' };
+const MOD_ACTION = { dismissed: 'تجاهل', name_rejected: 'انرفض الاسم', name_locked: 'انوقف الاسم', warned: 'تنبيه', other: 'غيرها' };
+const MOD_DONE = { approve: '✓ انوافق على', reject: '✓ انرفض', lock: '✓ انوقف', unlock: '✓ انفك الإيقاف عن' };
+const MOD_AFTER = { approve: ' — يبين للغرباء بنهاية المبارزة وبطلبات الصداقة', reject: ' — يبقى لأصدقائه بس',
+  lock: ' — يطلع «لاعب» للكل وما يكدر يغيّره', unlock: ' — رجع «بانتظار»، ما يبين للغرباء لحد ما توافق' };
+let modNames = [], modReports = [], modNErr = '', modRErr = '';
+let modNameFilter = 'pending', modRepFilter = 'open';
+let modBusy = false, modNSeq = 0, modRSeq = 0, modSSeq = 0;
+let modTermPrev = null;       // آخر معاينة نجحت (نفس القيم الخام) — «أضف» يرسلها هي بالضبط
+
+/* عنصر بنص سادة: أي نص (حتى لو بيه <img onerror>) يطلع حرفياً. الصفات بـsetAttribute
+   (مو HTML)، وnull/false = ماكو صفة */
+function mEl(tag, attrs, ...kids){
+  const e = document.createElement(tag);
+  if(attrs) Object.keys(attrs).forEach(k => {
+    const v = attrs[k];
+    if(v == null || v === false) return;
+    if(k === 'class') e.className = v;
+    else e.setAttribute(k, v === true ? '' : String(v));
+  });
+  kids.flat().forEach(k => {
+    if(k == null || k === false || k === '') return;
+    e.appendChild(k instanceof Node ? k : document.createTextNode(String(k)));
+  });
+  return e;
+}
+/* يبدّل محتوى العنصر — replaceChildren(null) يكتب «null» حرفياً، فنشيل الفاضي أول */
+function mPut(el, ...kids){
+  el.replaceChildren(...kids.flat().filter(k => k != null && k !== false && k !== ''));
+}
+const mStr = v => typeof v === 'string' ? v : (v == null ? '' : String(v));
+const mSame = (a, b) => a.term === b.term && a.whole === b.whole && a.exact === b.exact;
+function modHours(ts){
+  const t = ts ? Date.parse(ts) : NaN;
+  return isNaN(t) ? null : Math.max(0, Math.floor((Date.now() - t) / 3600000));
+}
+function modAge(ts){
+  const h = modHours(ts);
+  return h == null ? '—' : h < 1 ? 'أقل من ساعة' : arNum(h) + ' ساعة';
+}
+function modWhen(ts){
+  const t = ts ? new Date(ts) : null;
+  return t && !isNaN(t) ? t.toLocaleString('ar-IQ', { dateStyle: 'medium', timeStyle: 'short' }) : '—';
+}
+const modIs = (error, code) => new RegExp('\\b' + code + '\\b').test((error && error.message) || '');
+function modErrText(error){
+  if(gateNoRpc(error)) return MOD_NO_RPC;
+  const k = Object.keys(MOD_ERR).find(k => modIs(error, k));
+  return k ? MOD_ERR[k] : ((error && error.message) || 'خطأ غير معروف');
+}
+
+/* ─── الشارة ورأس التبويب ─── */
+async function loadModSummary(showErr){
+  if(role !== 'admin') return false;
+  const seq = ++modSSeq;
+  const { data, error } = await sb.rpc('tajammo_admin_mod_summary');
+  if(seq !== modSSeq) return !error;
+  if(error){
+    renderModHead(null);
+    if(showErr) say($('m-msg'), modErrText(error), 'err');
+    return false;
+  }
+  renderModHead(data && typeof data === 'object' ? data : {});
+  return true;
+}
+
+function renderModHead(s){
+  const head = $('m-head'), badge = $('m-badge');
+  if(!s){
+    head.textContent = '—';
+    badge.classList.add('hidden'); badge.classList.remove('late');
+    return;
+  }
+  const pn = +s.pending_names || 0, pc = +s.pending_consented || 0;
+  const op = +s.open_reports || 0, fl = +s.flagged_names || 0;
+  const hn = pn ? modHours(s.oldest_pending_at) : null, hr = op ? modHours(s.oldest_open_report_at) : null;
+  const lateN = hn != null && hn >= MOD_LATE_H, lateR = hr != null && hr >= MOD_LATE_H, late = lateN || lateR;
+  const total = pn + op;
+  badge.textContent = arNum(total);
+  badge.classList.toggle('hidden', !total);
+  badge.classList.toggle('late', late);
+  const oldest = [pn ? s.oldest_pending_at : null, op ? s.oldest_open_report_at : null]
+    .filter(Boolean).sort((a, b) => Date.parse(a) - Date.parse(b))[0];
+  badge.title = !total ? ''
+    : '⏳ ' + arNum(pn) + ' اسم ينتظر · 🚩 ' + arNum(op) + ' بلاغ مفتوح · أقدمها من ' + modAge(oldest)
+      + (late ? ' — فات ١٢ ساعة، وعدنا نتصرف خلال ٢٤ ساعة' : '');
+  if(!total && !fl){
+    mPut(head, mEl('span', { class: 'm-ok' }, '✓ ماكو شي ينتظر — الشارة صفر 🎉'));
+    return;
+  }
+  mPut(head, 
+    mEl('span', { class: lateN ? 'm-late' : null },
+      '⏳ ' + arNum(pn) + ' اسم ينتظر' + (pn ? ' (أقدمها من ' + modAge(s.oldest_pending_at) + ')' : '')),
+    ' · ',
+    mEl('span', { class: lateR ? 'm-late' : null },
+      '🚩 ' + arNum(op) + ' بلاغ مفتوح' + (op ? ' (أقدمها من ' + modAge(s.oldest_open_report_at) + ')' : '')),
+    pn ? mEl('div', { class: 'tiny' }, arNum(pc) + ' منها أصحابها وافقوا على الشروط الجديدة (يبينون أول ما توافق). '
+         + 'الباقين موافقتك تنحفظ، بس ما يبينون للغرباء لحد ما يوافقون من التطبيق.') : null,
+    fl ? mEl('div', { class: 'm-late' }, '🙈 ' + arNum(fl) + ' اسم انخفى من البلاغات — قرر عليه أول.') : null,
+    late ? mEl('div', { class: 'm-late' }, '⚠️ فات ١٢ ساعة على أقدم واحد — وعدنا بالمتاجر نتصرف خلال ٢٤ ساعة.') : null
+  );
+}
+
+async function loadMod(){
+  if(role !== 'admin') return;
+  say($('m-msg'), '', '');
+  modTermReset();
+  if(!await loadModSummary(true)){
+    // NOT_ADMIN أو الدوال مو موجودة: الرسالة فوق تكفي، والقوائم تنمسح
+    modNames = []; modReports = []; modNErr = modRErr = '';
+    mPut($('m-n-list')); mPut($('m-r-list'));
+    $('m-n-count').textContent = ''; $('m-r-count').textContent = '';
+    return;
+  }
+  await Promise.all([loadModNames(true), loadModReports(true)]);
+}
+async function modReloadAll(){
+  await Promise.all([loadModSummary(), loadModNames(), loadModReports()]);
+}
+$('m-refresh').addEventListener('click', ()=> loadMod());
+
+/* busy: كل أزرار القرارات تنقفل لحد ما يرجع الجواب (ضغطتين = قرارين). الفك يعيد الرسم
+   من البيانات — حتى الصف الـSTALE وزر «وافق» على اسم الفلتر يرفضه يبقون مقفولين */
+function modSetBusy(v){
+  modBusy = v;
+  if(v) $('tab-m').querySelectorAll('#m-n-list [data-act], #m-r-list [data-act], #m-r-list [data-all]')
+          .forEach(b => { b.disabled = true; });
+  else { renderModNames(); renderModReports(); }
+}
+
+/* ─── (أ) الأسماء ─── */
+async function loadModNames(spin){
+  if(role !== 'admin') return;
+  const seq = ++modNSeq;
+  if(spin) mPut($('m-n-list'), mEl('div', { class: 'spin' }, '…'));
+  const { data, error } = await sb.rpc('tajammo_admin_names', { p_filter: modNameFilter, p_limit: MOD_LIMIT });
+  if(seq !== modNSeq) return;
+  modNErr = error ? modErrText(error) : '';
+  modNames = error ? [] : (data && Array.isArray(data.items) ? data.items : [])
+    .filter(r => r && typeof r === 'object' && r.user_id && typeof r.name === 'string');
+  renderModNames();
+}
+
+function renderModNames(){
+  const box = $('m-n-list');
+  if(modNErr){ $('m-n-count').textContent = ''; mPut(box, mEl('div', { class: 'msg err' }, modNErr)); return; }
+  $('m-n-count').textContent = '(' + arNum(modNames.length) + (modNames.length >= MOD_LIMIT ? ' — أول ' + arNum(MOD_LIMIT) + ' بس' : '') + ')';
+  if(!modNames.length){
+    mPut(box, mEl('div', { class: 'card tiny' }, modNameFilter === 'pending' ? 'ماكو أسماء تنتظر 🎉' : 'ماكو أسماء هنا'));
+    return;
+  }
+  mPut(box, ...modNames.map(modNameItem));
+}
+
+function modNameItem(r, i){
+  const name = r.name, st = MOD_NAME_ST[r.status] ? r.status : 'pending';
+  const dis = modBusy || !!r.stale;
+  const hn = st === 'pending' ? modHours(r.submitted_at) : null;
+  const approved = mStr(r.approved_name);
+  const btn = (act, cls, label, title, off) =>
+    mEl('button', { class: 'btn btn-sm ' + cls, 'data-act': act, disabled: (dis || off) ? true : null, title }, label);
+  const btns = st === 'locked'
+    ? [btn('unlock', 'btn-ghost', '🔓 فك الإيقاف', 'يرجع «بانتظار» — ما يبين للغرباء لحد ما توافق من جديد')]
+    : [ st !== 'approved' ? btn('approve', 'btn-gold', '✅ وافق', r.problem ? 'الفلتر يرفضه هسه — ما ينفع توافق' : 'يبين للغرباء بنهاية المبارزة وبطلبات الصداقة', !!r.problem) : null,
+        st !== 'rejected' ? btn('reject', 'btn-ghost', '❌ ارفض', 'يبقى لأصدقائه بس') : null,
+        btn('lock', 'btn-ghost', '⛔ أوقف', 'يطلع «لاعب» للكل حتى لأصدقائه، وما يتغيّر') ];
+  return mEl('div', { class: 'fb-item m-item' + (r.flagged_at ? ' m-flag' : '') + (r.stale ? ' m-stale' : ''), 'data-i': i },
+    mEl('div', null,
+      mEl('bdi', { class: 'm-name', dir: 'auto' }, name),
+      mEl('span', { class: 'm-len' }, '(' + arNum([...name].length) + ' حرف)')),
+    mEl('div', { class: 'fb-head', style: 'margin:8px 0 0;' },
+      mEl('span', { class: 'tag' }, MOD_NAME_ST[st]),
+      /* visible من السيرفر = الموافَق عليه هو نفسه الاسم هسه وما موقوف بس. الغريب بالمبارزة
+         يحتاج هم: يعبر الفلتر هسه (problem فاضي) + وافق على الشروط 1.1 (consent) */
+      r.visible && !r.problem
+        ? (r.consent === false
+            ? mEl('span', { class: 'tag', title: 'اللي يدزلهم طلب صداقة يشوفون اسمه — بالمبارزة يبين للغرباء بس بعد ما يوافق على الشروط الجديدة' }, '👁 يبين بطلباته بس (مو للغرباء بالمبارزة)')
+            : mEl('span', { class: 'tag m-ok' }, '👁 يبين للغرباء هسه'))
+        : null,
+      r.flagged_at ? mEl('span', { class: 'fb-reason' }, '🙈 انخفى من البلاغات (من ' + modAge(r.flagged_at) + ')') : null,
+      r.problem ? mEl('span', { class: 'fb-reason' }, '⚠️ ' + (MOD_PROBLEM[r.problem] || mStr(r.problem))) : null,
+      r.consent === false ? mEl('span', { class: 'tag', title: 'موافقتك تنحفظ، بس ما يبين للغرباء لحد ما يوافق من التطبيق' }, '📜 ما وافق على الشروط الجديدة') : null,
+      +r.reports_total
+        ? mEl('span', { class: +r.reports_open ? 'm-late' : null }, '🚩 ' + arNum(+r.reports_open || 0) + ' بلاغ مفتوح (' + arNum(+r.reports_total) + ' كلي)')
+        : mEl('span', null, 'ماكو بلاغات عليه'),
+      st === 'pending'
+        ? mEl('span', { class: hn != null && hn >= MOD_LATE_H ? 'm-late' : null }, '⏱ ينتظر من ' + modAge(r.submitted_at))
+        : mEl('span', null, 'آخر قرار: ' + modWhen(r.decided_at || r.submitted_at)),
+      mEl('span', null, '⚔️ لعب ' + arNum(+r.duel_games || 0) + ' مبارزة')),
+    approved && approved !== name
+      ? mEl('div', { class: 'm-line' }, 'آخر اسم انوافق عليه: «', mEl('bdi', { dir: 'auto' }, approved), '» — إذا رجعله يبين بلا مراجعة')
+      : null,
+    r.stale ? mEl('div', { class: 'm-line m-late' }, '⚠️ اللاعب غيّر اسمه — حدّث القائمة (🔄)') : null,
+    mEl('div', { class: 'm-line' },
+      mEl('span', { class: 'm-id', title: 'معرّف حسابه — إذا كرر المخالفة: Supabase ← Authentication ← Users' }, '🆔 ' + mStr(r.user_id))),
+    mEl('div', { class: 'fb-btns' }, btns));
+}
+
+async function modNameAct(r, act){
+  if(role !== 'admin' || modBusy || r.stale || !MOD_DONE[act]) return;
+  const name = r.name;
+  /* p_name = النص الخام اللي رجّعه السيرفر وانعرض — بلا trim ولا أي تنظيف، وإلا يطلع STALE */
+  const [fn, params] = act === 'unlock'
+    ? ['tajammo_admin_name_lock', { p_user: r.user_id, p_locked: false }]
+    : ['tajammo_admin_name_decide', { p_user: r.user_id, p_name: name, p_approve: act === 'approve', p_lock: act === 'lock' }];
+  modSetBusy(true);
+  say($('m-msg'), 'جاري الحفظ…', 'warn');
+  const { data, error } = await sb.rpc(fn, params);
+  if(error){
+    if(modIs(error, 'STALE')) r.stale = true;   // الصف ينقفل لحد ما يحدّث القائمة
+    modSetBusy(false);
+    return say($('m-msg'), 'ما انحفظ القرار على «' + name + '»: ' + modErrText(error), 'err');
+  }
+  const n = (data && +data.reports_closed) || 0;
+  say($('m-msg'), MOD_DONE[act] + ' «' + name + '»'
+    + (act === 'approve' && r.consent === false ? ' — بس ما يبين للغرباء لحد ما صاحبه يوافق على الشروط الجديدة' : MOD_AFTER[act])
+    + (n ? ' · وانسدّ ' + arNum(n) + ' بلاغ «اسم مسيء» عليه' : ''), 'ok');
+  // نبقى مقفولين لحد ما توصل القوائم الجديدة — وإلا الصف القديم ينضغط مرة ثانية
+  await modReloadAll();
+  modSetBusy(false);
+}
+
+$('m-n-filter').addEventListener('click', e => {
+  const b = e.target.closest('button[data-f]'); if(!b) return;
+  modNameFilter = b.dataset.f;
+  $('m-n-filter').querySelectorAll('button').forEach(x => x.classList.toggle('on', x === b));
+  loadModNames(true);
+});
+$('m-n-list').addEventListener('click', e => {
+  const b = e.target.closest('button[data-act]'); if(!b || b.disabled) return;
+  const r = modNames[+b.closest('[data-i]').dataset.i];
+  if(r) modNameAct(r, b.dataset.act);
+});
+
+/* ─── (ب) البلاغات ─── */
+async function loadModReports(spin){
+  if(role !== 'admin') return;
+  const seq = ++modRSeq;
+  if(spin) mPut($('m-r-list'), mEl('div', { class: 'spin' }, '…'));
+  const { data, error } = await sb.rpc('tajammo_admin_reports', { p_status: modRepFilter, p_limit: MOD_LIMIT });
+  if(seq !== modRSeq) return;
+  modRErr = error ? modErrText(error) : '';
+  modReports = error ? [] : (data && Array.isArray(data.items) ? data.items : [])
+    .filter(r => r && typeof r === 'object' && r.id);
+  renderModReports();
+}
+
+function renderModReports(){
+  const box = $('m-r-list');
+  if(modRErr){ $('m-r-count').textContent = ''; mPut(box, mEl('div', { class: 'msg err' }, modRErr)); return; }
+  $('m-r-count').textContent = '(' + arNum(modReports.length) + (modReports.length >= MOD_LIMIT ? ' — أول ' + arNum(MOD_LIMIT) + ' بس' : '') + ')';
+  if(!modReports.length){
+    mPut(box, mEl('div', { class: 'card tiny' }, modRepFilter === 'open' ? 'ماكو بلاغات مفتوحة 🎉' : 'ماكو بلاغات هنا'));
+    return;
+  }
+  mPut(box, ...modReports.map(modReportItem));
+}
+
+function modReportItem(r, i){
+  const open = r.status === 'open';
+  const then = mStr(r.name_then), now = mStr(r.name_now);
+  const nst = MOD_NAME_ST[r.name_status] ? r.name_status : null;
+  const h = open ? modHours(r.created_at) : null;
+  const dis = (modBusy || r.stale) ? true : null;
+  const btn = (act, cls, label, title) => mEl('button', { class: 'btn btn-sm ' + cls, 'data-act': act, disabled: dis, title }, label);
+  const nm = s => s ? ['«', mEl('bdi', { dir: 'auto' }, s), '»'] : mEl('span', { class: 'tiny' }, 'ماكو اسم');
+  return mEl('div', { class: 'fb-item m-item' + (open ? '' : ' done') + (r.stale ? ' m-stale' : ''), 'data-i': i },
+    mEl('div', { class: 'fb-head' },
+      mEl('span', { class: 'fb-reason' }, MOD_REASON[r.reason] || mStr(r.reason)),
+      mEl('span', null, MOD_SOURCE[r.source] || mStr(r.source)),
+      mEl('span', null, '🕒 ' + modWhen(r.created_at)),
+      open ? mEl('span', { class: h != null && h >= MOD_LATE_H ? 'm-late' : null }, '(من ' + modAge(r.created_at) + ')') : null,
+      r.game_id ? mEl('span', { class: 'tiny', dir: 'ltr' }, '#' + mStr(r.game_id)) : null,
+      open ? null : mEl('span', { class: 'tag' }, 'مسدود: ' + (MOD_ACTION[r.action] || mStr(r.action) || '—') + ' · ' + modWhen(r.handled_at))),
+    r.note ? mEl('div', { class: 'fb-note', dir: 'auto' }, '💬 ', mStr(r.note)) : null,
+    mEl('div', { class: 'm-names', style: 'margin-top:10px;' },
+      'الاسم وقتها: ', nm(then), ' ← هسه: ', nm(now),
+      then && now && then !== now ? mEl('span', { class: 'tiny' }, ' (غيّره بعد البلاغ)') : null),
+    mEl('div', { class: 'm-line' },
+      /* name_visible من السيرفر = الموافَق عليه هو الاسم هسه وما موقوف بس — ما يعرف الفلتر
+         ولا موافقة الشروط 1.1، فما نكول «يبين هسه» بالتأكيد (التفاصيل بقائمة الأسماء فوق) */
+      'حالة الاسم: ' + (nst ? MOD_NAME_ST[nst] : 'ماكو مراجعة')
+        + (r.name_visible ? ' · 👁 الموافَق عليه هو نفسه هسه (يبين للغرباء إذا يعبر الفلتر ووافق على الشروط الجديدة)' : ' · ما يبين للغرباء')),
+    mEl('div', { class: 'm-line' },
+      'عليه ' + arNum(+r.against_total || 0) + ' بلاغ من ' + arNum(+r.against_reporters || 0) + ' حسابات (' + arNum(+r.against_open || 0) + ' مفتوح)'
+      + ' · ' + (r.reporter_present === false ? 'المبلِّغ حذف حسابه'
+                 : 'المبلِّغ سوّى ' + arNum(+r.reporter_30d || 0) + ' بلاغ بآخر ٣٠ يوم')),
+    r.stale ? mEl('div', { class: 'm-line m-late' }, '⚠️ اللاعب غيّر اسمه — حدّث القائمة (🔄)') : null,
+    mEl('div', { class: 'm-line' },
+      mEl('span', { class: 'm-id', title: 'معرّف حساب المبلَّغ عنه — إذا كرر المخالفة: Supabase ← Authentication ← Users' }, '🆔 ' + mStr(r.reported_user))),
+    open ? mEl('div', { class: 'fb-btns', style: 'align-items:center;' },
+      btn('dismissed', 'btn-ghost', 'تجاهل', 'البلاغ ما بيه شي — ينسدّ بلا إجراء'),
+      // «ارفض/أوقف الاسم» يحتاجون الاسم هسه — إذا ماكو اسم يختفون
+      now ? btn('name_rejected', 'btn-ghost', '❌ ارفض الاسم', 'يبقى لأصدقائه بس') : null,
+      now ? btn('name_locked', 'btn-ghost', '⛔ أوقف الاسم', 'يطلع «لاعب» للكل، وما يكدر يغيّره ولا يدز أو يقبل طلب صداقة') : null,
+      btn('other', 'btn-ghost', 'غيرها', 'تصرفت بطريقة ثانية (مثلاً حذفت حسابه) — ينسدّ'),
+      mEl('label', { class: 'm-all' },
+        mEl('input', { type: 'checkbox', 'data-all': '', checked: r.all ? true : null, disabled: dis }),
+        'كل بلاغاته المفتوحة (' + arNum(+r.against_open || 0) + ')')) : null);
+}
+
+async function modReportAct(r, act){
+  if(role !== 'admin' || modBusy || r.stale || !MOD_ACTION[act]) return;
+  const withName = act === 'name_rejected' || act === 'name_locked';
+  if(withName && !r.name_now) return;
+  const all = !!r.all;
+  modSetBusy(true);
+  say($('m-msg'), 'جاري الحفظ…', 'warn');
+  /* p_name = name_now الخام اللي انعرض — السيرفر يقارنه بالاسم هسه (STALE إذا تغيّر) */
+  const { data, error } = await sb.rpc('tajammo_admin_report_close',
+    { p_report: r.id, p_action: act, p_all_for_user: all, p_name: withName ? r.name_now : null });
+  if(error){
+    if(modIs(error, 'STALE')) r.stale = true;
+    modSetBusy(false);
+    return say($('m-msg'), 'ما انسدّ البلاغ: ' + modErrText(error), 'err');
+  }
+  const n = (data && +data.closed) || 0;
+  /* already = البلاغ نفسه چان مسدود قبل. بس names.sql ينفّذ «ارفض/أوقف الاسم» حتى هيچ
+     (الاسم انقفل/انرفض هسه للكل) — فنكولها صريحة، مو بس «انسدّ قبل». name_applied: false
+     = السيرفر صار يتجاهل الضغطة القديمة (إذا تصلّح هناك) — وقتها ما انطبق شي */
+  if(data && data.already){
+    const applied = withName && data.name_applied !== false;
+    say($('m-msg'), 'هذا البلاغ انسدّ قبل (يمكن من مشرف ثاني)'
+      + (applied ? ' — بس ' + MOD_ACTION[act] + ' «' + r.name_now + '» انطبق هسه' + (n ? ' (وانسدّ ' + arNum(n) + ' بلاغ «اسم مسيء» عليه)' : '') : '')
+      + ' — القائمة تحدّثت.', 'warn');
+  }
+  else say($('m-msg'), '✓ ' + (act === 'dismissed' ? 'تجاهلت البلاغ' : act === 'other' ? 'انسدّ البلاغ (غيرها)' : MOD_ACTION[act])
+    + (withName ? ' «' + r.name_now + '»' : '')
+    + ' — انسدّ ' + arNum(n) + ' بلاغ', 'ok');
+  await modReloadAll();
+  modSetBusy(false);
+}
+
+$('m-r-filter').addEventListener('click', e => {
+  const b = e.target.closest('button[data-f]'); if(!b) return;
+  modRepFilter = b.dataset.f;
+  $('m-r-filter').querySelectorAll('button').forEach(x => x.classList.toggle('on', x === b));
+  loadModReports(true);
+});
+$('m-r-list').addEventListener('click', e => {
+  const b = e.target.closest('button[data-act]'); if(!b || b.disabled) return;
+  const r = modReports[+b.closest('[data-i]').dataset.i];
+  if(r) modReportAct(r, b.dataset.act);
+});
+$('m-r-list').addEventListener('change', e => {
+  const c = e.target.closest('input[data-all]'); if(!c) return;
+  const r = modReports[+c.closest('[data-i]').dataset.i];
+  if(r) r.all = c.checked;
+});
+
+/* ─── (ج) كلمة ممنوعة: معاينة ← أضف (نفس القيم بالضبط)، وشيل ─── */
+function modTermRead(){
+  const exact = $('m-term-exact').checked;
+  return { term: $('m-term').value.trim(), whole: exact || $('m-term-whole').checked, exact };
+}
+function modTermReset(){
+  modTermPrev = null;
+  $('m-term-add').disabled = true;
+  mPut($('m-term-out'));
+}
+/* «بالضبط» = كلمة كاملة دائماً (نفس السيرفر: whole := whole or exact) */
+$('m-term-exact').addEventListener('change', ()=>{
+  const ex = $('m-term-exact').checked;
+  if(ex) $('m-term-whole').checked = true;
+  $('m-term-whole').disabled = ex;
+});
+['m-term', 'm-term-whole', 'm-term-exact'].forEach(id => $(id).addEventListener(id === 'm-term' ? 'input' : 'change', ()=>{
+  if(!modTermPrev) return;
+  modTermReset();
+  say($('m-term-msg'), 'تغيّرت الكلمة أو الخيارات — سوّ معاينة من جديد.', 'warn');
+}));
+
+$('m-term-prev').addEventListener('click', async ()=>{
+  if(role !== 'admin') return;
+  const t = modTermRead(), msg = $('m-term-msg'), btn = $('m-term-prev');
+  modTermReset();
+  if(!t.term) return say(msg, 'اكتب الكلمة', 'err');
+  btn.disabled = true;
+  say(msg, 'جاري المعاينة…', 'warn');
+  const { data, error } = await sb.rpc('tajammo_admin_ban_term',
+    { p_term: t.term, p_whole_word: t.whole, p_exact: t.exact, p_apply: false });
+  btn.disabled = false;
+  if(error) return say(msg, 'ما صارت المعاينة: ' + modErrText(error), 'err');
+  if(!mSame(modTermRead(), t)) return say(msg, 'تغيّرت الكلمة أثناء المعاينة — عيدها.', 'warn');
+  if(!data || typeof data !== 'object') return say(msg, 'ماكو جواب من الخادم — جرّب مرة ثانية.', 'err');
+  const term = mStr(data.term);
+  if(data.exists) return say(msg, '«' + term + '» موجودة أصلاً بالقائمة — ما تحتاج تضيفها.', 'warn');
+  const n = +data.hides || 0, sample = Array.isArray(data.sample) ? data.sample : [];
+  mPut($('m-term-out'), 
+    mEl('div', null, 'الكلمة تنكتب: «', mEl('bdi', { dir: 'auto' }, term), '» · '
+      + (data.exact ? 'بالضبط' : data.whole_word ? 'كلمة كاملة' : 'حتى لو جزء من كلمة')),
+    n ? mEl('div', { class: 'tiny', style: 'margin-top:6px;' },
+      'راح تخفي ' + arNum(n) + ' اسم ظاهر هسه (تقريبي)' + (n > sample.length ? '، أول ' + arNum(sample.length) + ':' : ':')) : null,
+    sample.length ? mEl('div', { class: 'm-sample' }, sample.map(s => mEl('bdi', { dir: 'auto' }, mStr(s)))) : null);
+  say(msg, n ? '⚠️ راح تخفي ' + arNum(n) + ' اسم — شوف الأمثلة، وإذا متأكد اضغط «أضف».'
+             : 'ما تخفي ولا اسم ظاهر هسه — اضغط «أضف» إذا متأكد.', n ? 'warn' : 'ok');
+  modTermPrev = t;
+  $('m-term-add').disabled = false;
+});
+
+$('m-term-add').addEventListener('click', async ()=>{
+  const t = modTermPrev, msg = $('m-term-msg'), btn = $('m-term-add');
+  if(role !== 'admin' || !t) return;
+  if(!mSame(modTermRead(), t)){ modTermReset(); return say(msg, 'تغيّرت الكلمة أو الخيارات — سوّ معاينة من جديد.', 'warn'); }
+  btn.disabled = true; $('m-term-prev').disabled = true;
+  say(msg, 'جاري الإضافة…', 'warn');
+  const { data, error } = await sb.rpc('tajammo_admin_ban_term',
+    { p_term: t.term, p_whole_word: t.whole, p_exact: t.exact, p_apply: true });
+  $('m-term-prev').disabled = false;
+  if(error){ btn.disabled = false; return say(msg, 'ما انضافت: ' + modErrText(error), 'err'); }
+  modTermReset();
+  const term = mStr(data && data.term);
+  if(data && data.exists) return say(msg, '«' + term + '» موجودة أصلاً بالقائمة.', 'warn');
+  if(!data || !data.applied) return say(msg, 'الخادم ما أكّد الإضافة — حدّث وجرّب مرة ثانية.', 'err');
+  $('m-term').value = '';
+  say(msg, '✓ انضافت «' + term + '» — خفت ' + arNum(+data.hides || 0) + ' اسم ظاهر. إذا طلعت غلط شيلها من تحت.', 'ok');
+  modReloadAll();
+});
+
+$('m-unterm-go').addEventListener('click', async ()=>{
+  if(role !== 'admin') return;
+  const term = $('m-unterm').value.trim(), msg = $('m-unterm-msg'), btn = $('m-unterm-go');
+  if(!term) return say(msg, 'اكتب الكلمة', 'err');
+  btn.disabled = true;
+  say(msg, 'جاري…', 'warn');
+  const { data, error } = await sb.rpc('tajammo_admin_unban_term', { p_term: term });
+  btn.disabled = false;
+  if(error) return say(msg, modIs(error, 'NOT_FOUND')
+    ? 'هاي الكلمة مو بالقائمة — شوف شلون تنكتب بـ«جرّب اسم».' : 'ما انشالت: ' + modErrText(error), 'err');
+  $('m-unterm').value = '';
+  say(msg, '✓ انشالت «' + mStr(data && data.term) + '» — الأسماء اللي چانت تخفيها ترجع تبين (إذا موافَق عليها).', 'ok');
+  modReloadAll();
+});
+
+/* ─── (د) جرّب اسم ─── */
+$('m-check-go').addEventListener('click', async ()=>{
+  if(role !== 'admin') return;
+  const name = $('m-check').value, msg = $('m-check-msg'), btn = $('m-check-go'), out = $('m-check-out');
+  mPut(out);
+  if(!name.trim()) return say(msg, 'اكتب اسم', 'err');
+  btn.disabled = true;
+  say(msg, 'جاري الفحص…', 'warn');
+  const { data, error } = await sb.rpc('tajammo_admin_check_name', { p_name: name });
+  btn.disabled = false;
+  if(error) return say(msg, 'ما صار الفحص: ' + modErrText(error), 'err');
+  if(!data || typeof data !== 'object') return say(msg, 'ماكو جواب من الخادم — جرّب مرة ثانية.', 'err');
+  if(data.problem) say(msg, '✗ ما يعبر: ' + (MOD_PROBLEM[data.problem] || mStr(data.problem)) + ' (' + mStr(data.problem) + ')', 'err');
+  else say(msg, '✓ يعبر الفلتر', 'ok');
+  mPut(out, 
+    mEl('div', null, 'ينحفظ هيچ: «', mEl('bdi', { dir: 'auto' }, mStr(data.clean)), '»'),
+    mEl('div', { class: 'tiny' }, 'ككلمة ممنوعة تنكتب: «', mEl('bdi', { dir: 'auto' }, mStr(data.term)), '»'));
+});
+
+[['m-term', 'm-term-prev'], ['m-unterm', 'm-unterm-go'], ['m-check', 'm-check-go']].forEach(([i, b]) =>
+  $(i).addEventListener('keydown', e => { if(e.key === 'Enter') $(b).click(); }));
 
 /* ═════════ تبويب ملاحظات اللاعبين ═════════
    جدول question_feedback — يقراه ويعدّله المشرف بس (سياسات الجدول). */

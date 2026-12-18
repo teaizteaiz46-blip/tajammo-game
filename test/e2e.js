@@ -292,7 +292,7 @@ window.supabase = {
           select: function(){ return chain; },
           delete: function(){ return chain; },
           insert: function(){ return chain; },
-          update: function(){ window.__profileUpdated = true; return chain; },
+          update: function(v){ window.__profileUpdated = true; window.__profileUpdate = v; return chain; },
           eq: function(){ return Promise.resolve({ data: null, error: null }); },
           order: function(){ return Promise.resolve({ data: [], error: null }); },
           single: function(){ return Promise.resolve({ data: null, error: null }); },
@@ -724,11 +724,17 @@ const CANNED_BANK = (() => {
       updated: !!window.__profileUpdated,
       accepted: !!(state.user && state.user.termsAcceptedAt),
       code: state.customShareCode,
-      err: state.customError
+      err: state.customError,
+      ver: window.__profileUpdate && window.__profileUpdate.terms_accepted_version,
+      localVer: state.user && state.user.termsVersion,
+      namesGate: needsTermsUpdate()
     }));
     if (!r.updated) throw new Error('الموافقة ما انحفظت بالملف الشخصي');
     if (!r.accepted) throw new Error('حالة الموافقة ما اتحدثت محلياً');
     if (!r.code) throw new Error('الحفظ ما اكتمل بعد الموافقة: ' + r.err);
+    /* نافذة الفئة ما تحچي عن الأسماء: تكتب 1.0 (مو 1.1 = موافقة إن الاسم يبين للغرباء)،
+       فنافذة شروط الأسماء تبقى تطلع لمن يختار اسم */
+    if (r.ver !== '1.0' || r.localVer !== '1.0' || !r.namesGate) throw new Error('نسخة الشروط من نافذة الفئة: ' + JSON.stringify(r));
   });
   await step('من وافق مرة ما تنطلب منه مرة ثانية', async () => {
     const again = await page.evaluate(() => needsTermsAcceptance());
@@ -4550,13 +4556,15 @@ const CANNED_BANK = (() => {
         tajammo_record_duel: () => ok({ ok: true, dup: false, duel_games: 7, duel_wins: 3, duel_best: 940, games_played: 12, total_points: 5000 }),
         tajammo_duel_members: () => {
           memberCalls++;
+          /* names.sql: name (موافَق عليه أو null)، can_report، blocked_by_me. ١ و٥ بلاها
+             (سيرفر قديم) — بلا اسم وبلا 🚩/🚫 */
           const list = [
             { slot: 1, status: 'none', request_id: null },
-            { slot: 2, status: 'none', request_id: null },        // أنا — ينهمل
-            { slot: 3, status: 'outgoing', request_id: null },
-            { slot: 4, status: 'incoming', request_id: req },
+            { slot: 2, status: 'none', request_id: null, name: 'أنا نفسي', can_report: true, blocked_by_me: false },   // أنا — ينهمل
+            { slot: 3, status: 'outgoing', request_id: null, name: 'Haidar', can_report: true, blocked_by_me: false },
+            { slot: 4, status: 'incoming', request_id: req, name: null, can_report: true, blocked_by_me: false },
             { slot: 5, status: 'friends', request_id: null },
-            { slot: 6, status: 'unavailable', request_id: null },
+            { slot: 6, status: 'unavailable', request_id: null, name: null, can_report: true, blocked_by_me: true },   // محظور منّي بس ما بلّغت عليه (نفس names.sql)
             { slot: 7, status: 'none', request_id: null },        // طلع قبل النهاية — بلا زر
             { slot: 9, status: 'none', request_id: null }         // مو بالغرفة — ينهمل
           ];
@@ -4581,7 +4589,15 @@ const CANNED_BANK = (() => {
         });
         return o;
       };
-      const out = { rows: rows(), rec: calls('tajammo_record_duel'), proof: await __t.proofOk(calls('tajammo_record_duel')[0]),
+      /* «🚩 بلّغ» / «🚫 احظر» / «محظور» بكل صف */
+      const mods = () => {
+        const o = {};
+        document.querySelectorAll('.duel-ranklist .duel-rankrow').forEach(rw => {
+          o[txt(rw.querySelector('.duel-rankname > span'))] = [...rw.querySelectorAll('.duel-mod button, .duel-mod .duel-blocked')].map(txt).join('|');
+        });
+        return o;
+      };
+      const out = { rows: rows(), mods: mods(), rec: calls('tajammo_record_duel'), proof: await __t.proofOk(calls('tajammo_record_duel')[0]),
                     user: { g: state.user.duelGames, w: state.user.duelWins, b: state.user.duelBest, gp: state.user.gamesPlayed, tp: state.user.totalPoints },
                     /* لوحة المبارزة نفسها — الشريط العلوي يطلّع اسمي إلي أنا بس (#user-box) */
                     leaksName: txt(document.querySelector('.duel-ranklist').closest('.panel')).indexOf('اسم سري جداً') !== -1 };
@@ -4625,13 +4641,21 @@ const CANNED_BANK = (() => {
     if (r.recCount !== 1) throw new Error('السكور انحفظ أكثر من مرة: ' + r.recCount);
     if (JSON.stringify(r.user) !== JSON.stringify({ g: 7, w: 3, b: 940, gp: 12, tp: 5000 })) throw new Error('أرقام الحساب: ' + JSON.stringify(r.user));
     if (r.leaksName) throw new Error('اسم الحساب طلع بشاشة المبارزة');
+    /* الاسم الموافَق عليه ويّا رقمه («Haidar ٣»)؛ name:null = «لاعب ٤»؛ المحظور «لاعب ٦» */
     const wantRows = {
-      'لاعب ١': '➕ صداقة', 'أنت': '', 'لاعب ٣': '⏳ انرسل', 'لاعب ٤': 'يريد يضيفك لأصدقائه قبول رفض',
+      'لاعب ١': '➕ صداقة', 'أنت': '', 'Haidar ٣': '⏳ انرسل', 'لاعب ٤': 'يريد يضيفك لأصدقائه قبول رفض',
       'لاعب ٥': '✓ صديقك', 'لاعب ٦': '', 'لاعب ٧ · طلع': '', 'لاعب ٨': '➕ صداقة'
     };
     for (const k of Object.keys(wantRows))
       if (r.rows[k] !== wantRows[k]) throw new Error('«' + k + '»: ' + JSON.stringify(r.rows[k]) + ' بدل ' + JSON.stringify(wantRows[k]) + ' — ' + JSON.stringify(r.rows));
     if (Object.keys(r.rows).length !== 8) throw new Error('صفوف الترتيب: ' + JSON.stringify(r.rows));
+    /* سيرفر قديم (١، ٥، ٨) بلا 🚩/🚫؛ أنا واللي طلع ولا شي */
+    const wantMods = {
+      'لاعب ١': '', 'أنت': '', 'Haidar ٣': '🚩 بلّغ|🚫 احظر', 'لاعب ٤': '🚩 بلّغ|🚫 احظر',
+      'لاعب ٥': '', 'لاعب ٦': '🚩 بلّغ|محظور', 'لاعب ٧ · طلع': '', 'لاعب ٨': ''
+    };
+    for (const k of Object.keys(wantMods))
+      if (r.mods[k] !== wantMods[k]) throw new Error('🚩/🚫 «' + k + '»: ' + JSON.stringify(r.mods[k]) + ' بدل ' + JSON.stringify(wantMods[k]) + ' — ' + JSON.stringify(r.mods));
     if (r.extraMemberCalls) throw new Error('بقى يسأل السيرفر بعد ما بان الكل: ' + r.extraMemberCalls);
     if (JSON.stringify(r.send) !== JSON.stringify({ p_game_id: T_GID2, p_slot: 1 })) throw new Error('قيم طلب الصداقة: ' + JSON.stringify(r.send));
     if (r.row1 !== '⏳ انرسل') throw new Error('بعد الطلب: ' + r.row1);
@@ -4642,6 +4666,290 @@ const CANNED_BANK = (() => {
     if (r.row8 !== '') throw new Error('زر الصداقة بقى بعد UNAVAILABLE: ' + r.row8);
     if (r.err.indexOf('ما تكدر تضيف هذا اللاعب') === -1) throw new Error('رسالة UNAVAILABLE: ' + r.err);
     if (r.pokeIgnored) throw new Error('«fr» مو إلي (أو جولة قديمة) خلاني أسأل السيرفر');
+  });
+
+  /* «اسم الأصدقاء» بنهاية المبارزة (names.sql): يجي من tajammo_duel_members بس، يتهرّب،
+     ويبين ويّا رقم اللاعب. «🚩 بلّغ» و«🚫 احظر» بالرقم — tajammo_duel_report / tajammo_duel_block */
+  const T_ROWS = `
+    window.__lbl = rw => __t.txt(rw.querySelector('.duel-rankname > span'));
+    window.__labels = () => [...document.querySelectorAll('.duel-ranklist .duel-rankrow')].map(window.__lbl);
+    window.__rowOf = l => [...document.querySelectorAll('.duel-ranklist .duel-rankrow')].find(rw => window.__lbl(rw) === l);
+    window.__modOf = l => { const rw = window.__rowOf(l);
+      return rw ? [...rw.querySelectorAll('.duel-mod button, .duel-mod .duel-fr-note')].map(__t.txt).join('|') : null; };`;
+  const eqJ = (a, b, what) => { if (JSON.stringify(a) !== JSON.stringify(b)) throw new Error(what + ': ' + JSON.stringify(a) + ' بدل ' + JSON.stringify(b)); };
+
+  await step('نهاية المبارزة: اسم السيرفر نص حرفي (<img> ما ينقرا)، ورموز الاتجاه تنشال، والـtitle بلا اسم', async () => {
+    const p = await getAdPage();
+    const r = await p.evaluate(async () => {
+      const { until, ok, txt } = __t;
+      window.__xss = 0; window.f = () => { window.__xss = 1; };
+      const players = [{ key: 'host-aa', slot: 1, look: null, acct: true }, { key: 'guest-me', slot: 2, look: null, acct: true },
+                       { key: 'guest-cc', slot: 3, look: null, acct: true }, { key: 'guest-dd', slot: 4, look: null, acct: true }];
+      state.user = { uid: 'u-xss', name: 'x', coins: 0, gamesPlayed: 0, totalPoints: 0 };
+      window.__rpcMock = {
+        tajammo_record_duel: () => ok({ ok: true, dup: false }),
+        tajammo_duel_members: () => ok([
+          { slot: 1, status: 'none', request_id: null, name: '<img src onerror=f>', can_report: true, blocked_by_me: false },   // ١٩ حرف — تحت حد الـ٢٠
+          { slot: 3, status: 'none', request_id: null, name: '\u202eعلي\u202c\u200f', can_report: true, blocked_by_me: false },
+          { slot: 4, status: 'none', request_id: null, name: 'أ'.repeat(21), can_report: true, blocked_by_me: false }]),
+        tajammo_friend_requests_count: () => ok(0)
+      };
+      await __t.fakeEnd({ me: 'guest-me', gid: 'xsxsxsxsxsxsxsxsxs01', players, scores: { 'host-aa': 300, 'guest-me': 200, 'guest-cc': 100, 'guest-dd': 50 } });
+      await until(() => duel.names['host-aa'], 3000, 'الأسماء من السيرفر');
+      const list = document.querySelector('.duel-ranklist');
+      const out = { imgs: list.querySelectorAll('img').length, xss: window.__xss,
+                    labels: [...list.querySelectorAll('.duel-rankname > span')].map(e => txt(e)),
+                    bdi: [...list.querySelectorAll('bdi.duel-name')].map(e => e.textContent),
+                    names: Object.assign({}, duel.names),
+                    texts: duel.players.map(p => duelLabelText(p)) };
+      /* الكشف (وجوه اللي اختاروا): الـtitle من duelLabelText — بلا اسم حتى لو الاسم بالذاكرة */
+      duel.phase = 'reveal'; state.screen = 'duel-play';
+      out.during = duelRankListHtml().indexOf('img src') !== -1 || duelRankListHtml().indexOf('علي') !== -1;
+      leaveDuel(); state.user = null; goto('hub');
+      return out;
+    });
+    if (r.imgs || r.xss) throw new Error('اسم انقرا كـHTML: ' + JSON.stringify(r));
+    if (r.labels.indexOf('<img src onerror=f> ١') === -1) throw new Error('الاسم ما طلع نص حرفي ويّا رقمه: ' + JSON.stringify(r.labels));
+    if (r.bdi.indexOf('علي') === -1 || r.bdi.some(s => /[\u202a-\u202e\u200f]/.test(s))) throw new Error('رموز الاتجاه ما انشالت: ' + JSON.stringify(r.bdi));
+    if ('guest-dd' in r.names || r.labels.indexOf('لاعب ٤') === -1) throw new Error('اسم أطول من ٢٠ عدّى: ' + JSON.stringify(r.labels));
+    eqJ(r.texts, ['لاعب ١', 'أنت', 'لاعب ٣', 'لاعب ٤'], 'duelLabelText (الـtitle)');
+    if (r.during) throw new Error('الاسم طلع برا شاشة النهاية');
+  });
+
+  await step('نهاية المبارزة: «🚩 بلّغ» بالرقم (tajammo_duel_report)، «احظره هم»، «بلّغت عليه قبل»، can_report:false بلا زر، والجولة الثانية تسد النافذة', async () => {
+    const p = await getAdPage();
+    await p.evaluate(T_ROWS);
+    const r = await p.evaluate(async () => {
+      const { until, ok, calls, txt, sleep } = __t;
+      const players = [{ key: 'host-aa', slot: 1, look: null, acct: true }, { key: 'guest-me', slot: 2, look: null, acct: true },
+                       { key: 'guest-cc', slot: 3, look: null, acct: true }];
+      const scores = { 'host-aa': 100, 'guest-me': 300, 'guest-cc': 200 };
+      state.user = { uid: 'u-rep', name: 'x', coins: 0, gamesPlayed: 0, totalPoints: 0 };
+      window.__rpcCalls = [];
+      let already = false;
+      window.__rpcMock = {
+        tajammo_record_duel: () => ok({ ok: true, dup: false }),
+        tajammo_duel_members: () => ok([
+          { slot: 1, status: 'none', request_id: null, name: 'Haidar', can_report: true, blocked_by_me: false },
+          { slot: 3, status: 'none', request_id: null, name: null, can_report: false, blocked_by_me: false }]),
+        tajammo_friend_requests_count: () => ok(0),
+        tajammo_duel_report: () => ok({ ok: true, already }),
+        tajammo_duel_block: () => ok({ ok: true })
+      };
+      const out = {};
+      await __t.fakeEnd({ me: 'guest-me', gid: 'rprprprprprprprprp01', players, scores });
+      await until(() => document.querySelector('[data-dm-report="1"]'), 3000, 'زر 🚩 بلّغ');
+      out.start = { m1: __modOf('Haidar ١'), m3: __modOf('لاعب ٣') };
+      document.querySelector('[data-dm-report="1"]').click();
+      await until(() => document.querySelector('#frep-send'), 2000, 'نافذة البلاغ');
+      out.who = txt(document.querySelector('.q-modal .section-sub'));
+      out.blockLabel = txt(document.querySelector('#frep-block').closest('label'));
+      out.overlay = duelOverlayOpen();
+      [...document.querySelectorAll('#frep-reasons button')].find(b => txt(b) === 'اسم مسيء').click();
+      const note = document.querySelector('#frep-note'); note.value = 'ملاحظة'; note.dispatchEvent(new Event('input', { bubbles: true }));
+      const cb = document.querySelector('#frep-block'); cb.checked = true; cb.dispatchEvent(new Event('change', { bubbles: true }));
+      document.querySelector('#frep-send').click();
+      await until(() => friends.report && friends.report.done, 3000, 'إرسال البلاغ');
+      out.done = txt(document.querySelector('.q-modal'));
+      out.report = calls('tajammo_duel_report'); out.block = calls('tajammo_duel_block');
+      out.userRpc = calls('tajammo_report_user').length + calls('tajammo_block_user').length;
+      document.querySelector('#frep-close').click();
+      await sleep(50);
+      out.after = { modal: !!document.querySelector('#frep-send, #frep-close'), labels: __labels(), m1: __modOf('لاعب ١'), names: Object.assign({}, duel.names) };
+      // بلاغ ثاني بجولة ثانية: السيرفر يكول already
+      already = true;
+      await __t.fakeEnd({ me: 'guest-me', gid: 'rprprprprprprprprp02', players, scores });
+      await until(() => document.querySelector('[data-dm-report="1"]'), 3000, 'زر 🚩 بالجولة الثانية');
+      document.querySelector('[data-dm-report="1"]').click();
+      await until(() => document.querySelector('#frep-send'), 2000, 'نافذة البلاغ ٢');
+      [...document.querySelectorAll('#frep-reasons button')].find(b => txt(b) === 'إساءة').click();
+      document.querySelector('#frep-send').click();
+      await until(() => friends.report && friends.report.done, 3000, 'البلاغ المكرر');
+      out.already = { text: txt(document.querySelector('.q-modal')), call: calls('tajammo_duel_report')[1], blocks: calls('tajammo_duel_block').length,
+                      m1: __modOf('Haidar ١') };
+      /* صاحب الغرفة بدا جولة ثانية والنافذة مفتوحة: تنسد */
+      duelOnStart({ round: 2, gid: 'rprprprprprprprprp03', qs: [], section: 'general', capacity: 3, seconds: 5,
+                    players: players.map(x => ({ key: x.key, slot: x.slot, acct: true })) });
+      out.rematch = { report: friends.report, dom: !!document.querySelector('#frep-close, #frep-send'), phase: duel.phase };
+      leaveDuel(); state.user = null; goto('hub');
+      return out;
+    });
+    eqJ(r.start, { m1: '🚩 بلّغ|🚫 احظر', m3: '🚫 احظر' }, 'الأزرار (can_report:false = بلا 🚩)');
+    if (r.who.indexOf('«Haidar» · لاعب ١') === -1) throw new Error('نافذة البلاغ مو على اللاعب الصح: ' + r.who);
+    if (r.blockLabel.indexOf('ما يجمعكم البحث العشوائي') === -1) throw new Error('نص «احظره هم» بالمبارزة: ' + r.blockLabel);
+    if (!r.overlay) throw new Error('نافذة البلاغ ما تنحسب مفتوحة (إعلان يطلع فوقها)');
+    eqJ(r.report, [{ p_game_id: 'rprprprprprprprprp01', p_slot: 1, p_reason: 'name', p_note: 'ملاحظة' }], 'قيم tajammo_duel_report');
+    eqJ(r.block, [{ p_game_id: 'rprprprprprprprprp01', p_slot: 1 }], 'قيم «احظره هم»');
+    if (r.userRpc) throw new Error('بلاغ المبارزة نادى دوال الحساب (tajammo_report_user/block_user)');
+    if (r.done.indexOf('وصلنا بلاغك') === -1 || r.done.indexOf('وحظرناه') === -1) throw new Error('بعد البلاغ: ' + r.done);
+    if (r.after.modal || r.after.labels.indexOf('Haidar ١') !== -1 || r.after.m1 !== 'محظور' || 'host-aa' in r.after.names)
+      throw new Error('بعد «احظره هم» الاسم لازم يختفي والصف «محظور»: ' + JSON.stringify(r.after));
+    if (r.already.text.indexOf('بلّغت عليه قبل بهاي الجولة') === -1) throw new Error('already: ' + r.already.text);
+    eqJ(r.already.call, { p_game_id: 'rprprprprprprprprp02', p_slot: 1, p_reason: 'abuse', p_note: null }, 'البلاغ الثاني');
+    if (r.already.blocks !== 1 || r.already.m1 !== '🚫 احظر') throw new Error('بعد البلاغ الثاني: ' + JSON.stringify(r.already));
+    if (r.rematch.report || r.rematch.dom || r.rematch.phase !== 'countdown') throw new Error('الجولة الثانية بدت تحت نافذة البلاغ: ' + JSON.stringify(r.rematch));
+  });
+
+  await step('نهاية المبارزة: «🚫 احظر» بتأكيد — tajammo_duel_block بالرقم، الاسم يختفي فوراً والصف «محظور»، والخطأ برسالة', async () => {
+    const p = await getAdPage();
+    await p.evaluate(T_ROWS);
+    const r = await p.evaluate(async () => {
+      const { until, ok, err, calls, txt } = __t;
+      const players = [{ key: 'host-aa', slot: 1, look: null, acct: true }, { key: 'guest-me', slot: 2, look: null, acct: true },
+                       { key: 'guest-cc', slot: 3, look: null, acct: true }];
+      state.user = { uid: 'u-blk', name: 'x', coins: 0, gamesPlayed: 0, totalPoints: 0 };
+      window.__rpcCalls = [];
+      window.__rpcMock = {
+        tajammo_record_duel: () => ok({ ok: true, dup: false }),
+        tajammo_duel_members: () => ok([
+          { slot: 1, status: 'friends', request_id: null, name: 'سارة', can_report: true, blocked_by_me: false },
+          { slot: 3, status: 'none', request_id: null, name: 'Ali', can_report: true, blocked_by_me: false }]),
+        tajammo_friend_requests_count: () => ok(0),
+        tajammo_duel_block: q => q.p_slot === 3 ? err('NOT_IN_GAME') : ok({ ok: true })
+      };
+      const out = {};
+      await __t.fakeEnd({ me: 'guest-me', gid: 'blblblblblblblblbl01', players, scores: { 'host-aa': 100, 'guest-me': 300, 'guest-cc': 200 } });
+      await until(() => document.querySelector('[data-dm-block="1"]'), 3000, 'زر 🚫');
+      out.before = { labels: __labels(), fr1: txt(__rowOf('سارة ١').querySelector('.duel-fr')) };
+      document.querySelector('[data-dm-block="1"]').click();
+      out.ask = { text: txt(__rowOf('سارة ١').querySelector('.duel-mod')), calls: calls('tajammo_duel_block').length };
+      document.querySelector('[data-dm-no="1"]').click();
+      out.no = { mod: __modOf('سارة ١'), calls: calls('tajammo_duel_block').length };
+      document.querySelector('[data-dm-block="1"]').click();
+      document.querySelector('[data-dm-yes="1"]').click();
+      await until(() => calls('tajammo_duel_block').length === 1 && !duel.modBusy[1], 3000, 'الحظر');
+      out.yes = { call: calls('tajammo_duel_block')[0], labels: __labels(), mod: __modOf('لاعب ١'), fr: txt(__rowOf('لاعب ١').querySelector('.duel-fr')),
+                  names: Object.assign({}, duel.names), text: txt(document.querySelector('.duel-ranklist')) };
+      // السيرفر رفض (مثلاً الجولة أقدم من يوم): رسالة، والأزرار ترجع
+      document.querySelector('[data-dm-block="3"]').click();
+      document.querySelector('[data-dm-yes="3"]').click();
+      await until(() => calls('tajammo_duel_block').length === 2 && !duel.modBusy[3], 3000, 'الحظر الفاشل');
+      out.fail = { err: txt(document.querySelector('.duel-error')), mod: __modOf('Ali ٣') };
+      leaveDuel();
+      out.left = { names: Object.keys(duel.names).length, uid: duel.namesUid };
+      state.user = null; goto('hub');
+      return out;
+    });
+    if (r.before.labels.indexOf('سارة ١') === -1 || r.before.labels.indexOf('Ali ٣') === -1 || r.before.fr1 !== '✓ صديقك') throw new Error('قبل الحظر: ' + JSON.stringify(r.before));
+    if (r.ask.calls || r.ask.text.indexOf('تحظر لاعب ١؟ ما تشوفون أسماء بعض، وما يجمعكم البحث العشوائي (إذا الثنين مسجّلين دخول)، وما يكدر يرسلك طلب. تكدر تلغيه من 👥 أصدقائي.') === -1)
+      throw new Error('تأكيد الحظر: ' + JSON.stringify(r.ask));
+    if (r.no.calls || r.no.mod !== '🚩 بلّغ|🚫 احظر') throw new Error('«لا» ما لغت: ' + JSON.stringify(r.no));
+    eqJ(r.yes.call, { p_game_id: 'blblblblblblblblbl01', p_slot: 1 }, 'قيم tajammo_duel_block');
+    if (r.yes.labels.indexOf('لاعب ١') === -1 || r.yes.text.indexOf('سارة') !== -1 || 'host-aa' in r.yes.names) throw new Error('الاسم بقى بعد الحظر: ' + JSON.stringify(r.yes));
+    if (r.yes.mod !== '🚩 بلّغ|محظور' || r.yes.fr !== '') throw new Error('صف المحظور: ' + JSON.stringify(r.yes));
+    if (r.fail.err.indexOf('ما تكدر تحظر من هاي المبارزة') === -1 || r.fail.mod !== '🚩 بلّغ|🚫 احظر') throw new Error('خطأ الحظر: ' + JSON.stringify(r.fail));
+    if (r.left.names || r.left.uid) throw new Error('الطلعة ما مسحت الأسماء: ' + JSON.stringify(r.left));
+  });
+
+  await step('نهاية المبارزة بلا حساب: لا أسماء ولا 🚩/🚫 ولا tajammo_duel_members', async () => {
+    const p = await getAdPage();
+    await p.evaluate(T_ROWS);
+    const r = await p.evaluate(async () => {
+      const { until, ok, calls, txt, sleep } = __t;
+      const players = [{ key: 'host-aa', slot: 1, look: null, acct: true }, { key: 'guest-me', slot: 2, look: null, acct: false }];
+      state.user = null;
+      window.__rpcCalls = [];
+      window.__rpcMock = {
+        tajammo_record_duel: () => ok({ ok: true, dup: false }),
+        tajammo_duel_members: () => ok([{ slot: 1, status: 'none', request_id: null, name: 'Haidar', can_report: true, blocked_by_me: false }]),
+        tajammo_friend_requests_count: () => ok(0)
+      };
+      await __t.fakeEnd({ me: 'guest-me', gid: 'gsgsgsgsgsgsgsgsgs01', players, scores: { 'host-aa': 100, 'guest-me': 300 } });
+      await until(() => state.screen === 'duel-end', 3000, 'شاشة النهاية');
+      await sleep(400);
+      const out = { members: calls('tajammo_duel_members').length, mods: document.querySelectorAll('.duel-mod, [data-dm-report], [data-dm-block]').length,
+                    labels: __labels(), haidar: document.body.innerText.indexOf('Haidar') !== -1, names: Object.keys(duel.names).length };
+      leaveDuel(); goto('hub');
+      return out;
+    });
+    if (r.members || r.mods || r.haidar || r.names) throw new Error('الضيف شاف أسماء أو 🚩/🚫 أو سأل السيرفر: ' + JSON.stringify(r));
+    eqJ(r.labels, ['أنت', 'لاعب ١'], 'أسماء الضيف');
+  });
+
+  await step('الأسماء ما تمر بالقناة: الإرسال والوجود بلا name، واسم من الوجود (أو للكمبيوتر) ما يطلع', async () => {
+    const p = await getAdPage();
+    await p.evaluate(T_ROWS);
+    const r = await p.evaluate(async () => {
+      const { until, ok, txt } = __t;
+      const players = [{ key: 'host-aa', slot: 1, look: null, acct: true }, { key: 'guest-me', slot: 2, look: null, acct: true },
+                       { key: 'guest-cc', slot: 3, look: null, acct: true }];
+      state.user = { uid: 'u-ch', name: 'اسم حسابي', coins: 0, gamesPlayed: 0, totalPoints: 0 };
+      window.__rpcMock = {
+        tajammo_record_duel: () => ok({ ok: true, dup: false }),
+        tajammo_duel_members: () => ok([{ slot: 1, status: 'none', request_id: null, name: 'Haidar', can_report: true, blocked_by_me: false }]),
+        tajammo_friend_requests_count: () => ok(0)
+      };
+      await __t.fakeEnd({ me: 'guest-me', gid: 'chchchchchchchchch01', players, scores: { 'host-aa': 100, 'guest-me': 300, 'guest-cc': 200 } });
+      await until(() => __labels().indexOf('Haidar ١') !== -1, 3000, 'الاسم بالنهاية');
+      duelTrack();
+      const out = { wire: JSON.stringify([window.__sent, window.__tracked]), sent: window.__sent.length };
+      /* لاعب جاي من الوجود/القائمة ويّاه name: المنظّف يشيله، وحتى لو عدّى الاسم ما ينقرا منه */
+      out.safe = duelSafePlayers([{ key: 'host-aa', slot: 1, name: 'اسم من القناة', look: null, acct: true }])[0];
+      const saved = duel.players;
+      duel.players = duel.players.map(x => x.key === 'guest-cc' ? Object.assign({}, x, { name: 'اسم مدسوس' }) : x);
+      render();
+      out.injected = txt(document.querySelector('.duel-ranklist'));
+      duel.players = saved;
+      /* الكمبيوتر: «كمبيوتر 🤖» حتى لو صار إله اسم بالذاكرة */
+      duel.bot = true; duel.names[DUEL_BOT_KEY] = 'روبوت باسم';
+      out.bot = duelLabelHtml({ key: DUEL_BOT_KEY, slot: 3, look: null });
+      duel.bot = false; delete duel.names[DUEL_BOT_KEY];
+      leaveDuel(); state.user = null; goto('hub');
+      return out;
+    });
+    if (r.wire.indexOf('Haidar') !== -1 || r.wire.indexOf('"name"') !== -1 || r.wire.indexOf('اسم حسابي') !== -1) throw new Error('اسم انبعث بالقناة: ' + r.wire);
+    if (!r.sent) throw new Error('الاختبار ما شاف ولا رسالة بالقناة');
+    if (!r.safe || 'name' in r.safe) throw new Error('duelSafePlayers خلّى name: ' + JSON.stringify(r.safe));
+    if (r.injected.indexOf('اسم مدسوس') !== -1 || r.injected.indexOf('لاعب ٣') === -1) throw new Error('اسم من الوجود طلع: ' + r.injected);
+    if (r.bot !== 'كمبيوتر 🤖') throw new Error('الكمبيوتر طلع باسم: ' + r.bot);
+  });
+
+  await step('الأسماء بشاشة النهاية بس: تبقى بين جولات نفس الغرفة بلا ما تطلع أثناء اللعب، وبالنهاية بس ويّا جواب السيرفر مال هاي الجولة (ويّا 🚩/🚫)، والطلعة تمسحها', async () => {
+    const p = await getAdPage();
+    await p.evaluate(T_ROWS);
+    const r = await p.evaluate(async () => {
+      const { until, ok, sleep } = __t;
+      const players = [{ key: 'host-aa', slot: 1, look: null, acct: true }, { key: 'guest-me', slot: 2, look: null, acct: true },
+                       { key: 'guest-cc', slot: 3, look: null, acct: true }];
+      state.user = { uid: 'u-r2', name: 'x', coins: 0, gamesPlayed: 0, totalPoints: 0 };
+      let hang = false, release = null;
+      const list = [{ slot: 1, status: 'none', request_id: null, name: 'Haidar', can_report: true, blocked_by_me: false }];
+      window.__rpcMock = {
+        tajammo_record_duel: () => ok({ ok: true, dup: false }),
+        tajammo_duel_members: () => hang ? new Promise(res => { release = () => res(ok(list)); }) : ok(list),
+        tajammo_friend_requests_count: () => ok(0)
+      };
+      const out = {};
+      await __t.fakeEnd({ me: 'guest-me', gid: 'r2r2r2r2r2r2r2r2r201', players, scores: { 'host-aa': 100, 'guest-me': 300, 'guest-cc': 200 } });
+      await until(() => __labels().indexOf('Haidar ١') !== -1, 3000, 'الاسم بالنهاية الأولى');
+      hang = true;                       // الجولة الثانية: جواب السيرفر يتأخر — الأسماء من اللي قبلها بالذاكرة بس
+      duelOnStart({ round: 2, gid: 'r2r2r2r2r2r2r2r2r202', qs: [], section: 'general', capacity: 3, seconds: 5,
+                    players: duel.players.map(x => ({ key: x.key, slot: x.slot, acct: true, sh: x.sh, look: x.look })) });
+      const host = duel.players.find(x => x.key === 'host-aa');
+      const html = [duelLobbyHtml(), duelRankStrip(), duelRevealListHtml({ 'host-aa': { pick: 0, pts: 100, ms: 900 } }), duelRankListHtml()].join('');
+      out.play = { phase: duel.phase, screen: state.screen, kept: duel.names['host-aa'], body: document.body.innerText.indexOf('Haidar') !== -1,
+                   html: html.indexOf('Haidar') !== -1, text: duelLabelText(host), labelHtml: duelLabelHtml(host) };
+      duel.phase = 'reveal';
+      duel.scores = { 'host-aa': 50, 'guest-me': 60, 'guest-cc': 70 };
+      duelShowEnd();
+      await until(() => release, 3000, 'سؤال السيرفر بنهاية الجولة الثانية');
+      /* جواب هاي الجولة بعده ما وصل: اسم الجولة الفاتتة ما يطلع (لأنه بلا 🚩/🚫) */
+      out.end2 = { labels: __labels(), gid: duel.gid, mod: __modOf('لاعب ١'), kept: duel.names['host-aa'] };
+      hang = false; release();
+      await until(() => __labels().indexOf('Haidar ١') !== -1, 3000, 'الاسم بعد جواب الجولة الثانية');
+      out.end2b = { labels: __labels(), mod: __modOf('Haidar ١') };
+      leaveDuel();
+      out.left = { names: Object.keys(duel.names).length, uid: duel.namesUid };
+      state.user = null; goto('hub');
+      return out;
+    });
+    const pl = r.play;
+    if (pl.phase !== 'countdown' || pl.kept !== 'Haidar') throw new Error('الأسماء ما بقت بين الجولات: ' + JSON.stringify(pl));
+    if (pl.body || pl.html || pl.text !== 'لاعب ١' || pl.labelHtml !== 'لاعب ١') throw new Error('الاسم طلع أثناء اللعب: ' + JSON.stringify(pl));
+    if (r.end2.labels.indexOf('لاعب ١') === -1 || r.end2.labels.indexOf('Haidar ١') !== -1 || r.end2.mod !== '' || r.end2.gid !== 'r2r2r2r2r2r2r2r2r202')
+      throw new Error('اسم الجولة الفاتتة طلع بلا جواب هاي الجولة (وبلا 🚩/🚫): ' + JSON.stringify(r.end2));
+    if (r.end2b.mod !== '🚩 بلّغ|🚫 احظر') throw new Error('الاسم رجع بلا 🚩/🚫: ' + JSON.stringify(r.end2b));
+    if (r.left.names || r.left.uid) throw new Error('الطلعة ما مسحت الأسماء: ' + JSON.stringify(r.left));
   });
 
   await step('حفظ السكور فشل: رسالة لكل رمز، «حاول مرة ثانية» للنت بس، وانتهاء الجلسة يرجّع «سجّل حسابك»', async () => {
@@ -5167,7 +5475,7 @@ const CANNED_BANK = (() => {
       const { ok, err, until, calls, txt, sleep } = __t;
       const players = [{ key: 'host-aa', slot: 1, look: null, acct: true }, { key: 'guest-me', slot: 2, look: null, acct: true }];
       const scores = { 'host-aa': 100, 'guest-me': 300 };
-      window.__profileRow = null; window.__profileUpdated = false;
+      window.__profileRow = null; window.__profileUpdated = false; window.__profileUpdate = null;
       window.__rpcCalls = [];
       state.user = { uid: 'u-name', name: 'emailpart', coins: 0, gamesPlayed: 0, totalPoints: 0, termsAcceptedAt: null };
       let named = false;
@@ -5189,7 +5497,8 @@ const CANNED_BANK = (() => {
                     frMsg: duel.frMsg, sends: calls('tajammo_send_friend_request').length };
       document.querySelector('#terms-ok').click();
       await until(() => document.querySelector('#frname-in'), 3000, 'نافذة الاسم بعد الشروط');
-      out.accepted = { terms: !!state.user.termsAcceptedAt, saved: window.__profileUpdated, termsOpen: state.showTermsModal };
+      out.accepted = { terms: !!state.user.termsAcceptedAt, saved: window.__profileUpdated, termsOpen: state.showTermsModal,
+                       payload: window.__profileUpdate, version: state.user.termsVersion };
       out.modal = { title: txt(document.querySelector('.q-modal .section-title')), body: txt(document.querySelector('.q-modal')) };
       const type = v => { const i = document.querySelector('#frname-in'); i.focus(); i.value = v; i.dispatchEvent(new Event('input', { bubbles: true })); };
       const save = async () => {
@@ -5219,12 +5528,17 @@ const CANNED_BANK = (() => {
       return out;
     });
     if (r.terms.title !== 'قبل ما تختار اسمك' || r.terms.ok !== 'أوافق وكمّل' || r.terms.nameModal) throw new Error('نافذة الشروط: ' + JSON.stringify(r.terms));
-    for (const s of ['كلام مسيء', 'رقم تلفون أو رابط', 'تنتحل', 'ينوقف', 'يبلّغ'])
+    for (const s of ['كلام مسيء', 'رقم تلفون أو رابط', 'تنتحل', 'ينوقف', 'يبلّغ',
+                     'وبعد ما نراجعه للي تدزله طلب صداقة وللاعبين المسجّلين بنهاية المبارزة',
+                     'نراجع الأسماء والبلاغات ونتصرف خلال ٢٤ ساعة — ماكو تسامح ويّا الاسم المسيء أو المستخدم المسيء'])
       if (r.terms.body.indexOf(s) === -1) throw new Error('شروط الاسم ناقصة «' + s + '»: ' + r.terms.body);
+    /* الموافقة تنكتب بنسخة الشروط الجديدة (1.1) */
+    if (!r.accepted.payload || r.accepted.payload.terms_accepted_version !== '1.1' || r.accepted.version !== '1.1')
+      throw new Error('نسخة الشروط: ' + JSON.stringify(r.accepted));
     if (r.terms.frMsg) throw new Error('NAME_REQUIRED طلّع رسالة خطأ بدل نافذة الاسم: ' + r.terms.frMsg);
     if (!r.accepted.terms || !r.accepted.saved || r.accepted.termsOpen) throw new Error('الموافقة: ' + JSON.stringify(r.accepted));
     if (r.modal.title !== 'اختار اسم يشوفه أصدقاؤك') throw new Error('عنوان نافذة الاسم: ' + r.modal.title);
-    for (const s of ['من ٢ لـ٢٠ حرف', 'بلا أرقام تلفون أو روابط أو كلام مسيء', 'بالمبارزة نفسها ما يطلع'])
+    for (const s of ['من ٢ لـ٢٠ حرف', 'بلا أرقام تلفون أو روابط أو كلام مسيء', 'يطلع لأصدقائك؛ وبعد ما نراجعه، للي تدزله طلب وللاعبين بنهاية المبارزة.'])
       if (r.modal.body.indexOf(s) === -1) throw new Error('نافذة الاسم ناقصة «' + s + '»: ' + r.modal.body);
     /* (سطر القواعد بالنافذة بيه «من ٢ لـ٢٠» دايماً — فنفحص نص الخطأ نفسه) */
     if (r.short.called || r.short.text.indexOf('الاسم لازم يكون من ٢ لـ٢٠') === -1) throw new Error('اسم قصير: ' + JSON.stringify(r.short));
@@ -5251,7 +5565,7 @@ const CANNED_BANK = (() => {
       const scores = { 'host-aa': 100, 'guest-me': 300 };
       const REQ = 'a1b2c3d4-0000-4000-8000-00000000c0de';
       window.__profileRow = null;
-      state.user = { uid: 'u-lock', name: 'x', coins: 0, gamesPlayed: 0, totalPoints: 0, termsAcceptedAt: '2026-01-01T00:00:00Z' };
+      state.user = { uid: 'u-lock', name: 'x', coins: 0, gamesPlayed: 0, totalPoints: 0, termsAcceptedAt: '2026-01-01T00:00:00Z', termsVersion: '1.1' };
       window.__rpcCalls = [];
       window.__rpcMock = {
         tajammo_record_duel: () => ok({ ok: true, dup: false }),
@@ -5315,7 +5629,7 @@ const CANNED_BANK = (() => {
       const scores = { 'host-aa': 100, 'guest-me': 300, 'guest-cc': 200 };
       const REQ = 'a1b2c3d4-0000-4000-8000-00000000c0de';
       window.__profileRow = null;
-      state.user = { uid: 'u-locked', name: 'x', coins: 0, gamesPlayed: 0, totalPoints: 0, termsAcceptedAt: '2026-01-01T00:00:00Z' };
+      state.user = { uid: 'u-locked', name: 'x', coins: 0, gamesPlayed: 0, totalPoints: 0, termsAcceptedAt: '2026-01-01T00:00:00Z', termsVersion: '1.1' };
       friendsOnAuthChanged();
       /* شاشة الأصدقاء محمّلة من قبل واسمه بعده مو موقوف عندنا — NAME_LOCKED لازم يعلّمه موقوف */
       const unlocked = () => { friends.uid = 'u-locked';
@@ -5574,7 +5888,7 @@ const CANNED_BANK = (() => {
     const r = await p.evaluate(async () => {
       const { ok, until, txt, calls } = __t;
       window.__profileRow = null;
-      state.user = { uid: 'u-hdr', name: 'emailpart77', coins: 0, gamesPlayed: 0, termsAcceptedAt: '2026-01-01T00:00:00Z', duelGames: 0 };
+      state.user = { uid: 'u-hdr', name: 'emailpart77', coins: 0, gamesPlayed: 0, termsAcceptedAt: '2026-01-01T00:00:00Z', termsVersion: '1.1', duelGames: 0 };
       friendsOnAuthChanged();
       const load = async me => {
         window.__rpcMock = { tajammo_friend_requests_count: () => ok(0),
@@ -5614,9 +5928,87 @@ const CANNED_BANK = (() => {
       if (x.line.indexOf('اسمك موقوف لأنه خالف الشروط') === -1 || x.btn || x.me || x.panel.indexOf('اسم موقوف') !== -1)
         throw new Error('موقوف (' + k + '): ' + JSON.stringify(x));
     }
-    if (r.footer !== 'اسمك يطلع بس لأصدقائك وللي تدزله طلب — وبالمبارزة نفسها ماكو أسماء، بس أصدقائك يعرفون أي لاعب إنت.')
+    if (r.footer !== 'اسمك يطلع لأصدقائك، وبنهاية المبارزة للاعبين المسجّلين بعد ما نوافق عليه — أثناء اللعب ماكو أسماء.')
       throw new Error('النص تحت الشاشة: ' + r.footer);
     if (r.leak) throw new Error('اسم الحساب (من الإيميل) طلع بشاشة الأصدقاء');
+  });
+
+  /* me.review (tajammo_my_friends): سطر تحت اسمي لكل حالة. needs_terms = «وافق على الشروط
+     الجديدة» (نافذة الشروط بس — تكتب 1.1 بلا نافذة اسم)، واللي وافق على 1.0 بس يرجع يوافق
+     قبل ما يغيّر اسمه */
+  await step('شاشة أصدقائي: سطر مراجعة اسمي لكل حالة، «وافق على الشروط الجديدة» يكتب 1.1 بلا نافذة اسم، و1.0 ← الشروط قبل «غيّر»', async () => {
+    const p = await getFrPage();
+    const r = await p.evaluate(async () => {
+      const { ok, until, txt, calls, sleep } = __t;
+      window.__profileRow = null; window.__profileUpdate = null;
+      state.user = { uid: 'u-rev', name: 'x', coins: 0, gamesPlayed: 0, termsAcceptedAt: '2026-01-01T00:00:00Z', termsVersion: '1.0' };
+      friendsOnAuthChanged();
+      let review = 'pending';
+      window.__rpcMock = { tajammo_friend_requests_count: () => ok(0),
+        tajammo_my_friends: () => ok({ me: { name: review === 'locked' ? null : 'حيدر', has_name: review !== 'locked', locked: review === 'locked', review },
+                                       friends: [], incoming: [], outgoing_count: 0, blocked: [] }),
+        tajammo_set_friend_name: q => ok({ name: q.p_name }) };
+      const load = async () => {
+        openFriends();
+        await until(() => !friends.loading && friends.data, 3000, 'تحميل القائمة');
+        return { line: txt(document.querySelector('.fr-review')), btn: !!document.querySelector('#fr-terms-accept'),
+                 name: txt(document.querySelector('.fr-name-line')) };
+      };
+      const out = {};
+      for (const v of ['pending', 'approved', 'rejected', 'needs_terms', 'locked', 'weird']) { review = v; out[v] = await load(); }
+      // «وافق على الشروط الجديدة»
+      review = 'needs_terms'; await load();
+      window.__rpcCalls = [];
+      document.querySelector('#fr-terms-accept').click();
+      await until(() => state.showTermsModal && document.querySelector('#terms-ok'), 2000, 'نافذة الشروط');
+      out.terms = { title: txt(document.querySelector('.q-modal .section-title')), ok: txt(document.querySelector('#terms-ok')), body: txt(document.querySelector('.q-modal')) };
+      review = 'pending';
+      document.querySelector('#terms-ok').click();
+      await until(() => !state.showTermsModal && !friends.loading && friends.data && friends.data.me.review === 'pending', 3000, 'بعد الموافقة');
+      await sleep(50);
+      out.after = { payload: window.__profileUpdate, version: state.user.termsVersion, nameModal: !!friends.nameModal || !!document.querySelector('#frname-in'),
+                    line: txt(document.querySelector('.fr-review')), msg: txt(document.querySelector('.fr-msg')), loads: calls('tajammo_my_friends').length };
+      // وافق على 1.0 بس: «✏️ غيّر» يطلب الشروط أول
+      state.user.termsVersion = '1.0'; window.__profileUpdate = null;
+      review = 'approved'; await load();
+      document.querySelector('#fr-name-edit').click();
+      out.edit = { terms: !!state.showTermsModal, title: txt(document.querySelector('.q-modal .section-title')), nameIn: !!document.querySelector('#frname-in') };
+      document.querySelector('#terms-ok').click();
+      await until(() => document.querySelector('#frname-in'), 3000, 'نافذة الاسم بعد الشروط');
+      out.edit.version = state.user.termsVersion;
+      out.edit.payload = window.__profileUpdate;
+      // اسم جديد = ينتظر المراجعة
+      const i = document.querySelector('#frname-in'); i.value = 'حيدر علي'; i.dispatchEvent(new Event('input', { bubbles: true }));
+      document.querySelector('#frname-save').click();
+      await until(() => !friends.nameModal, 3000, 'حفظ الاسم');
+      out.edit.line = txt(document.querySelector('.fr-review'));
+      // آخر نسخة (1.1): ولا شروط
+      document.querySelector('#fr-name-edit').click();
+      out.noTerms = { terms: !!state.showTermsModal, nameIn: !!document.querySelector('#frname-in') };
+      document.querySelector('#frname-cancel').click();
+      goto('hub');
+      return out;
+    });
+    const want = {
+      pending: '⏳ اسمك بانتظار المراجعة — لحد ذاك الغرباء بالمبارزة، واللي تدزلهم طلب صداقة، يشوفونك «لاعب».',
+      approved: '✅ اسمك يبين للاعبين بنهاية المبارزة.',
+      rejected: 'اسمك ما انقبل يبين للغرباء (ولا للي تدزلهم طلب) — يبين لأصدقائك بس. تكدر تغيّره.',
+      needs_terms: 'اسمك يبين لأصدقائك بس. تريده يبين للاعبين بنهاية المبارزة (بعد مراجعتنا)؟ وافق على الشروط الجديدة',
+      locked: '', weird: ''
+    };
+    for (const k of Object.keys(want))
+      if (r[k].line !== want[k]) throw new Error('سطر المراجعة «' + k + '»: ' + JSON.stringify(r[k]));
+    if (!r.needs_terms.btn || r.pending.btn || r.approved.btn) throw new Error('زر «وافق على الشروط الجديدة» بغير مكانه');
+    if (r.locked.name.indexOf('اسمك موقوف لأنه خالف الشروط') === -1) throw new Error('الموقوف: ' + JSON.stringify(r.locked));
+    if (r.terms.title !== 'الشروط الجديدة لاسمك' || r.terms.ok !== 'أوافق' || r.terms.body.indexOf('وللاعبين المسجّلين بنهاية المبارزة') === -1 ||
+        r.terms.body.indexOf('خلال ٢٤ ساعة') === -1) throw new Error('نافذة الشروط الجديدة: ' + JSON.stringify(r.terms));
+    if (!r.after.payload || r.after.payload.terms_accepted_version !== '1.1' || r.after.version !== '1.1') throw new Error('الموافقة ما انكتبت 1.1: ' + JSON.stringify(r.after));
+    if (r.after.nameModal) throw new Error('«وافق على الشروط الجديدة» فتح نافذة الاسم');
+    if (r.after.line !== want.pending || r.after.msg.indexOf('انحفظت موافقتك') === -1 || r.after.loads < 1) throw new Error('بعد الموافقة: ' + JSON.stringify(r.after));
+    if (!r.edit.terms || r.edit.title !== 'قبل ما تختار اسمك' || r.edit.nameIn) throw new Error('1.0 ← «غيّر» بلا الشروط الجديدة: ' + JSON.stringify(r.edit));
+    if (r.edit.version !== '1.1' || !r.edit.payload || r.edit.payload.terms_accepted_version !== '1.1') throw new Error('1.0 ← الموافقة: ' + JSON.stringify(r.edit));
+    if (r.edit.line !== want.pending) throw new Error('اسم جديد لازم «بانتظار المراجعة»: ' + r.edit.line);
+    if (r.noTerms.terms || !r.noTerms.nameIn) throw new Error('بعد 1.1 «غيّر» بعده يطلب الشروط: ' + JSON.stringify(r.noTerms));
   });
 
   await step('شاشة أصدقائي: «قبول» بلا اسم ← نافذة الاسم بلا رسالة خطأ، وبعد الحفظ يعيد القبول؛ «رفض» ما يحتاج اسم', async () => {
@@ -5624,7 +6016,7 @@ const CANNED_BANK = (() => {
     const r = await p.evaluate(async ids => {
       const { ok, err, until, calls, txt } = __t;
       window.__profileRow = null;
-      state.user = { uid: 'u-acc', name: 'x', coins: 0, gamesPlayed: 0, termsAcceptedAt: '2026-01-01T00:00:00Z' };
+      state.user = { uid: 'u-acc', name: 'x', coins: 0, gamesPlayed: 0, termsAcceptedAt: '2026-01-01T00:00:00Z', termsVersion: '1.1' };
       friendsOnAuthChanged();
       window.__rpcCalls = [];
       let named = false;
@@ -5673,7 +6065,7 @@ const CANNED_BANK = (() => {
     const r = await p.evaluate(async ids => {
       const { ok, err, until, calls, txt, sleep } = __t;
       window.__profileRow = null;
-      state.user = { uid: 'u-lkd', name: 'x', coins: 0, gamesPlayed: 0, termsAcceptedAt: '2026-01-01T00:00:00Z' };
+      state.user = { uid: 'u-lkd', name: 'x', coins: 0, gamesPlayed: 0, termsAcceptedAt: '2026-01-01T00:00:00Z', termsVersion: '1.1' };
       friendsOnAuthChanged();
       window.__rpcCalls = [];
       /* التحميل الأول: اسمه بعده مو موقوف عندنا. بعد الضغط التحديث يفشل — فاللي
@@ -7788,7 +8180,7 @@ const CANNED_BANK = (() => {
      ورسالة واضحة إذا الدوال بعدها مو موجودة. admin.html مو بـwww (ما ينبني)،
      فنقدّمه من جذر المشروع، وعميل Supabase مزيّف خاص بيه.
      ====================================================================== */
-  console.log('\nلوحة الإدارة: إجبار التحديث');
+  console.log('\nلوحة الإدارة: إجبار التحديث، والأسماء والبلاغات');
   const ADMIN_SHIM = `
 window.supabase = { createClient: function(){
   var q = function(){
@@ -7820,6 +8212,14 @@ window.supabase = { createClient: function(){
         window.__gateDb[params.p_platform] = { force: params.p_force, min: params.p_min };
         return { data: { platform: params.p_platform, force: params.p_force, min: params.p_min, updated_at: '2026-12-17T00:00:00Z' }, error: null };
       }
+      /* تبويب «الأسماء والبلاغات» (names.sql): window.__modMissing = الدوال مو موجودة؛
+         window.__modMock[name](params) يرجّع {data, error}؛ والملخص من window.__modSummary */
+      if (/^tajammo_admin_/.test(name)) {
+        if (window.__modMissing) return { data: null, error: { code: 'PGRST202', message: 'Could not find the function public.' + name + ' in the schema cache' } };
+        var mm = window.__modMock && window.__modMock[name];
+        if (typeof mm === 'function') return await mm(params);
+        if (name === 'tajammo_admin_mod_summary' && window.__modSummary) return { data: JSON.parse(JSON.stringify(window.__modSummary)), error: null };
+      }
       return { data: null, error: null };
     },
     from: q, storage: { from: q }, channel: q, removeChannel: function(){}
@@ -7833,13 +8233,15 @@ window.supabase = { createClient: function(){
     if (url.includes('unpkg.com') && url.includes('supabase')) return route.fulfill({ status: 200, contentType: 'application/javascript', body: ADMIN_SHIM });
     return route.abort();
   });
-  const mkAdminPage = async role => {
+  /* extra: قيم (JSON) تنحط على window قبل ما تفتح الصفحة — مثلاً __modSummary للشارة */
+  const mkAdminPage = async (role, extra) => {
     const p = await adminCtx.newPage();
     p.on('pageerror', e => errors.push('PAGEERROR (لوحة الإدارة): ' + e.message));
-    await p.addInitScript(role => {
+    await p.addInitScript(({ role, extra }) => {
       window.__role = role;
       window.__gateDb = { android: { force: false, min: null }, ios: { force: true, min: '3.4' } };
-    }, role);
+      Object.assign(window, extra || {});
+    }, { role, extra: extra || null });
     await p.goto(BASE + '/admin.html', { waitUntil: 'domcontentloaded' });
     await p.waitForFunction(() => !document.getElementById('panel').classList.contains('hidden'), null, { timeout: 5000 });
     return p;
@@ -7970,6 +8372,129 @@ window.supabase = { createClient: function(){
         return out;
       });
       if (!r.btnHidden || !r.tabHidden || r.calls || !r.editor) throw new Error('المحرر: ' + JSON.stringify(r));
+    } finally { await p.close(); }
+  });
+
+  /* تبويب «👤 الأسماء والبلاغات» (names.sql + design.md §٥): للمشرف بس؛ الشارة تحمرّ بعد
+     ١٢ ساعة؛ القرارات ترسل p_name = النص الخام اللي انعرض (البلاغ: name_now)؛ STALE ← «حدّث»؛
+     الكلمة الممنوعة معاينة أول وبعدين «أضف» بنفس القيم؛ والأسماء والملاحظات نص بس */
+  const hoursAgo = h => new Date(Date.now() - h * 3600e3).toISOString();
+  const modCalls = (p, n) => p.evaluate(n => (window.__adminCalls || []).filter(c => c.name === n).map(c => c.params), n);
+
+  await step('لوحة الإدارة: «👤 الأسماء والبلاغات» — شارة حمرة بعد ١٢ ساعة، وافق/ارفض بـp_name الخام، البلاغ بـname_now، STALE، معاينة ← أضف، والنصوص حرفية', async () => {
+    const p = await mkAdminPage('admin', { __modSummary: { pending_names: 2, pending_consented: 1, open_reports: 1, flagged_names: 0,
+      oldest_pending_at: hoursAgo(13), oldest_open_report_at: hoursAgo(1) } });
+    try {
+      await p.waitForFunction(() => !document.getElementById('m-badge').classList.contains('hidden'), null, { timeout: 3000 });
+      const badge = await p.evaluate(() => ({ text: document.getElementById('m-badge').textContent, late: document.getElementById('m-badge').classList.contains('late'),
+                                              btn: !document.getElementById('tab-btn-m').classList.contains('hidden') }));
+      if (!badge.btn || badge.text !== '٣' || !badge.late) throw new Error('الشارة (٢ اسم + ١ بلاغ، أقدمها ١٣ ساعة): ' + JSON.stringify(badge));
+      await p.evaluate(({ t13, t1 }) => {
+        window.__xss = 0;
+        const RAW = ' <img src=x onerror="window.__xss=1"> ';
+        window.__modMock = {
+          tajammo_admin_names: () => ({ data: { items: [
+            { user_id: 'aaaaaaaa-0000-4000-8000-000000000001', name: RAW, status: 'pending', submitted_at: t13, consent: true, reports_total: 0, duel_games: 3 },
+            { user_id: 'aaaaaaaa-0000-4000-8000-000000000002', name: 'حيدر', status: 'pending', submitted_at: t1, consent: false, reports_total: 1, reports_open: 1 },
+            /* visible من السيرفر ما يعرف الفلتر ولا الشروط: «👁 يبين للغرباء هسه» بس إذا الاثنين تمام */
+            { user_id: 'aaaaaaaa-0000-4000-8000-000000000004', name: 'سارة', status: 'approved', visible: true, consent: false, decided_at: t1 },
+            { user_id: 'aaaaaaaa-0000-4000-8000-000000000005', name: 'كلمة', status: 'approved', visible: true, consent: true, problem: 'NAME_OFFENSIVE', decided_at: t1 },
+            { user_id: 'aaaaaaaa-0000-4000-8000-000000000006', name: 'علي', status: 'approved', visible: true, consent: true, decided_at: t1 }
+          ] }, error: null }),
+          tajammo_admin_reports: () => ({ data: { items: [
+            { id: 'bbbbbbbb-0000-4000-8000-000000000077', status: 'open', reason: 'name', source: 'duel', created_at: t1, note: '<b>ملاحظة</b>', name_then: 'قديم', name_now: 'جديد ',
+              name_status: 'pending', name_visible: false, against_total: 2, against_reporters: 2, against_open: 1, reporter_30d: 1,
+              reported_user: 'aaaaaaaa-0000-4000-8000-000000000003', game_id: 'abcdefabcdefabcdefab' }
+          ] }, error: null }),
+          /* نفس أشكال names.sql بالضبط */
+          tajammo_admin_name_decide: q => q.p_user.slice(-1) === '2' ? { data: null, error: { message: 'STALE' } }
+            : { data: { user_id: q.p_user, name: q.p_name, state: q.p_approve ? 'approve' : q.p_lock ? 'lock' : 'reject', reports_closed: 0, locked: !!q.p_lock }, error: null },
+          /* أول ضغطة تسدّ البلاغ؛ بعدها already: true (مشرف ثاني سدّه) — بس «ارفض/أوقف الاسم» ينطبق بالسيرفر حتى هيچ */
+          tajammo_admin_report_close: () => ({ data: (window.__rcN = (window.__rcN || 0) + 1) === 1 ? { closed: 1, already: false } : { closed: 0, already: true }, error: null }),
+          tajammo_admin_ban_term: q => ({ data: { term: q.p_term, whole_word: q.p_whole_word, exact: q.p_exact, exists: false, hides: 2,
+                                                  sample: ['<i>س</i>', 'ب'], applied: q.p_apply }, error: null })
+        };
+      }, { t13: hoursAgo(13), t1: hoursAgo(1) });
+      await p.click('#tab-btn-m');
+      await p.waitForFunction(() => document.querySelectorAll('#m-n-list [data-act]').length && document.querySelectorAll('#m-r-list [data-act]').length, null, { timeout: 3000 });
+      const shown = await p.evaluate(() => ({ head: document.getElementById('m-head').textContent, tab: !document.getElementById('tab-m').classList.contains('hidden'),
+        tags: document.querySelectorAll('#m-n-list img, #m-n-list b, #m-n-list i, #m-r-list img, #m-r-list b, #m-r-list i').length, xss: window.__xss,
+        names: [...document.querySelectorAll('#m-n-list .m-name')].map(e => e.textContent),
+        note: (document.querySelector('#m-r-list .fb-note') || {}).textContent || '' }));
+      if (!shown.tab || shown.head.indexOf('١٢ ساعة') === -1) throw new Error('رأس التبويب: ' + JSON.stringify(shown));
+      if (shown.tags || shown.xss) throw new Error('اسم أو ملاحظة انقرت كـHTML: ' + JSON.stringify(shown));
+      if (shown.names[0] !== ' <img src=x onerror="window.__xss=1"> ' || shown.note.indexOf('<b>ملاحظة</b>') === -1) throw new Error('النص مو حرفي: ' + JSON.stringify(shown));
+      /* 👁: ما وافق على 1.1 ← بطلباته بس؛ ما يعبر الفلتر ← ولا 👁؛ الاثنين تمام ← «يبين للغرباء هسه» */
+      const eye = await p.evaluate(() => [2, 3, 4].map(i => document.querySelector('#m-n-list [data-i="' + i + '"]').textContent));
+      if (eye[0].indexOf('👁 يبين بطلباته بس (مو للغرباء بالمبارزة)') === -1 || eye[0].indexOf('يبين للغرباء هسه') !== -1 ||
+          eye[1].indexOf('👁') !== -1 || eye[2].indexOf('👁 يبين للغرباء هسه') === -1) throw new Error('علامة 👁: ' + JSON.stringify(eye));
+      /* ✅ وافق: p_name = النص الخام (بلا trim) */
+      await p.click('#m-n-list [data-i="0"] [data-act="approve"]');
+      await p.waitForFunction(() => /انوافق/.test(document.getElementById('m-msg').textContent), null, { timeout: 3000 });
+      const dec = await modCalls(p, 'tajammo_admin_name_decide');
+      if (JSON.stringify(dec) !== JSON.stringify([{ p_user: 'aaaaaaaa-0000-4000-8000-000000000001', p_name: ' <img src=x onerror="window.__xss=1"> ', p_approve: true, p_lock: false }]))
+        throw new Error('قيم الموافقة: ' + JSON.stringify(dec));
+      /* ❌ ارفض على اسم تغيّر (STALE) ← «حدّث»، والصف ينقفل */
+      await p.click('#m-n-list [data-i="1"] [data-act="reject"]');
+      await p.waitForFunction(() => /حدّث/.test(document.getElementById('m-msg').textContent), null, { timeout: 3000 });
+      const stale = await p.evaluate(() => ({ call: (window.__adminCalls || []).filter(c => c.name === 'tajammo_admin_name_decide')[1].params,
+        dis: [...document.querySelectorAll('#m-n-list [data-i="1"] [data-act]')].every(b => b.disabled), msg: document.getElementById('m-msg').textContent }));
+      if (JSON.stringify(stale.call) !== JSON.stringify({ p_user: 'aaaaaaaa-0000-4000-8000-000000000002', p_name: 'حيدر', p_approve: false, p_lock: false }) || !stale.dis)
+        throw new Error('STALE: ' + JSON.stringify(stale));
+      /* البلاغ: «ارفض الاسم» يرسل name_now اللي انعرض */
+      await p.click('#m-r-list [data-i="0"] [data-act="name_rejected"]');
+      await p.waitForFunction(() => /انسدّ/.test(document.getElementById('m-msg').textContent), null, { timeout: 3000 });
+      const rc = await modCalls(p, 'tajammo_admin_report_close');
+      if (JSON.stringify(rc) !== JSON.stringify([{ p_report: 'bbbbbbbb-0000-4000-8000-000000000077', p_action: 'name_rejected', p_all_for_user: false, p_name: 'جديد ' }])) throw new Error('قيم البلاغ: ' + JSON.stringify(rc));
+      /* already: true (القائمة قديمة — مشرف ثاني سدّه): «أوقف الاسم» بعده ينطبق بالسيرفر، فالرسالة تكولها */
+      const rcOpen = () => p.waitForFunction(() => { const b = document.querySelector('#m-r-list [data-i="0"] [data-act="dismissed"]'); return b && !b.disabled; }, null, { timeout: 3000 });
+      await rcOpen();
+      await p.click('#m-r-list [data-i="0"] [data-act="name_locked"]');
+      await p.waitForFunction(() => /انسدّ قبل/.test(document.getElementById('m-msg').textContent), null, { timeout: 3000 });
+      const alreadyName = await p.evaluate(() => document.getElementById('m-msg').textContent);
+      await rcOpen();
+      await p.click('#m-r-list [data-i="0"] [data-act="dismissed"]');
+      await p.waitForFunction(() => (window.__rcN || 0) >= 3 && /انسدّ قبل/.test(document.getElementById('m-msg').textContent), null, { timeout: 3000 });
+      const alreadyPlain = await p.evaluate(() => document.getElementById('m-msg').textContent);
+      if (alreadyName.indexOf('انوقف الاسم «جديد » انطبق هسه') === -1) throw new Error('already ويّا إيقاف الاسم: ' + alreadyName);
+      if (alreadyPlain.indexOf('انطبق') !== -1 || alreadyPlain.indexOf('القائمة تحدّثت') === -1) throw new Error('already ويّا «تجاهل»: ' + alreadyPlain);
+      await rcOpen();
+      /* كلمة ممنوعة: «أضف» مقفول لحد المعاينة، وبعدها نفس القيم بـp_apply=true */
+      const addOff = await p.evaluate(() => document.getElementById('m-term-add').disabled);
+      await p.fill('#m-term', 'كلمة');
+      await p.click('#m-term-prev');
+      await p.waitForFunction(() => !document.getElementById('m-term-add').disabled, null, { timeout: 3000 });
+      const prevOut = await p.evaluate(() => ({ out: document.getElementById('m-term-out').textContent, tags: document.querySelectorAll('#m-term-out i').length }));
+      await p.click('#m-term-add');
+      await p.waitForFunction(() => /انضافت/.test(document.getElementById('m-term-msg').textContent), null, { timeout: 3000 });
+      const bt = await modCalls(p, 'tajammo_admin_ban_term');
+      if (!addOff) throw new Error('«أضف» مفتوح قبل المعاينة');
+      if (prevOut.tags || prevOut.out.indexOf('<i>س</i>') === -1) throw new Error('أمثلة المعاينة مو نص: ' + JSON.stringify(prevOut));
+      if (JSON.stringify(bt) !== JSON.stringify([{ p_term: 'كلمة', p_whole_word: true, p_exact: false, p_apply: false }, { p_term: 'كلمة', p_whole_word: true, p_exact: false, p_apply: true }]))
+        throw new Error('قيم الكلمة الممنوعة: ' + JSON.stringify(bt));
+    } finally { await p.close(); }
+  });
+
+  await step('لوحة الإدارة: المحرر ما يشوف «الأسماء والبلاغات» ولا ينادي دوالها؛ والدوال مو موجودة ← «لازم ينطبق names.sql»', async () => {
+    const ed = await mkAdminPage('editor', { __modSummary: { pending_names: 5, open_reports: 5, oldest_pending_at: hoursAgo(30), oldest_open_report_at: hoursAgo(30) } });
+    try {
+      const r = await ed.evaluate(async () => {
+        const out = { btnHidden: document.getElementById('tab-btn-m').classList.contains('hidden'), badgeHidden: document.getElementById('m-badge').classList.contains('hidden') };
+        document.getElementById('tab-btn-m').click();            // حتى لو انضغط برمجياً
+        await new Promise(r => setTimeout(r, 200));
+        out.tabHidden = document.getElementById('tab-m').classList.contains('hidden');
+        out.calls = (window.__adminCalls || []).filter(c => /^tajammo_admin_/.test(c.name)).map(c => c.name);
+        return out;
+      });
+      if (!r.btnHidden || !r.tabHidden || !r.badgeHidden || r.calls.length) throw new Error('المحرر: ' + JSON.stringify(r));
+    } finally { await ed.close(); }
+    const p = await mkAdminPage('admin', { __modMissing: true });
+    try {
+      await p.click('#tab-btn-m');
+      await p.waitForFunction(() => /names\.sql/.test(document.getElementById('m-msg').textContent), null, { timeout: 3000 });
+      const r = await p.evaluate(() => ({ badgeHidden: document.getElementById('m-badge').classList.contains('hidden'),
+                                          lists: document.querySelectorAll('#m-n-list [data-act], #m-r-list [data-act]').length }));
+      if (!r.badgeHidden || r.lists) throw new Error('الدوال مو موجودة: ' + JSON.stringify(r));
     } finally { await p.close(); }
   });
   await adminCtx.close();
@@ -8663,12 +9188,16 @@ window.supabase = { createClient: function(){
       await staff.waitForFunction(() => duel.phase === 'end', null, { timeout: 10000 });
       await player.waitForFunction(() => /انحفظ سكورك/.test(document.body.innerText) && __rpcCalls.some(c => c.name === 'tajammo_duel_members'), null, { timeout: 6000 });
       await player.waitForTimeout(400);
-      const pe = await player.evaluate(() => ({ fr: document.querySelectorAll('[data-fr-add], .duel-fr').length, rec: __rpcCalls.filter(c => c.name === 'tajammo_record_duel').length }));
+      const pe = await player.evaluate(() => ({ fr: document.querySelectorAll('[data-fr-add], .duel-fr').length, rec: __rpcCalls.filter(c => c.name === 'tajammo_record_duel').length,
+        mod: document.querySelectorAll('.duel-mod, [data-dm-report], [data-dm-block]').length,
+        labels: [...document.querySelectorAll('.duel-ranklist .duel-rankname > span')].map(e => e.textContent.replace(/\s+/g, ' ').trim()) }));
       const se = await staff.evaluate(() => ({ phase: STAFF.phase, duel: duel.phase, user: state.user, rec: duel.rec && duel.rec.status,
         shown: ['#app .topbar', '#duel-next', '#duel-signin', '.duel-rec', '.duel-fr', '#duel-new', '#duel-hub', '#duel-random']
           .filter(s => { const e = document.querySelector(s); return e && getComputedStyle(e).display !== 'none'; }) }));
       if (se.phase !== 'game' || se.duel !== 'end') throw new Error('الفريق لازم بعده بالنهاية وقت الفحص: ' + JSON.stringify(se));
       if (pe.fr) throw new Error('صداقة ويّا الفريق ظهرت عند اللاعب');
+      /* الفريق بلا حساب: اللاعب يشوفه «لاعب ٢» بالنهاية، بلا 🚩/🚫 */
+      if (pe.mod || pe.labels.indexOf('لاعب ٢') === -1) throw new Error('الفريق بنهاية اللاعب: ' + JSON.stringify(pe));
       if (pe.rec !== 1) throw new Error('سكور اللاعب ما انحفظ');
       if (se.user !== null || se.rec !== 'signin') throw new Error('صفحة الفريق عندها حساب باللعبة: ' + JSON.stringify(se));
       if (se.shown.length) throw new Error('أزرار ما إلها مكان بصفحة الفريق ظاهرة: ' + se.shown.join(' '));

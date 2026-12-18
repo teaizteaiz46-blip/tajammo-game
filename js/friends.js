@@ -5,15 +5,19 @@
  * هنا شاشة «أصدقائي»: الطلبات اللي وصلتك، أصدقائك وإحصائياتهم بالمبارزة،
  * والمحظورين.
  *
- * الاسم: بالمبارزة نفسها ماكو أسماء أبداً (قرار صاحب التطبيق). الاسم اللي
- * يطلع لأصدقائك وللي تدزله طلب هو «اسم الأصدقاء» — اسم منفصل يختاره
- * اللاعب بنفسه (friend_name)، مو اسم الحساب ولا الإيميل. لحد ما يختاره
+ * الاسم: «اسم الأصدقاء» — اسم منفصل يختاره اللاعب بنفسه (friend_name)، مو اسم
+ * الحساب ولا الإيميل. أصدقاؤه يشوفونه دايماً؛ وبعد ما يراجعه المشرف ويوافق عليه
+ * (قرار صاحب التطبيق 2026-12-18) يبين هم للي يدزله طلب، وللاعبين المسجّلين
+ * بشاشة نهاية المبارزة بس — أثناء اللعب ماكو أسماء أبداً (js/game-duel.js).
+ * لحد الموافقة الغريب يشوفه «لاعب» (أو «لاعب ٢» بالمبارزة)، وحالة المراجعة
+ * تبين تحت اسمه هنا (me.review من tajammo_my_friends). لحد ما يختار اسم
  * يطلع «لاعب»، والسيرفر ما يخليه يدز طلب أو يقبل واحد بلاه (NAME_REQUIRED)
  * — فنفتحله نافذة الاسم (friendsEnsureName) ونعيد نفس الشغلة بعدها.
  * وبما إنه نص يكتبه المستخدم ويشوفه غيره، لازم الثلاثة (Apple 1.2): يوافق
  * على الشروط قبل ما يختاره، السيرفر يفلتره (tajammo_name_problem — كلام
  * مسيء، أرقام تلفون، روابط) ويكدر يوقفه (friend_name_locked)، وبكل اسم أكو
- * «بلاغ» و«حظر» — حتى بالطلب اللي يوصلك قبل ما تقبله.
+ * «بلاغ» و«حظر» — حتى بالطلب اللي يوصلك قبل ما تقبله، وجنب كل لاعب مسجّل
+ * بنهاية المبارزة («🚩 بلّغ» بنفس نافذة البلاغ هنا، بالرقم مو بالحساب).
  * اللي اسمه موقوف: الطلب والقبول يرجعون NAME_LOCKED (السيرفر يفحصه قبل
  * NAME_REQUIRED) — نكتبله «اسمك موقوف لأنه خالف الشروط» بس، بلا نافذة
  * الاسم (ما يكدر يغيّره أصلاً). الرفض يمشي عادي.
@@ -30,6 +34,8 @@ const FRIEND_NAME_MAX_LEN = 20;
 const FRIEND_COUNT_TTL_MS = 60 * 1000;      // عدد الطلبات بالرئيسية: مرة بالدقيقة أقصى شي
 const FRIEND_RESUME_MS = 15 * 1000;         // رجع للتطبيق: نحدّث إذا فات هالكثر من آخر مرة
 const FRIEND_ID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+/* حالة مراجعة اسمي للغرباء (me.review) — غيرها = null (ولا سطر) */
+const FRIEND_REVIEW_STATUSES = ['pending', 'approved', 'rejected', 'needs_terms', 'locked'];
 
 const friends = {
   uid: null,          // الحساب اللي البيانات إله — تبدّل الحساب = تنمسح
@@ -42,7 +48,11 @@ const friends = {
   msg: null,          // { text, err }
   busy: {},           // id ← true: طلب شغّال على هذا الشخص
   confirm: null,      // { id, act: 'remove' | 'block' } — تأكيد بنفس السطر
-  report: null,       // نافذة البلاغ: { id, name, reason, note, block, busy, error, done, blocked }
+  /* نافذة البلاغ — نسختين: kind 'user' (شاشة الأصدقاء، بالحساب): { id, name, ... }
+     أو kind 'duel' (نهاية المبارزة، بالرقم): { gid, slot, label, name, ... }؛ والباقي
+     للثنتين: { reason, note, block, busy, error, done, blocked, already } */
+  report: null,
+  termsOnly: false,   // نافذة الشروط انفتحت من «وافق على الشروط الجديدة» (بلا نافذة اسم بعدها)
   nameModal: null,    // نافذة «اسم الأصدقاء»: { value, busy, error, locked }
   gateFrom: null,     // منين انفتحت نافذة الاسم (أو الشروط قبلها): 'duel' | 'friends'
   keepName: '',       // اللي كتبه قبل ما نرجّعه للشروط (TERMS_REQUIRED) — يرجع بالنافذة بعدها
@@ -96,14 +106,16 @@ function friendId(v){ return typeof v === 'string' && FRIEND_ID_RE.test(v) ? v :
 /* الشكل: أرقام من متجر الكوينز بس — نفس فلتر المبارزة (رقم ما نعرفه = افتراضي) */
 function friendLook(x){ return duelSafeLook({ a: x.avatar, f: x.frame, t: x.title }); }
 
-/* اسمي: { name, has_name, locked } من السيرفر. الموقوف ما إله اسم يطلع،
-   وإذا has_name ما وصل (رد قديم) نعتبره موجود إذا أكو اسم */
+/* اسمي: { name, has_name, locked, review } من السيرفر. الموقوف ما إله اسم يطلع،
+   وإذا has_name ما وصل (رد قديم) نعتبره موجود إذا أكو اسم. review: حالة مراجعته
+   للغرباء — من القائمة بس، وغيرها (أو سيرفر قديم بلاها) = null */
 function friendsSanitizeMe(m){
   m = (m && typeof m === 'object') ? m : {};
   const locked = m.locked === true;
   const name = friendStr(m.name, FRIEND_NAME_MAX);
   const has = !locked && !!name && (typeof m.has_name === 'boolean' ? m.has_name : true);
-  return { name: has ? name : '', has_name: has, locked };
+  const review = FRIEND_REVIEW_STATUSES.indexOf(m.review) !== -1 ? m.review : null;
+  return { name: has ? name : '', has_name: has, locked, review };
 }
 
 function friendsSanitize(d){
@@ -241,7 +253,7 @@ async function friendsLoad(){
    NAME_REQUIRED): نعلّمه موقوف عندنا هم، فشاشة الأصدقاء تكتب «اسمك موقوف»
    وما نفتح نافذة الاسم أبداً — بس رسالة (friendErrorText) */
 function friendsMarkLocked(uid){
-  if(friends.data && friends.uid === uid) friends.data.me = { name: '', has_name: false, locked: true };
+  if(friends.data && friends.uid === uid) friends.data.me = { name: '', has_name: false, locked: true, review: 'locked' };
 }
 
 /* أي عملية على شخص: نمنع الضغط المكرر، وبعدها نعيد تحميل القائمة من السيرفر.
@@ -293,15 +305,44 @@ function friendsUnblock(id){
 
 function openFriendReport(id, name){
   if(!friendId(id)) return;
-  friends.report = { id, name: name || 'لاعب', reason: '', note: '', block: false, busy: false, error: '', done: false, blocked: false };
+  friends.report = { kind: 'user', id, name: name || 'لاعب', reason: '', note: '', block: false, busy: false, error: '', done: false, blocked: false, already: false };
   render();
 }
 
+/* «🚩 بلّغ» جنب لاعب بنهاية المبارزة (js/game-duel.js): نفس النافذة، بس بالرقم
+   (gid + slot) — السيرفر يحلّه لحساب داخل مجموعتي بس، والمتصفح ما يعرف حساب
+   اللاعب أبداً. label = «لاعب ٢»، name = اسمه إذا كان يبين بالشاشة (من السيرفر) */
+function openDuelReport(gid, slot, label, name){
+  slot = parseInt(slot, 10);
+  if(!state.user || typeof gid !== 'string' || !DUEL_GID_RE.test(gid) || !(slot >= 1 && slot <= DUEL_MAX_PLAYERS)) return;
+  friends.report = { kind: 'duel', gid, slot, label: label || 'لاعب', name: typeof name === 'string' ? name : '',
+                     reason: '', note: '', block: false, busy: false, error: '', done: false, blocked: false, already: false };
+  render();
+}
+
+/* جولة جديدة أو طلعة من المبارزة (duelCloseEndModals): نافذة البلاغ مال الجولة اللي
+   فاتت تنسد — بلا رسم */
+function friendsCloseDuelReport(){
+  if(friends.report && friends.report.kind === 'duel') friends.report = null;
+}
+
 function closeFriendReport(){
-  const blocked = friends.report && friends.report.blocked;
+  const r = friends.report;
   friends.report = null;
   render();
-  if(blocked) friendsLoad();
+  /* شاشة الأصدقاء: الحظر شال اللاعب من القائمة. بالمبارزة duelOnReported حدّثت الصف */
+  if(r && r.blocked && r.kind !== 'duel') friendsLoad();
+}
+
+/* رسائل البلاغ/الحظر من نهاية المبارزة (tajammo_duel_report / tajammo_duel_block) —
+   نفس رموز طلب الصداقة، بس الجملة تناسب الشغلة */
+function friendDuelModErrorText(code, act){
+  const block = act === 'block';
+  switch(code){
+    case 'NOT_IN_GAME': return 'ما تكدر ' + (block ? 'تحظر' : 'تبلّغ') + ' من هاي المبارزة — لازم سكورك ينحفظ بيها، وخلال يوم من اللعب.';
+    case 'UNAVAILABLE': return block ? 'ما تكدر تحظر هذا اللاعب.' : 'ما تكدر تبلّغ عن هذا اللاعب.';
+    default:            return friendErrorText(code);
+  }
 }
 
 async function submitFriendReport(){
@@ -310,16 +351,27 @@ async function submitFriendReport(){
   if(!r.reason){ r.error = 'اختار سبب البلاغ.'; render(); return; }
   if(!sb || !state.user){ r.error = 'تحتاج اتصال إنترنت وحساب حتى ترسل البلاغ.'; render(); return; }
   r.busy = true; r.error = ''; render();
+  const note = (r.note || '').trim().slice(0, FRIEND_NOTE_MAX);
   try{
-    const note = (r.note || '').trim().slice(0, FRIEND_NOTE_MAX);
-    await tajammoRpc('tajammo_report_user', { p_user: r.id, p_reason: r.reason, p_note: note || null });
-    if(r.block){
-      try{ await tajammoRpc('tajammo_block_user', { p_user: r.id }); r.blocked = true; }
-      catch(e){ r.blockFailed = true; }
+    if(r.kind === 'duel'){
+      const data = await tajammoRpc('tajammo_duel_report', { p_game_id: r.gid, p_slot: r.slot, p_reason: r.reason, p_note: note || null });
+      r.already = !!(data && data.already === true);
+      if(r.block){
+        try{ await tajammoRpc('tajammo_duel_block', { p_game_id: r.gid, p_slot: r.slot }); r.blocked = true; }
+        catch(e){ r.blockFailed = true; }
+      }
+      /* الصف ببطاقة النهاية: «🚩» يختفي، والحظر يشيل الاسم فوراً */
+      if(typeof duelOnReported === 'function') duelOnReported(r.gid, r.slot, r.blocked);
+    } else {
+      await tajammoRpc('tajammo_report_user', { p_user: r.id, p_reason: r.reason, p_note: note || null });
+      if(r.block){
+        try{ await tajammoRpc('tajammo_block_user', { p_user: r.id }); r.blocked = true; }
+        catch(e){ r.blockFailed = true; }
+      }
     }
     r.done = true;
   }catch(e){
-    r.error = friendErrorText(e && e.code);
+    r.error = r.kind === 'duel' ? friendDuelModErrorText(e && e.code, 'report') : friendErrorText(e && e.code);
   }
   r.busy = false;
   if(friends.report === r) render();
@@ -345,8 +397,10 @@ function friendsEnsureName(onDone, from){
   friendsNameAfter = typeof onDone === 'function' ? onDone : null;
   friends.gateFrom = from === 'duel' ? 'duel' : 'friends';
   friends.nameModal = null;
-  if(typeof needsTermsAcceptance === 'function' && needsTermsAcceptance()){
-    /* الاسم نص يشوفه غيره — موافقة صريحة على الشروط قبله (مثل نشر فئة) */
+  friends.termsOnly = false;
+  if(typeof needsTermsUpdate === 'function' && needsTermsUpdate()){
+    /* الاسم نص يشوفه غيره — موافقة صريحة على آخر نسخة من الشروط قبله (1.1: يبين
+       بنهاية المبارزة بعد المراجعة). اللي وافق على 1.0 بس يرجع يوافق */
     state.showTermsModal = true;
     state.termsFor = 'friends';
     state.termsError = '';
@@ -364,15 +418,40 @@ function friendsOpenNameModal(){
   render();
 }
 
-/* من نافذة الشروط (custom-topics.js): وافق ← نكمل للاسم، رجع ← نلغي */
+/* من نافذة الشروط (custom-topics.js): وافق ← نكمل للاسم، رجع ← نلغي.
+   «وافق على الشروط الجديدة» (termsOnly): عنده اسم أصلاً — بس نحدّث القائمة حتى
+   حالة المراجعة تتبدّل (needs_terms ← pending أو approved) */
 function friendsAfterTerms(){
   if(!state.user || !friends.gateFrom) return;
+  if(friends.termsOnly){
+    friends.termsOnly = false;
+    friends.gateFrom = null;
+    friends.msg = { text: 'انحفظت موافقتك ✓ — اسمك يبين للاعبين بنهاية المبارزة بعد ما نراجعه.', err: false };
+    friendsLoad();
+    return;
+  }
   friendsOpenNameModal();
 }
 function friendsCancelTerms(){
   friends.gateFrom = null;
   friends.keepName = '';
+  friends.termsOnly = false;
   friendsNameAfter = null;
+}
+
+/* «وافق على الشروط الجديدة» (سطر الحالة needs_terms): نافذة الشروط بس، بلا نافذة اسم */
+function friendsAcceptNewTerms(){
+  if(!state.user) return;
+  friendsNameAfter = null;
+  friends.nameModal = null;
+  friends.keepName = '';
+  friends.gateFrom = 'friends';
+  friends.termsOnly = true;
+  friends.msg = null;
+  state.showTermsModal = true;
+  state.termsFor = 'friends';
+  state.termsError = '';
+  render();
 }
 
 /* سد نافذة الاسم (والشروط إذا انفتحت عشانها) — بلا رسم. from: نسد بس إذا
@@ -382,6 +461,7 @@ function friendsCloseGate(from){
   friends.nameModal = null;
   friends.gateFrom = null;
   friends.keepName = '';
+  friends.termsOnly = false;
   friendsNameAfter = null;
   if(state.showTermsModal && state.termsFor === 'friends'){
     state.showTermsModal = false;
@@ -415,6 +495,7 @@ async function submitFriendName(){
     /* السيرفر ما عنده موافقتي (مثلاً حفظها ما وصل): نرجّعه لنافذة الشروط،
        وبعد ما يوافق ترجع نافذة الاسم بنفس اللي كتبه ونفس الشغلة اللي بعدها */
     state.user.termsAcceptedAt = null;
+    state.user.termsVersion = null;
     friends.keepName = name;
     friends.nameModal = null;
     state.showTermsModal = true;
@@ -434,7 +515,13 @@ async function submitFriendName(){
     return;
   }
   const saved = friendStr(data && data.name, FRIEND_NAME_MAX) || name;
-  if(friends.data && friends.uid === uid) friends.data.me = { name: saved, has_name: true, locked: false };
+  if(friends.data && friends.uid === uid){
+    /* اسم جديد = ينتظر المراجعة (الغرباء يشوفون «لاعب» لحد الموافقة). نفس الاسم = حالته
+       مثل ما چانت. التحميل الجاي من السيرفر يصحّحها (مثلاً رجع لآخر اسم انوافق عليه) */
+    const prev = friends.data.me || {};
+    const review = (prev.has_name && prev.name === saved) ? (prev.review || null) : 'pending';
+    friends.data.me = { name: saved, has_name: true, locked: false, review };
+  }
   const after = friendsNameAfter;
   const from = friends.gateFrom;
   friends.nameModal = null;
@@ -463,7 +550,7 @@ function renderFriendNameModal(){
   }
   const box = el(`<div class="q-modal" style="max-width:420px; text-align:right;">
     <div class="section-title">اختار اسم يشوفه أصدقاؤك</div>
-    <div class="section-sub" style="margin-bottom:12px;">يطلع بس لأصدقائك وللي تدزله طلب صداقة — وبالمبارزة نفسها ما يطلع أبداً.</div>
+    <div class="section-sub" style="margin-bottom:12px;">يطلع لأصدقائك؛ وبعد ما نراجعه، للي تدزله طلب وللاعبين بنهاية المبارزة.</div>
     <div class="field">
       <input type="text" id="frname-in" maxlength="${FRIEND_NAME_MAX_LEN}" placeholder="مثلاً: أبو علي" autocomplete="off"
              value="${escapeAttr(m.value || '')}"/>
@@ -484,23 +571,34 @@ function renderFriendNameModal(){
   return overlay;
 }
 
-/* يُنادى من render(): نافذة الاسم (على شاشتها بس)، أو نافذة البلاغ (فوق شاشة الأصدقاء) */
+/* يُنادى من render(): نافذة الاسم (على شاشتها بس)، أو نافذة البلاغ — فوق شاشة الأصدقاء
+   (kind 'user')، أو فوق بطاقة نهاية نفس الجولة بالمبارزة (kind 'duel') */
 function renderFriendsOverlay(){
   if(!state.user) return null;
   if(friends.nameModal){
     const screen = friends.gateFrom === 'duel' ? 'duel-end' : 'friends';
     if(state.screen === screen) return renderFriendNameModal();
   }
-  if(!friends.report || state.screen !== 'friends') return null;
   const r = friends.report;
+  if(!r) return null;
+  const duelKind = r.kind === 'duel';
+  if(state.screen !== (duelKind ? 'duel-end' : 'friends')) return null;
+  if(duelKind && (typeof duel === 'undefined' || duel.gid !== r.gid)) return null;   // جولة ثانية (duelCloseEndModals تسدها)
+  /* «منو»: شاشة الأصدقاء اسمه؛ المبارزة رقمه، واسمه جنبه إذا چان يبين (من السيرفر — نهرّبه) */
+  const who = duelKind
+    ? (r.name ? `«<bdi>${escapeHtml(r.name)}</bdi>» · ${escapeHtml(r.label)}` : `«${escapeHtml(r.label)}»`)
+    : `«${escapeAttr(r.name)}»`;
   const overlay = el(`<div class="overlay"></div>`);
   if(r.done){
+    const blockedText = duelKind
+      ? '<br>وحظرناه — ما تشوفون أسماء بعض، وما يجمعكم البحث العشوائي (إذا الثنين مسجّلين دخول)، وما يكدر يدزلك طلب.'
+      : '<br>وحظرناه — ما يكدر يضيفك وما يطلع عندك.';
     const done = el(`<div class="q-modal" style="max-width:400px; text-align:center;">
       <div style="font-size:38px; margin-bottom:8px;">✓</div>
-      <div class="section-title" style="justify-content:center;">وصلنا بلاغك</div>
+      <div class="section-title" style="justify-content:center;">${r.already ? 'بلّغت عليه قبل بهاي الجولة' : 'وصلنا بلاغك'}</div>
       <p style="color:var(--muted); font-size:14px; margin-bottom:18px;">
-        راح نراجعه، وإذا الاسم مسيء ينوقف.${r.blocked ? '<br>وحظرناه — ما يكدر يضيفك وما يطلع عندك.' : ''}
-        ${r.blockFailed ? '<br>بس الحظر ما صار — جرّبه من القائمة.' : ''}
+        ${r.already ? 'بلاغك الأول وصلنا — نراجعه خلال ٢٤ ساعة.' : 'راح نراجعه، وإذا الاسم مسيء ينوقف.'}${r.blocked ? blockedText : ''}
+        ${r.blockFailed ? (duelKind ? '<br>بس الحظر ما صار — جرّب «🚫 احظر» جنبه.' : '<br>بس الحظر ما صار — جرّبه من القائمة.') : ''}
       </p>
       <div class="btn-row" style="justify-content:center; margin-top:0;">
         <button class="btn btn-gold" id="frep-close">تم</button>
@@ -512,7 +610,7 @@ function renderFriendsOverlay(){
   }
   const modal = el(`<div class="q-modal" style="max-width:440px; text-align:right;">
     <div class="section-title">بلّغ عن لاعب</div>
-    <div class="section-sub">«${escapeAttr(r.name)}» — شنو المشكلة؟</div>
+    <div class="section-sub">${who} — شنو المشكلة؟</div>
     <div id="frep-reasons" style="display:flex; flex-direction:column; gap:7px; margin-bottom:14px;"></div>
     <div class="field">
       <input type="text" id="frep-note" maxlength="${FRIEND_NOTE_MAX}"
@@ -522,7 +620,9 @@ function renderFriendsOverlay(){
            font-size:13px; color:var(--muted); margin:2px 0 12px; line-height:1.6;">
       <input type="checkbox" id="frep-block" ${r.block ? 'checked' : ''}
              style="margin-top:3px; width:auto; accent-color:var(--gold);"/>
-      <span>احظره هم — ينشال من أصدقائك وما يكدر يدزلك طلب. تكدر تلغي الحظر من شاشة أصدقائي.</span>
+      <span>${duelKind
+        ? 'احظره هم — ما تشوفون أسماء بعض، وما يجمعكم البحث العشوائي (إذا الثنين مسجّلين دخول)، وما يكدر يدزلك طلب. تكدر تلغي الحظر من شاشة أصدقائي.'
+        : 'احظره هم — ينشال من أصدقائك وما يكدر يدزلك طلب. تكدر تلغي الحظر من شاشة أصدقائي.'}</span>
     </label>
     ${r.error ? `<div style="color:var(--rose); font-size:13px; margin-bottom:10px;">${escapeAttr(r.error)}</div>` : ''}
     <div class="btn-row" style="justify-content:center; margin-top:6px;">
@@ -632,14 +732,30 @@ function renderFriends(){
            <button type="button" class="btn btn-ghost btn-sm fr-name-btn" id="fr-name-edit">✏️ غيّر</button>`
         : `ما اخترت اسم بعد — أصدقاؤك يشوفونك «لاعب»
            <button type="button" class="btn btn-gold btn-sm fr-name-btn" id="fr-name-edit">اختار اسم</button>`;
+  /* حالة مراجعة اسمي للغرباء (me.review) — سطر تحت الاسم. «موقوف» مكتوب فوق أصلاً */
+  const review = (me && me.has_name && !me.locked) ? me.review : null;
+  const reviewLine = !review ? ''
+    : review === 'pending'
+      ? `<div class="fr-review pending">⏳ اسمك بانتظار المراجعة — لحد ذاك الغرباء بالمبارزة، واللي تدزلهم طلب صداقة، يشوفونك «لاعب».</div>`
+    : review === 'approved'
+      ? `<div class="fr-review approved">✅ اسمك يبين للاعبين بنهاية المبارزة.</div>`
+    : review === 'rejected'
+      ? `<div class="fr-review rejected">اسمك ما انقبل يبين للغرباء (ولا للي تدزلهم طلب) — يبين لأصدقائك بس. تكدر تغيّره.</div>`
+    : review === 'needs_terms'
+      ? `<div class="fr-review needs-terms">اسمك يبين لأصدقائك بس. تريده يبين للاعبين بنهاية المبارزة (بعد مراجعتنا)؟
+           <button type="button" class="btn btn-gold btn-sm fr-name-btn" id="fr-terms-accept">وافق على الشروط الجديدة</button></div>`
+    : '';
   const head = el(`<div class="panel">
     <div class="section-title">👥 أصدقائي</div>
     <div class="section-sub fr-name-line" style="margin-bottom:8px;">${nameLine}</div>
+    ${reviewLine}
     <div class="fr-mystats">⚔️ مبارزاتك: لعبت ${duelNum(u.duelGames || 0)} · فزت ${duelNum(u.duelWins || 0)} · أعلى سكور ${duelNum(u.duelBest || 0)}</div>
     ${friends.msg ? `<div class="fr-msg${friends.msg.err ? ' err' : ''}">${escapeAttr(friends.msg.text)}</div>` : ''}
   </div>`);
   const editName = head.querySelector('#fr-name-edit');
   if(editName) editName.addEventListener('click', ()=>{ friends.msg = null; friendsEnsureName(null, 'friends'); });
+  const termsBtn = head.querySelector('#fr-terms-accept');
+  if(termsBtn) termsBtn.addEventListener('click', friendsAcceptNewTerms);
   wrap.appendChild(head);
 
   if(!d){
@@ -702,6 +818,6 @@ function renderFriends(){
   }
 
   wrap.appendChild(el(`<div class="section-sub" style="text-align:center;">
-    اسمك يطلع بس لأصدقائك وللي تدزله طلب — وبالمبارزة نفسها ماكو أسماء، بس أصدقائك يعرفون أي لاعب إنت.</div>`));
+    اسمك يطلع لأصدقائك، وبنهاية المبارزة للاعبين المسجّلين بعد ما نوافق عليه — أثناء اللعب ماكو أسماء.</div>`));
   return wrap;
 }
