@@ -8069,18 +8069,21 @@ window.supabase = { createClient: function(){
   await staffCtx.exposeBinding('__fakeQ', (src, name, q) => fakeQueue(src.page, name, q));
 
   /* صفحة فريق جديدة على شاشة الدخول. كل صفحة تبدي «يدوي» (الافتراضي)، والاختبار
-     يتحكم إذا الصفحة قدامه أو مخفية (__vis). __srv = سيرفر الفريق المزيّف */
-  const mkStaffPage = async () => {
+     يتحكم إذا الصفحة قدامه أو مخفية (__vis). __srv = سيرفر الفريق المزيّف.
+     opt.path: رابط ثاني (مثل ?go=1)؛ opt.init/opt.arg: سكربت قبل سكربتات الصفحة (الإشعارات المزيّفة) */
+  const mkStaffPage = async opt => {
+    opt = opt || {};
     const p = await staffCtx.newPage();
     p.on('pageerror', e => errors.push('PAGEERROR (صفحة الفريق): ' + e.message + ' @ ' +
       String(e.stack || '').split(/\r?\n/).slice(1, 3).map(x => x.trim()).join(' | ')));
     await p.addInitScript(() => {
-      try { localStorage.removeItem('tajammo.staff.auto'); } catch (e) {}
+      try { localStorage.removeItem('tajammo.staff.auto'); localStorage.removeItem('tajammo.staff.push'); } catch (e) {}
       Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => window.__vis || 'visible' });
       Object.defineProperty(document, 'hidden', { configurable: true, get: () => (window.__vis || 'visible') !== 'visible' });
       window.__staffPollMs = 100; window.__staffHeartMs = 250; window.__staffLeftMs = 300;
     });
-    await p.goto(BASE + '/staff/', { waitUntil: 'domcontentloaded' });
+    if (opt.init) await p.addInitScript(opt.init, opt.arg === undefined ? null : opt.arg);
+    await p.goto(BASE + (opt.path || '/staff/'), { waitUntil: 'domcontentloaded' });
     await p.waitForFunction(() => typeof STAFF !== 'undefined' && STAFF.phase === 'signin' && !!document.querySelector('#staff-login'), null, { timeout: 10000 });
     await p.evaluate(() => {
       window.__bootCalls = (window.__rpcCalls || []).slice();
@@ -8738,6 +8741,559 @@ window.supabase = { createClient: function(){
       await player.close();
       if (staff) await staff.close();
     }
+  });
+  /* ============================ الإشعارات (الخطوة ٢): sw.js + بطاقة «🔔 الإشعارات» + فتح من الإشعار ============================
+     الـservice worker وPushManager وNotification مزيّفين بالصفحة (fakePush) — المتصفح الحقيقي ما يكدر
+     يشترك بخدمة إشعارات هنا (ماكو نت). دوال tajammo_staff_push_* مزيّفة بـ__rpcMock (pushSrv)؛ نصها
+     الحقيقي بـ«Claude outputs/staff-push/». sw.js نفسه ينفحص بـNode (vm) بأحداث push وnotificationclick مزيّفة */
+  const PUSH_KEY = Buffer.concat([Buffer.from([4]), Buffer.alloc(64, 7)]).toString('base64url');
+  const PUSH_P256DH = Buffer.concat([Buffer.from([4]), Buffer.alloc(64, 9)]).toString('base64url');
+  const PUSH_AUTH = Buffer.alloc(16, 5).toString('base64url');
+  const UA_ANDROID = 'Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36';
+  const UA_IPHONE = 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_2 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.2 Mobile/15E148 Safari/604.1';
+  const UA_FIREFOX = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:133.0) Gecko/20100101 Firefox/133.0';
+
+  /* ينضاف قبل سكربتات الصفحة. o: ua، standalone، noPush (ماكو PushManager)، noSw (ماكو serviceWorker)،
+     perm (الإذن الحالي)، answer (جواب نافذة الإذن)، answerMs، p256dh/auth (مفاتيح الاشتراك المزيّف).
+     __push.clicks/asks/subs: بأي لحظة صارن — جوّا الضغطة (inClick) وكم طلب rpc/fetch صار قبلهن */
+  const fakePush = o => {
+    o = o || {};
+    if (o.ua) Object.defineProperty(navigator, 'userAgent', { configurable: true, get: () => o.ua });
+    if (o.standalone !== undefined) Object.defineProperty(navigator, 'standalone', { configurable: true, get: () => o.standalone });
+    const F = window.__push = { perm: o.perm || 'default', sub: null, clicks: [], asks: [], subs: [], unsubs: 0, regs: [], listeners: [], n: 0, inClick: false };
+    window.__fetches = [];
+    const mark = () => ({ inClick: F.inClick, rpc: (window.__rpcCalls || []).length, fetch: window.__fetches.length });
+    window.addEventListener('click', () => { F.inClick = true; F.clicks.push(mark()); }, true);
+    window.addEventListener('click', () => { F.inClick = false; });
+    const mkSub = key => {
+      const s = { endpoint: 'https://fcm.googleapis.com/fcm/send/fake-' + (++F.n), options: { userVisibleOnly: true, applicationServerKey: key.buffer.slice(0) },
+        toJSON: () => ({ endpoint: s.endpoint, expirationTime: null, keys: { p256dh: o.p256dh, auth: o.auth } }),
+        unsubscribe: async () => { F.unsubs++; if (F.sub === s) F.sub = null; return true; } };
+      return s;
+    };
+    const reg = { scope: location.origin + '/staff/',
+      pushManager: {
+        getSubscription: async () => F.sub,
+        subscribe: async opts => {
+          const k = new Uint8Array(opts.applicationServerKey);
+          F.subs.push(Object.assign(mark(), { uvo: opts.userVisibleOnly, key: Array.from(k) }));
+          if (F.perm !== 'granted') throw new DOMException('denied', 'NotAllowedError');
+          if (!F.sub) F.sub = mkSub(k);
+          return F.sub;
+        } },
+      showNotification: async () => {} };
+    const sw = { register: async (u, x) => { F.regs.push([u, x && x.scope]); return reg; }, ready: Promise.resolve(reg),
+      getRegistration: async () => reg, addEventListener: (t, f) => { F.listeners.push([t, f]); } };
+    Object.defineProperty(navigator, 'serviceWorker', { configurable: true, get: () => (o.noSw ? undefined : sw) });
+    if (o.noPush) { try { delete window.PushManager; } catch (e) {} window.PushManager = undefined; }
+    else if (typeof window.PushManager === 'undefined') window.PushManager = function () {};
+    window.Notification = { get permission() { return F.perm; },
+      requestPermission: () => { F.asks.push(mark()); return new Promise(r => setTimeout(() => { F.perm = o.answer || 'granted'; r(F.perm); }, o.answerMs || 0)); } };
+    /* دالة tajammo-staff-notify: الصفحة تناديها بس بـ{"op":"init"} */
+    const realFetch = window.fetch.bind(window);
+    window.fetch = (u, x) => {
+      if (String(u).indexOf('/functions/v1/tajammo-staff-notify') !== -1) {
+        window.__fetches.push({ url: String(u), method: x && x.method, body: x && x.body, ct: x && x.headers && x.headers['Content-Type'] });
+        if (window.__onInit) window.__onInit();
+        return Promise.resolve(new Response(null, { status: 204 }));
+      }
+      return realFetch(u, x);
+    };
+  };
+  /* سيرفر الإشعارات المزيّف: push بـtajammo_staff_me + دوال tajammo_staff_push_* */
+  const pushSrv = (p, push) => p.evaluate(push => {
+    __srv.me.push = push || undefined;
+    __srv.pushTest = []; __srv.eps = new Set(); __srv.saveReply = null;
+    Object.assign(__rpcMock, {
+      tajammo_staff_push_save: async q => { if (__srv.saveReply) return __t.ok(__srv.saveReply); __srv.eps.add(q.p_endpoint); return __t.ok({ status: 'ok', devices: __srv.eps.size }); },
+      tajammo_staff_push_delete: async q => { __srv.eps.delete(q.p_endpoint); return __t.ok({ status: 'ok' }); },
+      tajammo_staff_push_test: async () => __t.ok({ status: __srv.pushTest.shift() || 'ok' }),
+      tajammo_staff_push_mute: async q => __t.ok({ status: 'ok', muted_until: q.p_minutes > 0 ? new Date(Date.now() + q.p_minutes * 60000).toISOString() : null })
+    });
+  }, push === undefined ? null : push);
+
+  await step('sw.js (Node): push ← إشعار بالعنوان والنص والتاك tajammo-duel وrenotify وrequireInteraction للبحث بس وlang/dir والأيقونة (بلا badge)؛ رسالة فاضية أو خربانة ← إشعار عام؛ رابط برّه صفحة الفريق ← ?go=1؛ الضغط ← نافذة الفريق تنفتح وتوصلها {go:1} (نسخة الويب ما تنلمس)، أو openWindow؛ ماكو fetch handler؛ index.html ما يذكر sw.js وstamp ما يلمسه', async () => {
+    const vm = require('vm');
+    const src = fs.readFileSync(path.join(STAFF_DIR, 'sw.js'), 'utf8');
+    const html = fs.readFileSync(path.join(STAFF_DIR, 'index.html'), 'utf8');
+    const js = fs.readFileSync(path.join(STAFF_DIR, 'staff.js'), 'utf8');
+    if (/sw\.js/.test(html)) throw new Error('index.html يذكر sw.js (لازم ينسجّل من staff.js بلا ?v=)');
+    if (require('../staff/stamp.js').refs(html).some(r => /sw\.js$/.test(r.url))) throw new Error('stamp.js يلمس sw.js');
+    if (!/\.register\('sw\.js', \{ scope: '\.\/' \}\)/.test(js)) throw new Error("staff.js لازم يسجّل 'sw.js' بـ{ scope: './' } (بلا ?v=)");
+    if (/addEventListener\(\s*['"]fetch['"]/.test(src)) throw new Error('sw.js بيه fetch handler — لازم ما يكيّش شي');
+    const SCOPE = 'https://teaizteaiz46-blip.github.io/tajammo-game/staff/';
+    const GAME = 'https://teaizteaiz46-blip.github.io/tajammo-game/';
+    const load = wins => {
+      const h = {}, shown = [], opened = [], log = [];
+      const self = {
+        registration: { scope: SCOPE, showNotification: async (t, o) => { shown.push([t, o]); },
+          pushManager: { subscribe: async o => { log.push(['subscribe', o.userVisibleOnly, o.applicationServerKey]); return {}; } } },
+        clients: { matchAll: async o => { log.push(['matchAll', JSON.stringify(o)]); return wins || []; },
+                   openWindow: async u => { opened.push(u); return null; }, claim: async () => { log.push(['claim']); } },
+        skipWaiting: () => { log.push(['skip']); },
+        addEventListener: (t, f) => { (h[t] = h[t] || []).push(f); }
+      };
+      vm.runInNewContext(src, { self, URL, console }, { filename: 'sw.js' });
+      const fire = async (t, ev) => { const ps = []; ev.waitUntil = x => ps.push(x); (h[t] || []).forEach(f => f(ev)); await Promise.all(ps); };
+      return { h, shown, opened, log, fire };
+    };
+    const data = v => ({ json: () => { if (v instanceof Error) throw v; return v; } });
+    const S = load();
+    if (JSON.stringify(Object.keys(S.h).sort()) !== '["activate","install","notificationclick","push","pushsubscriptionchange"]') throw new Error('الأحداث: ' + Object.keys(S.h));
+    await S.fire('install', {}); await S.fire('activate', {});
+    if (JSON.stringify(S.log) !== '[["skip"],["claim"]]') throw new Error('install/activate: ' + JSON.stringify(S.log));
+    const search = { web_push: 8030, mutable: true, kind: 'search', notification: { title: '⚔️ لاعب يدوّر على مبارزة', body: '١٠ ثواني لكل سؤال · ٢ يدوّرون — افتح هسه',
+      navigate: SCOPE + '?go=1', lang: 'ar', dir: 'rtl', tag: 'tajammo-duel' } };
+    await S.fire('push', { data: data(search) });
+    await S.fire('push', { data: data({ web_push: 8030, kind: 'test', notification: { title: '🔔 تجربة — فريق تجمّع', body: 'الإشعارات شغّالة على هذا الجهاز ✓', navigate: SCOPE + '?go=1' } }) });
+    await S.fire('push', { data: null });
+    await S.fire('push', { data: data(new SyntaxError('bad json')) });
+    await S.fire('push', { data: data({ kind: 'search', notification: { title: 'x'.repeat(300), body: 'ب', navigate: GAME + '?go=1' } }) });
+    await S.fire('push', { data: data({ kind: 'search', notification: { title: 't', body: 'b', navigate: 'https://example.com/' + SCOPE } }) });
+    const [s1, t1, g1, g2, long, evil] = S.shown;
+    const ICON = SCOPE + 'icon-192.png', GO = SCOPE + '?go=1';
+    const want1 = ['⚔️ لاعب يدوّر على مبارزة', { body: '١٠ ثواني لكل سؤال · ٢ يدوّرون — افتح هسه', tag: 'tajammo-duel', renotify: true, requireInteraction: true,
+      lang: 'ar', dir: 'rtl', icon: ICON, data: { url: GO, kind: 'search' }, vibrate: [250, 120, 250, 120, 250] }];
+    if (JSON.stringify(s1) !== JSON.stringify(want1)) throw new Error('إشعار البحث:\n' + JSON.stringify(s1) + '\n≠\n' + JSON.stringify(want1));
+    if (S.shown.some(x => 'badge' in x[1])) throw new Error('badge لازم ماكو (الأندرويد يطلّع الأيقونة الملوّنة مربع أبيض)');
+    if (t1[0] !== '🔔 تجربة — فريق تجمّع' || t1[1].body !== 'الإشعارات شغّالة على هذا الجهاز ✓' || t1[1].requireInteraction !== false || t1[1].vibrate || t1[1].tag !== 'tajammo-duel')
+      throw new Error('إشعار التجربة: ' + JSON.stringify(t1));
+    for (const g of [g1, g2])
+      if (g[0] !== '🔔 فريق تجمّع' || g[1].body !== 'افتح صفحة الفريق — يمكن أكو لاعب يدوّر' || g[1].data.url !== GO || g[1].requireInteraction || g[1].lang !== 'ar' || g[1].dir !== 'rtl')
+        throw new Error('رسالة فاضية/خربانة لازم إشعار عام: ' + JSON.stringify(g));
+    if (long[0].length > 80 || long[1].data.url !== GO) throw new Error('عنوان طويل أو رابط نسخة الويب: ' + JSON.stringify([long[0].length, long[1].data.url]));
+    if (evil[1].data.url !== GO) throw new Error('رابط برّه صفحة الفريق: ' + evil[1].data.url);
+    /* الضغط: نافذة الويب (نفس الـorigin) ما تنلمس؛ نافذة الفريق تنفتح وتوصلها {go:1} */
+    const mkWin = url => { const w = { url, focused: false, visibilityState: 'hidden', focusN: 0, msgs: [],
+      focus: async () => { w.focusN++; return w; }, postMessage: m => { w.msgs.push(m); } }; return w; };
+    const note = () => { const n = { data: { url: GO, kind: 'search' }, closed: 0, close: () => { n.closed++; } }; return n; };
+    const gameW = mkWin(GAME), staffW = mkWin(SCOPE + '?x=1');
+    const A = load([gameW, staffW]);
+    const n1 = note();
+    await A.fire('notificationclick', { notification: n1 });
+    if (n1.closed !== 1 || staffW.focusN !== 1 || JSON.stringify(staffW.msgs) !== '[{"go":1}]' || gameW.focusN || gameW.msgs.length || A.opened.length)
+      throw new Error('نافذة الفريق مفتوحة: ' + JSON.stringify({ closed: n1.closed, staff: [staffW.focusN, staffW.msgs], game: [gameW.focusN, gameW.msgs], opened: A.opened }));
+    if (A.log[0][0] !== 'matchAll' || A.log[0][1] !== '{"type":"window","includeUncontrolled":true}') throw new Error('matchAll: ' + JSON.stringify(A.log));
+    const gameW2 = mkWin(GAME);
+    const B = load([gameW2]);
+    await B.fire('notificationclick', { notification: note() });
+    if (JSON.stringify(B.opened) !== JSON.stringify([GO]) || gameW2.focusN || gameW2.msgs.length) throw new Error('بس نسخة الويب مفتوحة ← openWindow: ' + JSON.stringify(B.opened));
+    const C = load([]);
+    await C.fire('notificationclick', { notification: { data: { url: 'https://example.com/' }, close() {} } });
+    if (JSON.stringify(C.opened) !== JSON.stringify([GO])) throw new Error('ماكو نافذة: ' + JSON.stringify(C.opened));
+    const key = new Uint8Array([4, 1, 2]);
+    await C.fire('pushsubscriptionchange', { oldSubscription: { options: { applicationServerKey: key } } });
+    const ps = C.log.find(x => x[0] === 'subscribe');
+    if (!ps || ps[1] !== true || ps[2] !== key) throw new Error('pushsubscriptionchange: ' + JSON.stringify(C.log));
+  });
+
+  await step('الإشعارات: السيرفر بلا مفتاح ← {"op":"init"} للدالة ويقرا tajammo_staff_me من جديد؛ sw.js بـscope ./؛ «🔔 فعّل» ← الإذن وsubscribe بنفس الضغطة بلا ولا طلب نت قبلهن، وtajammo_staff_push_save بالشكل المتفق عليه بالضبط؛ «جرّب إشعار» (ونصوص rate_limited/no_device/not_ready)؛ «🔕 سكّت ساعة»/«🔔 رجّع الإشعارات»؛ كل فتحة يحفظ الاشتراك من جديد؛ «شيل»؛ «مطفّية من الإدارة»؛ والإذن موجود ← subscribe جوّا الضغطة', async () => {
+    const p = await mkStaffPage({ init: fakePush, arg: { ua: UA_ANDROID, p256dh: PUSH_P256DH, auth: PUSH_AUTH, answerMs: 60 } });
+    try {
+      await pushSrv(p, { vapid_public: null, devices: 0, muted_until: null, notify_enabled: false, sent_today: 2 });
+      await p.evaluate(k => { window.__onInit = () => { __srv.me.push.vapid_public = k; }; }, PUSH_KEY);
+      await staffSignIn(p, 0);
+      await p.waitForFunction(() => STAFF.push.ready && !!STAFF.board && !!document.querySelector('#staff-push-on:not([disabled])'), null, { timeout: 5000 });
+      const a = await p.evaluate(() => ({ fetches: window.__fetches.slice(), me: __t.calls('tajammo_staff_me').length, regs: __push.regs.slice(),
+        card: __t.txt(document.querySelector('#staff-push')), today: __t.txt(document.querySelector('.staff-today')), sbUrl: SUPABASE_URL }));
+      if (a.fetches.length !== 1 || a.fetches[0].url !== a.sbUrl + '/functions/v1/tajammo-staff-notify' || a.fetches[0].method !== 'POST' ||
+          a.fetches[0].body !== '{"op":"init"}' || a.fetches[0].ct !== 'application/json') throw new Error('init: ' + JSON.stringify(a.fetches));
+      if (a.me !== 2) throw new Error('tajammo_staff_me لازم مرتين (الدخول + بعد init): ' + a.me);
+      if (JSON.stringify(a.regs) !== '[["sw.js","./"]]') throw new Error('تسجيل sw.js: ' + JSON.stringify(a.regs));
+      for (const s of ['🔔 الإشعارات', '🔕 الإشعارات مو مفعّلة على هذا الجهاز', '🔔 فعّل الإشعارات على هذا الجهاز', 'الإشعارات بعدها مطفّية من الإدارة',
+                       'الإشعار يوصلك بس وإنت بالدوام (🟢) والصفحة مسكّرة أو مخفية', 'تاخذ أول لاعب جاهز (حتى باليدوي)'])
+        if (a.card.indexOf(s) === -1) throw new Error('البطاقة بلا «' + s + '»: ' + a.card);
+      if (a.today !== '٣ بحث · نبّهناكم ٢ · لعبنا ويّا ١') throw new Error('اليوم: ' + a.today);
+
+      await p.click('#staff-push-on');
+      await p.waitForFunction(() => STAFF.push.saved === true && !STAFF.push.busy, null, { timeout: 4000 });
+      const b = await p.evaluate(() => ({ clicks: __push.clicks.slice(), asks: __push.asks.slice(), subs: __push.subs.slice(),
+        saves: __t.calls('tajammo_staff_push_save').map(c => [c.params, c.client]), state: __t.txt(document.querySelector('.staff-push-state')),
+        note: __t.txt(document.querySelector('#staff-push-note')),
+        btns: ['#staff-push-test', '#staff-push-drop', '#staff-push-mute', '#staff-push-on'].map(s => !!document.querySelector(s)) }));
+      const k = Array.from(Buffer.from(PUSH_KEY, 'base64url'));
+      const c0 = b.clicks[b.clicks.length - 1];
+      if (b.asks.length !== 1 || !b.asks[0].inClick) throw new Error('Notification.requestPermission لازم جوّا الضغطة: ' + JSON.stringify(b.asks));
+      if (b.subs.length !== 1 || b.subs[0].uvo !== true || JSON.stringify(b.subs[0].key) !== JSON.stringify(k)) throw new Error('subscribe: ' + JSON.stringify(b.subs));
+      if (b.asks[0].rpc !== c0.rpc || b.subs[0].rpc !== c0.rpc || b.asks[0].fetch !== c0.fetch || b.subs[0].fetch !== c0.fetch)
+        throw new Error('طلب نت بين الضغطة وsubscribe: ' + JSON.stringify([c0, b.asks[0], b.subs[0]]));
+      const want = { p_endpoint: 'https://fcm.googleapis.com/fcm/send/fake-1', p_p256dh: PUSH_P256DH, p_auth: PUSH_AUTH, p_ua: 'Android · Chrome' };
+      if (b.saves.length !== 1 || JSON.stringify(b.saves[0]) !== JSON.stringify([want, 1])) throw new Error('push_save:\n' + JSON.stringify(b.saves) + '\n≠\n' + JSON.stringify([want, 1]));
+      if (b.state !== '✓ الإشعارات مفعّلة على هذا الجهاز' || b.note !== '✓ تمام — هذا الجهاز يوصله إشعار لمن أحد يدوّر وإنت بالدوام' ||
+          JSON.stringify(b.btns) !== '[true,true,true,false]') throw new Error('بعد التفعيل: ' + JSON.stringify(b));
+
+      const c = await p.evaluate(async () => {
+        const { until, txt, calls } = __t;
+        const note = () => txt(document.querySelector('#staff-push-note'));
+        const out = { test: [] };
+        __srv.pushTest = ['ok', 'rate_limited', 'no_device', 'not_ready'];
+        for (let i = 0; i < 4; i++) {
+          const n = calls('tajammo_staff_push_test').length;
+          document.querySelector('#staff-push-test').click();
+          await until(() => calls('tajammo_staff_push_test').length === n + 1 && !STAFF.push.busy, 2000, 'جرّب ' + i);
+          out.test.push(note());
+        }
+        document.querySelector('#staff-push-mute').click();
+        await until(() => !!document.querySelector('#staff-push-unmute') && !STAFF.push.busy, 2000, 'سكّت');
+        out.muted = { card: txt(document.querySelector('#staff-push')), note: note() };
+        document.querySelector('#staff-push-unmute').click();
+        await until(() => !!document.querySelector('#staff-push-mute') && !STAFF.push.busy, 2000, 'رجّع');
+        out.unmuted = note();
+        out.mute = calls('tajammo_staff_push_mute').map(x => x.params);
+        /* فتحة جديدة والجلسة محفوظة (staffBoot ← staffEnter): نفس الاشتراك ينحفظ من جديد، بلا subscribe ولا init */
+        await staffEnter();
+        await until(() => STAFF.push.ready && calls('tajammo_staff_push_save').length === 2, 3000, 'حفظ من جديد');
+        out.resave = calls('tajammo_staff_push_save').map(x => x.params.p_endpoint);
+        out.subs = __push.subs.length; out.fetches = __fetches.length;
+        document.querySelector('#staff-push-drop').click();
+        await until(() => !!document.querySelector('#staff-push-on') && !STAFF.push.busy, 2000, 'شيل');
+        out.drop = { note: note(), state: txt(document.querySelector('.staff-push-state')), unsubs: __push.unsubs,
+          del: calls('tajammo_staff_push_delete').map(x => x.params), mute: !!document.querySelector('#staff-push-mute') };
+        __srv.me.push.notify_enabled = true;
+        await staffPushMe(); staffDraw();
+        out.adminOff = txt(document.querySelector('#staff-push')).indexOf('مطفّية من الإدارة') !== -1;
+        out.clients = Array.from(new Set(__rpcCalls.filter(x => /^tajammo_staff_push_/.test(x.name)).map(x => x.client)));
+        return out;
+      });
+      const T = ['✓ انرسل — الإشعار يوصلك خلال ثواني', 'استنى شوية — تجربة وحدة كل ٢٠ ثانية',
+                 'ماكو جهاز محفوظ — فعّل الإشعارات على هذا الجهاز أول', 'الإشعارات بعدها ما جاهزة بالسيرفر — جرّب بعد دقيقة'];
+      if (JSON.stringify(c.test) !== JSON.stringify(T)) throw new Error('جرّب إشعار: ' + JSON.stringify(c.test));
+      if (c.muted.card.indexOf('🔕 مسكّتة لحد') === -1 || c.muted.card.indexOf('🔔 رجّع الإشعارات') === -1 || c.muted.note.indexOf('🔕 سكّتناها لحد ') !== 0)
+        throw new Error('سكّت ساعة: ' + JSON.stringify(c.muted));
+      if (c.unmuted !== '🔔 رجعت الإشعارات' || JSON.stringify(c.mute) !== '[{"p_minutes":60},{"p_minutes":0}]') throw new Error('رجّع: ' + JSON.stringify([c.unmuted, c.mute]));
+      if (JSON.stringify(c.resave) !== JSON.stringify([want.p_endpoint, want.p_endpoint]) || c.subs !== 1 || c.fetches !== 1) throw new Error('الحفظ من جديد: ' + JSON.stringify(c));
+      if (c.drop.note !== 'انشالت الإشعارات من هذا الجهاز' || c.drop.state !== '🔕 الإشعارات مو مفعّلة على هذا الجهاز' || c.drop.unsubs !== 1 ||
+          JSON.stringify(c.drop.del) !== JSON.stringify([{ p_endpoint: want.p_endpoint }]) || c.drop.mute) throw new Error('شيل: ' + JSON.stringify(c.drop));
+      if (c.adminOff) throw new Error('«مطفّية من الإدارة» بعدها تبين وnotify_enabled = true');
+      if (JSON.stringify(c.clients) !== '[1]') throw new Error('tajammo_staff_push_* لازم من عميل الفريق: ' + JSON.stringify(c.clients));
+
+      /* الإذن موجود هسه: subscribe نفسه جوّا الضغطة، وبلا سؤال ثاني */
+      await p.click('#staff-push-on');
+      await p.waitForFunction(() => STAFF.push.saved === true && !STAFF.push.busy, null, { timeout: 4000 });
+      const d = await p.evaluate(() => ({ asks: __push.asks.length, sub: __push.subs[__push.subs.length - 1], n: __push.subs.length }));
+      if (d.asks !== 1 || d.n !== 2 || !d.sub.inClick) throw new Error('الإذن موجود ← subscribe جوّا الضغطة: ' + JSON.stringify(d));
+    } finally { await p.close(); }
+  });
+
+  await step('الإشعارات: آيفون بسفاري ← دليل «إضافة إلى الشاشة الرئيسية» (بلا sw.js)؛ آيفون من الشاشة بلا PushManager ← «تحتاج iOS ١٦٫٤»؛ الإذن مرفوض ← شلون يرجّعه (أندرويد وآيفون)؛ رفض من الضغطة نفسها؛ اشتراك ما ينقبل (bad_input) ← ينشال؛ متصفح ما يدعم ← سطر واحد؛ السيرفر بلا إشعارات (الخطوة ٢ ما انطبقت) ← ماكو بطاقة ولا sw.js ولا init', async () => {
+    const PUSH = { vapid_public: PUSH_KEY, devices: 0, muted_until: null, notify_enabled: true, sent_today: 0 };
+    const open = async (arg, push) => {
+      const p = await mkStaffPage({ init: fakePush, arg: Object.assign({ p256dh: PUSH_P256DH, auth: PUSH_AUTH }, arg) });
+      await pushSrv(p, push);
+      await staffSignIn(p, 0);
+      await p.waitForFunction(() => STAFF.push.ready, null, { timeout: 5000 });
+      return p;
+    };
+    const look = p => p.evaluate(() => ({ has: !!document.querySelector('#staff-push'), card: __t.txt(document.querySelector('#staff-push')),
+      state: __t.txt(document.querySelector('.staff-push-state')), note: __t.txt(document.querySelector('#staff-push-note')),
+      on: !!document.querySelector('#staff-push-on'), regs: __push.regs.length, fetches: __fetches.length, unsubs: __push.unsubs,
+      saves: __t.calls('tajammo_staff_push_save').map(c => c.params) }));
+    const IOS_GUIDE = 'افتح الرابط بسفاري ← مشاركة ← إضافة إلى الشاشة الرئيسية ← افتح «فريق تجمّع» من الشاشة وسجّل دخول هناك';
+    let p = await open({ ua: UA_IPHONE, standalone: false, noPush: true }, PUSH);
+    try {
+      const r = await look(p);
+      if (r.state !== '📲 بالآيفون الإشعارات تشتغل بس من الشاشة الرئيسية' || r.card.indexOf(IOS_GUIDE) === -1 || r.on || r.regs)
+        throw new Error('آيفون بسفاري: ' + JSON.stringify(r));
+    } finally { await p.close(); }
+    p = await open({ ua: UA_IPHONE, standalone: true, noPush: true }, PUSH);
+    try {
+      const r = await look(p);
+      if (r.state !== 'الإشعارات تحتاج iOS ١٦٫٤ أو أحدث — حدّث الآيفون' || r.on || r.regs) throw new Error('آيفون قديم من الشاشة الرئيسية: ' + JSON.stringify(r));
+    } finally { await p.close(); }
+    p = await open({ ua: UA_ANDROID, perm: 'denied' }, PUSH);
+    try {
+      const r = await look(p);
+      if (r.state !== '🚫 الإشعارات مرفوضة على هذا الجهاز' || r.card.indexOf('الأذونات ← الإشعارات ← سماح') === -1 || r.on) throw new Error('مرفوض (أندرويد): ' + JSON.stringify(r));
+    } finally { await p.close(); }
+    p = await open({ ua: UA_IPHONE, standalone: true, answer: 'denied' }, PUSH);
+    try {
+      await p.click('#staff-push-on');
+      await p.waitForFunction(() => !STAFF.push.busy && STAFF.push.perm === 'denied', null, { timeout: 3000 });
+      const r = await look(p);
+      if (r.state !== '🚫 الإشعارات مرفوضة على هذا الجهاز' || r.card.indexOf('الإعدادات ← الإشعارات ← فريق تجمّع ← اسمح بالإشعارات') === -1 || r.saves.length)
+        throw new Error('رفض من الضغطة (آيفون من الشاشة الرئيسية): ' + JSON.stringify(r));
+    } finally { await p.close(); }
+    p = await open({ ua: UA_ANDROID, perm: 'granted' }, PUSH);
+    try {
+      await p.evaluate(() => { __srv.saveReply = { status: 'bad_input' }; });
+      await p.click('#staff-push-on');
+      await p.waitForFunction(() => !STAFF.push.busy && __t.calls('tajammo_staff_push_save').length === 1, null, { timeout: 3000 });
+      const r = await look(p);
+      if (r.note !== 'هذا المتصفح ما ينفع للإشعارات — جرّب كروم (أندرويد) أو سفاري من الشاشة الرئيسية (آيفون)' || r.unsubs !== 1 || !r.on ||
+          r.state !== '🔕 الإشعارات مو مفعّلة على هذا الجهاز') throw new Error('bad_input: ' + JSON.stringify(r));
+    } finally { await p.close(); }
+    p = await open({ ua: UA_FIREFOX, noSw: true, noPush: true }, PUSH);
+    try {
+      const r = await look(p);
+      if (r.state !== 'هذا المتصفح ما يدعم الإشعارات — استخدم كروم (أندرويد) أو سفاري من الشاشة الرئيسية (آيفون)' || r.on) throw new Error('ما يدعم: ' + JSON.stringify(r));
+    } finally { await p.close(); }
+    p = await open({ ua: UA_ANDROID }, undefined);
+    try {
+      const r = await look(p);
+      if (r.has || r.regs || r.fetches) throw new Error('السيرفر بلا إشعارات: ' + JSON.stringify(r));
+    } finally { await p.close(); }
+  });
+
+  await step('فتح من الإشعار: ?go=1 ينقرا مرة وينشال من الرابط؛ بعد الدخول بالدوام (يدوي) كل سؤال يطلب لاعب (p_claim، وp_auto يبقى false) لحد ما تخلص مهلة اللحاق وبعدها يرجع يدوي برسالة؛ {go:1} من sw.js نفس الشي ويدخل الغرفة؛ بنص اللعبة ينهمل؛ خارج الدوام = رسالة بس', async () => {
+    const p = await mkStaffPage({ path: '/staff/?go=1', init: fakePush, arg: { ua: UA_ANDROID } });
+    const ROOM = '9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a';
+    try {
+      const u = await p.evaluate(() => ({ search: location.search, path: location.pathname, go: STAFF.goAt > 0, listen: __push.listeners.map(x => x[0]) }));
+      if (u.search !== '' || u.path !== '/staff/' || !u.go || u.listen.indexOf('message') === -1) throw new Error('?go=1: ' + JSON.stringify(u));
+      await p.evaluate(() => { window.__staffCatchMs = 700; window.__pl = []; __srv.next = q => { __pl.push([Date.now(), q.p_claim, q.p_auto]); return null; }; });
+      await staffSignIn(p, 60);
+      const r = await p.evaluate(async room => {
+        const { sleep, until, txt, calls } = __t;
+        const note = () => txt(document.querySelector('#staff-note'));
+        const out = {};
+        const cu = STAFF.catchUntil;
+        out.note1 = note();
+        await until(() => __pl.length && __pl[__pl.length - 1][0] > cu + 300, 4000, 'بعد مهلة اللحاق');
+        out.first = __pl[0][1];
+        out.before = __pl.filter(x => x[0] < cu - 60).map(x => x[1]);
+        out.after = __pl.filter(x => x[0] > cu + 150).map(x => x[1]);
+        out.autoAll = __pl.every(x => x[2] === false);
+        out.note2 = note();
+        /* {go:1} من sw.js (الصفحة مفتوحة) ← يطلب، وينطابق */
+        window.__duelRandomWaitMs = 900;
+        const msg = __push.listeners.find(x => x[0] === 'message')[1];
+        __pl.length = 0;
+        __srv.next = q => { __pl.push([Date.now(), q.p_claim, q.p_auto]); return q.p_claim ? (__srv.next = null, { status: 'matched', room, role: 'guest', secs: 10 }) : null; };
+        msg({ data: { go: 1 } });
+        out.note3 = note();
+        await until(() => STAFF.phase === 'game', 2000, 'دخل الغرفة');
+        const last = __pl[__pl.length - 1];
+        out.game = { claim: last[1], auto: last[2], catchUntil: STAFF.catchUntil, room: duel.room };
+        msg({ data: { go: 1 } });
+        out.inGame = { goAt: STAFF.goAt, catchUntil: STAFF.catchUntil, phase: STAFF.phase };
+        await until(() => STAFF.phase === 'standby', 3000, 'رجع للانتظار');
+        const n = calls('tajammo_staff_poll').length;
+        await until(() => calls('tajammo_staff_poll').length >= n + 2, 2000, 'يسأل');
+        out.backClaims = calls('tajammo_staff_poll').slice(n).map(x => x.params.p_claim);
+        document.querySelector('#staff-off').click();
+        await until(() => STAFF.phase === 'off', 2000, 'أنهى الدوام');
+        await sleep(150);
+        const n2 = calls('tajammo_staff_poll').length;
+        msg({ data: { go: 1 } });
+        await sleep(300);
+        out.off = { note: note(), polls: calls('tajammo_staff_poll').length - n2, catchUntil: STAFF.catchUntil, goAt: STAFF.goAt };
+        return out;
+      }, ROOM);
+      const GO_NOTE = '⚔️ فتحت من الإشعار — ناخذ أول لاعب جاهز';
+      if (r.note1 !== GO_NOTE || r.note3 !== GO_NOTE) throw new Error('رسالة الفتح: ' + JSON.stringify([r.note1, r.note3]));
+      if (r.first !== true || r.before.length < 2 || r.before.some(x => x !== true) || !r.after.length || r.after.some(x => x !== false) || !r.autoAll)
+        throw new Error('مهلة اللحاق: ' + JSON.stringify(r));
+      if (r.note2 !== 'ماكو لاعب جاهز هسه — يمكن لكى خصم أو طلع 👍') throw new Error('بعد المهلة: ' + r.note2);
+      if (!r.game.claim || r.game.auto || r.game.catchUntil || r.game.room !== ROOM) throw new Error('{go:1}: ' + JSON.stringify(r.game));
+      if (r.inGame.goAt || r.inGame.catchUntil || r.inGame.phase !== 'game') throw new Error('بنص اللعبة: ' + JSON.stringify(r.inGame));
+      if (!r.backClaims.length || r.backClaims.some(x => x)) throw new Error('بعد اللعبة رجع يدوي: ' + JSON.stringify(r.backClaims));
+      if (r.off.note !== 'إنت خارج الدوام — ابدأ الدوام حتى تاخذ اللاعبين' || r.off.polls || r.off.catchUntil || r.off.goAt) throw new Error('خارج الدوام: ' + JSON.stringify(r.off));
+    } finally { await p.close(); }
+  });
+  await step('الإشعارات (بعد المراجعة): مفتاح السيرفر تبدّل ← الاشتراك القديم ينشال ونشترك من جديد بصمت (هذا الجهاز چان مفعّل)، وإذا المتصفح رفض بلا ضغطة ← «مفتاح الإشعارات تبدّل»؛ المتصفح شال الاشتراك ← يرجع بصمت لمن يرجع للصفحة؛ endpoint جديد ← ينحفظ لمن يرجع؛ «شيل» ← ما يرجع؛ «خروج» ← push_delete وunsubscribe قبل signOut (حتى لو طلع قبل ما التجهيز يخلص)؛ sw.js ما انسجّل ← سطر ونعيد لمن يرجع؛ آيفون من الشاشة ← «iPhone · Safari · app»', async () => {
+    const OLD_KEY = Buffer.concat([Buffer.from([4]), Buffer.alloc(64, 3)]).toString('base64url');
+    const KEY2 = Buffer.concat([Buffer.from([4]), Buffer.alloc(64, 8)]).toString('base64url');
+    const PUSH = { vapid_public: PUSH_KEY, devices: 1, muted_until: null, notify_enabled: true, sent_today: 0 };
+    const b64 = s => Array.from(Buffer.from(s, 'base64url'));
+    const EP = n => 'https://fcm.googleapis.com/fcm/send/fake-' + n;
+    const GRANTED = { ua: UA_ANDROID, perm: 'granted', p256dh: PUSH_P256DH, auth: PUSH_AUTH };
+    /* (١) اشتراك قديم بمفتاح ثاني، وهذا الجهاز چان مفعّل ← يتبدّل بصمت */
+    let p = await mkStaffPage({ init: fakePush, arg: GRANTED });
+    try {
+      await pushSrv(p, PUSH);
+      await p.evaluate(async k => {
+        const r = await navigator.serviceWorker.ready;
+        await r.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: new Uint8Array(k) });
+        localStorage.setItem('tajammo.staff.push', '1');
+      }, b64(OLD_KEY));
+      await staffSignIn(p, 0);
+      await p.waitForFunction(() => STAFF.push.ready && !STAFF.push.prepping && STAFF.push.saved === true, null, { timeout: 5000 });
+      const a = await p.evaluate(() => ({ del: __t.calls('tajammo_staff_push_delete').map(c => c.params.p_endpoint),
+        saves: __t.calls('tajammo_staff_push_save').map(c => c.params.p_endpoint), unsubs: __push.unsubs,
+        subs: __push.subs.map(s => s.key[1]), asks: __push.asks.length, note: __t.txt(document.querySelector('#staff-push-note')),
+        state: __t.txt(document.querySelector('.staff-push-state')), want: localStorage.getItem('tajammo.staff.push') }));
+      if (JSON.stringify(a.del) !== JSON.stringify([EP(1)]) || a.unsubs !== 1 || JSON.stringify(a.saves) !== JSON.stringify([EP(2)]) ||
+          JSON.stringify(a.subs) !== '[3,7]' || a.asks !== 0 || a.note !== '' || a.state !== '✓ الإشعارات مفعّلة على هذا الجهاز' || a.want !== '1')
+        throw new Error('مفتاح تبدّل ← اشتراك جديد بصمت: ' + JSON.stringify(a));
+
+      /* (٢) المفتاح تبدّل مرة ثانية والمتصفح يرفض subscribe بلا ضغطة ← الزر يرجع ويّا سطر، والمؤشر يبقى */
+      const b = await p.evaluate(async k2 => {
+        const { until, txt, calls } = __t;
+        const r = await navigator.serviceWorker.ready;
+        const orig = r.pushManager.subscribe;
+        r.pushManager.subscribe = async () => { throw new DOMException('gesture', 'NotAllowedError'); };
+        __srv.me.push.vapid_public = k2;
+        const n = calls('tajammo_staff_push_delete').length;
+        await staffEnter();
+        await until(() => !STAFF.push.prepping && calls('tajammo_staff_push_delete').length === n + 1, 3000, 'شال القديم');
+        const out = { note: txt(document.querySelector('#staff-push-note')), on: !!document.querySelector('#staff-push-on:not([disabled])'),
+          sub: !!__push.sub, want: localStorage.getItem('tajammo.staff.push') };
+        r.pushManager.subscribe = orig;
+        return out;
+      }, KEY2);
+      if (b.note !== 'مفتاح الإشعارات تبدّل — فعّلها مرة ثانية' || !b.on || b.sub || b.want !== '1') throw new Error('subscribe بلا ضغطة انرفض: ' + JSON.stringify(b));
+
+      /* (٣) رجع للصفحة ← يرجع بصمت؛ (٤) endpoint تبدّل وهو برّه ← ينحفظ (ونفسه ← ما يعيد)؛ (٥) «شيل» ← ما يرجع */
+      const c = await p.evaluate(async () => {
+        const { until, txt, calls, sleep } = __t;
+        const flip = () => {
+          window.__vis = 'hidden'; document.dispatchEvent(new Event('visibilitychange'));
+          window.__vis = 'visible'; document.dispatchEvent(new Event('visibilitychange'));
+        };
+        const saves = () => calls('tajammo_staff_push_save').map(x => x.params.p_endpoint);
+        const out = {};
+        let n = saves().length;
+        flip();
+        await until(() => saves().length === n + 1 && !!__push.sub, 3000, 'رجع بصمت');
+        await sleep(150);
+        out.back = { ep: saves()[n], key: __push.subs[__push.subs.length - 1].key[1], note: txt(document.querySelector('#staff-push-note')),
+          state: txt(document.querySelector('.staff-push-state')) };
+        __push.sub.endpoint = 'https://fcm.googleapis.com/fcm/send/renewed';
+        n = saves().length;
+        flip();
+        await until(() => saves().length === n + 1, 3000, 'endpoint جديد');
+        out.renewed = saves()[n];
+        await sleep(100);
+        n = saves().length;
+        flip(); await sleep(250);
+        out.same = saves().length - n;
+        document.querySelector('#staff-push-drop').click();
+        await until(() => !!document.querySelector('#staff-push-on') && !STAFF.push.busy, 2000, 'شيل');
+        out.want = localStorage.getItem('tajammo.staff.push');
+        const s0 = __push.subs.length;
+        flip(); await sleep(250);
+        out.after = { subs: __push.subs.length - s0, note: txt(document.querySelector('#staff-push-note')) };
+        return out;
+      });
+      if (c.back.ep !== EP(3) || c.back.key !== 8 || c.back.note !== '' || c.back.state !== '✓ الإشعارات مفعّلة على هذا الجهاز')
+        throw new Error('رجع للصفحة ← اشتراك بصمت: ' + JSON.stringify(c.back));
+      if (c.renewed !== 'https://fcm.googleapis.com/fcm/send/renewed' || c.same !== 0) throw new Error('endpoint جديد: ' + JSON.stringify(c));
+      if (c.want !== null || c.after.subs !== 0 || c.after.note !== 'انشالت الإشعارات من هذا الجهاز') throw new Error('«شيل» ← ما يرجع: ' + JSON.stringify(c));
+
+      /* (٦) «خروج»: push_delete + unsubscribe قبل signOut، والمؤشر ينشال */
+      const d = await p.evaluate(async () => {
+        const { until, calls } = __t;
+        document.querySelector('#staff-push-on').click();
+        await until(() => STAFF.push.saved === true && !STAFF.push.busy, 2000, 'فعّل');
+        const want0 = localStorage.getItem('tajammo.staff.push');
+        window.__order = [];
+        const del = __rpcMock.tajammo_staff_push_delete;
+        __rpcMock.tajammo_staff_push_delete = async q => { __order.push('delete'); return del(q); };
+        const so = STAFF.auth.auth.signOut;
+        STAFF.auth.auth.signOut = function (o) { __order.push('signOut'); return so.call(this, o); };
+        const u0 = __push.unsubs;
+        document.querySelector('#staff-logout').click();
+        await until(() => STAFF.phase === 'signin' && __order.indexOf('signOut') !== -1, 3000, 'خروج');
+        return { want0, order: __order.slice(), unsubs: __push.unsubs - u0, sub: !!__push.sub, want: localStorage.getItem('tajammo.staff.push'),
+          del: calls('tajammo_staff_push_delete').slice(-1)[0].params.p_endpoint };
+      });
+      if (d.want0 !== '1' || JSON.stringify(d.order) !== '["delete","signOut"]' || d.unsubs !== 1 || d.sub || d.want !== null || d.del !== EP(4))
+        throw new Error('خروج: ' + JSON.stringify(d));
+    } finally { await p.close(); }
+
+    /* (٧) خروج قبل ما التجهيز يخلص (sw.js بطيء): الصفحة تسأل المتصفح عن الاشتراك بنفسها وتشيله */
+    p = await mkStaffPage({ init: fakePush, arg: GRANTED });
+    try {
+      await pushSrv(p, PUSH);
+      await p.evaluate(async k => {
+        const sw = navigator.serviceWorker;
+        const r = await sw.ready;
+        await r.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: new Uint8Array(k) });
+        const reg = sw.register;
+        sw.register = (u, x) => new Promise(res => setTimeout(() => res(reg(u, x)), 500));
+      }, b64(PUSH_KEY));
+      await staffSignIn(p, 0);
+      const e = await p.evaluate(async () => {
+        const { until, calls, sleep } = __t;
+        const early = { prepping: STAFF.push.prepping, sub: !!STAFF.push.sub };
+        document.querySelector('#staff-logout').click();
+        await until(() => STAFF.phase === 'signin' && (window.__signOutArgs || []).length >= 1, 3000, 'خروج');
+        await sleep(150);
+        return { early, del: calls('tajammo_staff_push_delete').map(c => c.params.p_endpoint), unsubs: __push.unsubs,
+          saves: calls('tajammo_staff_push_save').length, sub: !!__push.sub };
+      });
+      if (!e.early.prepping || e.early.sub || JSON.stringify(e.del) !== JSON.stringify([EP(1)]) || e.unsubs !== 1 || e.sub || e.saves !== 0)
+        throw new Error('خروج قبل ما التجهيز يخلص: ' + JSON.stringify(e));
+    } finally { await p.close(); }
+
+    /* (٨) sw.js ما انسجّل (نت) ← سطر واضح، ولمن يرجع للصفحة نعيد */
+    p = await mkStaffPage({ init: fakePush, arg: { ua: UA_ANDROID, p256dh: PUSH_P256DH, auth: PUSH_AUTH } });
+    try {
+      await pushSrv(p, PUSH);
+      await p.evaluate(() => {
+        const sw = navigator.serviceWorker, reg = sw.register;
+        let first = true;
+        sw.register = (u, x) => { if (first) { first = false; return Promise.reject(new TypeError('Failed to fetch')); } return reg(u, x); };
+      });
+      await staffSignIn(p, 0);
+      await p.waitForFunction(() => STAFF.push.ready && !STAFF.push.prepping, null, { timeout: 5000 });
+      const f = await p.evaluate(async () => {
+        const { until, txt } = __t;
+        const out = { env: STAFF.push.env, state: txt(document.querySelector('.staff-push-state')), on: !!document.querySelector('#staff-push-on') };
+        window.__vis = 'hidden'; document.dispatchEvent(new Event('visibilitychange'));
+        window.__vis = 'visible'; document.dispatchEvent(new Event('visibilitychange'));
+        await until(() => STAFF.push.env === 'ok' && !STAFF.push.prepping && !!document.querySelector('#staff-push-on:not([disabled])'), 3000, 'رجع وانسجّل');
+        out.regs = __push.regs.slice();
+        return out;
+      });
+      if (f.env !== 'sw-failed' || f.state !== 'تعذّر تجهيز الإشعارات على هذا الجهاز — تأكد من الإنترنت وحدّث الصفحة' || f.on ||
+          JSON.stringify(f.regs) !== '[["sw.js","./"]]') throw new Error('sw.js ما انسجّل: ' + JSON.stringify(f));
+    } finally { await p.close(); }
+
+    /* (٩) آيفون من الشاشة الرئيسية: الـUA بلا «Safari/» — اسم الجهاز يبقى مفهوم */
+    const UA_IPHONE_APP = 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_2 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148';
+    p = await mkStaffPage({ init: fakePush, arg: { ua: UA_IPHONE_APP, standalone: true, perm: 'granted', p256dh: PUSH_P256DH, auth: PUSH_AUTH } });
+    try {
+      await pushSrv(p, PUSH);
+      await staffSignIn(p, 0);
+      await p.waitForFunction(() => STAFF.push.ready && !!document.querySelector('#staff-push-on:not([disabled])'), null, { timeout: 5000 });
+      await p.click('#staff-push-on');
+      await p.waitForFunction(() => STAFF.push.saved === true && !STAFF.push.busy, null, { timeout: 4000 });
+      const ua = await p.evaluate(() => __t.calls('tajammo_staff_push_save').map(c => c.params.p_ua));
+      if (JSON.stringify(ua) !== '["iPhone · Safari · app"]') throw new Error('اسم الجهاز (آيفون من الشاشة الرئيسية): ' + JSON.stringify(ua));
+    } finally { await p.close(); }
+  });
+
+  await step('فتح من الإشعار (بعد المراجعة): ?go=1 قديم (أكثر من مهلته) ← ما ناخذ أحد وحدنا؛ بالدوام بس الأسئلة ما تحمّلت ← الغلط يبين (مو «خارج الدوام») والطلب يبقى لحد ما يضغط الدوام، وبعدها ياخذ أول لاعب', async () => {
+    const GO_NOTE = '⚔️ فتحت من الإشعار — ناخذ أول لاعب جاهز';
+    let p = await mkStaffPage({ path: '/staff/?go=1', init: fakePush, arg: { ua: UA_ANDROID } });
+    try {
+      await p.evaluate(() => { window.__staffGoMaxMs = 200; window.__pl = []; __srv.next = q => { __pl.push(q.p_claim); return null; }; });
+      await p.waitForTimeout(350);
+      await staffSignIn(p, 60);
+      const r = await p.evaluate(async () => {
+        await __t.until(() => __pl.length >= 2, 3000, 'يسأل');
+        return { claims: __pl.slice(), catchUntil: STAFF.catchUntil, goAt: STAFF.goAt, note: __t.txt(document.querySelector('#staff-note')) };
+      });
+      if (r.claims.some(x => x) || r.catchUntil || r.goAt || r.note === GO_NOTE) throw new Error('?go=1 قديم: ' + JSON.stringify(r));
+    } finally { await p.close(); }
+    p = await mkStaffPage({ path: '/staff/?go=1', init: fakePush, arg: { ua: UA_ANDROID } });
+    try {
+      await p.evaluate(() => {
+        window.__realEnsure = window.ensureCategoryDatabase;
+        window.ensureCategoryDatabase = () => Promise.reject(new Error('offline'));
+        window.__pl = []; __srv.next = q => { __pl.push(q.p_claim); return null; };
+        __srv.me.duty_until = new Date(Date.now() + 60 * 60000).toISOString();
+        window.__loginUser = { id: 'staff-test' };
+      });
+      await p.fill('#staff-em', 'staff@example.test');
+      await p.fill('#staff-pw', 'not-a-real-password');
+      await p.click('#staff-login');
+      await p.waitForFunction(() => STAFF.phase === 'off' && !!document.querySelector('[data-duty="60"]'), null, { timeout: 6000 });
+      const r = await p.evaluate(async () => {
+        const { until, txt, sleep } = __t;
+        const note = () => txt(document.querySelector('#staff-note'));
+        await sleep(100);
+        const out = { off: { note: note(), goAt: STAFF.goAt > 0, polls: __pl.length } };
+        window.ensureCategoryDatabase = window.__realEnsure;
+        document.querySelector('[data-duty="60"]').click();
+        await until(() => STAFF.phase === 'standby' && __pl.length >= 1, 4000, 'بدا الدوام');
+        out.on = { note: note(), claim: __pl[0], catchUntil: STAFF.catchUntil > Date.now(), goAt: STAFF.goAt };
+        return out;
+      });
+      if (r.off.note !== 'تعذّر تحميل الأسئلة — تأكد من الإنترنت' || !r.off.goAt || r.off.polls) throw new Error('الأسئلة ما تحمّلت: ' + JSON.stringify(r.off));
+      if (r.on.note !== GO_NOTE || r.on.claim !== true || !r.on.catchUntil || r.on.goAt) throw new Error('بعد ما ضغط الدوام: ' + JSON.stringify(r.on));
+    } finally { await p.close(); }
   });
   await staffCtx.close();
 

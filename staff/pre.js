@@ -56,6 +56,6 @@
   /* للاختبار والتشخيص بس: شنو انطى لكل عميل */
   window.__staffAuthOpts = { game: GAME_AUTH, staff: STAFF_AUTH };
 
-  /* الخطوة ٢ (Web Push): هنا ممكن ينضاف تسجيل service worker خاص بـ staff/ —
-     بالخطوة ١ ماكو service worker ولا إشعارات. */
+  /* الخطوة ٢ (Web Push): الـservice worker (staff/sw.js) ينسجّل من staff.js بعد الدخول —
+     مو هنا، لأن هذا الملف شغلته بس العميلين. */
 })();

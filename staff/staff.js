@@ -22,7 +22,10 @@
  * (أنهى الدوام، طلع، مدّد...) ينهمل (STAFF.gen) — حتى ولا طلب عالق يوكّف الصفحة،
  * ولا جواب قديم يرجّع حالة قديمة.
  *
- * الخطوة ٢ (مو هنا): إشعارات Web Push. نقاط الربط معلّمة «الخطوة ٢» تحت.
+ * الخطوة ٢: إشعارات Web Push (قسم «الإشعارات» تحت + staff/sw.js). الصفحة المخفية ما تسأل، فالسيرفر
+ * (trigger على الطابور ← دالة tajammo-staff-notify) يدز إشعار لعضو الفريق اللي بالدوام وصفحته مو
+ * قدامه. يضغطه ← الصفحة تنفتح بـ?go=1 (أو الـservice worker يدزلها {go:1}) وتطلب لاعب ٢٠ ثانية حتى
+ * باليدوي. الإشعار نفسه ما بيه ولا شي عن اللاعب (وقت السؤال وكم واحد ينتظر بس).
  */
 
 const STAFF_POLL_MS = 2000;          // كل شكد نسأل السيرفر (وطلب واحد بالمرة)
@@ -32,8 +35,16 @@ const STAFF_END_MS = 60000;          // بطاقة النهاية: إذا الل
 const STAFF_LEFT_MS = 2500;          // اللاعب طلع أو الغرفة انسدت: نخليه يقرا السبب وبعدين نرجع
 const STAFF_BACKOFF_MAX_MS = 15000;  // أخطاء النت: نبطّي لحد هالكثر
 const STAFF_QUIT_ARM_MS = 3000;      // «طلعة» بنص اللعبة: الضغطة الثانية خلال هالكثر بس
+const STAFF_CATCH_MS = 20000;        // فتح من الإشعار: نطلب لاعب لحد هالكثر (حتى باليدوي)
+const STAFF_GO_MAX_MS = 120000;      // ?go=1 أقدم من هيچ (بقى بشاشة الدخول هواية) = ما ناخذ أحد وحدنا
+const STAFF_PUSH_ME_MS = 60000;      // رجع للصفحة: نقرا حالة الإشعارات من السيرفر مرة كل دقيقة أقصى شي
+/* دالة الإشعارات (Supabase Edge، verify_jwt مطفّي): الصفحة تناديها بس بـ{"op":"init"} — حتى تسوي
+   مفتاح VAPID إذا بعده ما موجود. المفتاح السري ما يطلع من السيرفر أبداً */
+const STAFF_NOTIFY_URL = (typeof SUPABASE_URL === 'string' ? SUPABASE_URL : 'https://pajxormplmloivyankji.supabase.co') +
+  '/functions/v1/tajammo-staff-notify';
 const STAFF_DUTY_CHOICES = [[60, 'ساعة'], [120, 'ساعتين'], [240, '٤ ساعات'], [720, '١٢ ساعة']];
 const STAFF_AUTO_KEY = 'tajammo.staff.auto';
+const STAFF_PUSH_WANT_KEY = 'tajammo.staff.push';   // '1' = هذا الجهاز چان مفعّل الإشعارات (ينشال بـ«شيل» وبالخروج)
 const STAFF_TITLE = 'فريق تجمّع';
 const STAFF_ROOM_SCREENS = ['duel-wait', 'duel-play', 'duel-end'];
 /* قواعد الفريق (القسم ٧ بسجل الامتثال) — تنعرض بشاشة الدخول وتحت اللوحة */
@@ -81,7 +92,26 @@ const STAFF = {
   audioMissed: 0,      // تنبيهات ما طلع صوتها (الصوت مقفول) — للتشخيص
   flash: null,
   alarms: [],          // سجل التنبيهات (للاختبار والتشخيص)
-  polls: 0
+  polls: 0,
+  goAt: 0,             // انفتحت من إشعار (?go=1 أو رسالة الـservice worker) — ننتظر نوصل للانتظار
+  catchUntil: 0,       // لحد هالوقت كل سؤال يطلب لاعب (p_claim) حتى باليدوي
+  catchNote: false,    // الرسالة الحالية «فتحت من الإشعار»
+  push: {              // إشعارات هذا الجهاز (قسم «الإشعارات» تحت)
+    srv: null,         // tajammo_staff_me().push — null = السيرفر بعده بلا إشعارات، فالبطاقة ما تبين
+    env: '',           // ok | ios-install | ios-old | unsupported
+    reg: null,         // تسجيل الـservice worker (sw.js)
+    perm: 'default',
+    sub: null,         // اشتراك هذا الجهاز
+    saved: null,       // null ما نعرف (فتحة جديدة) | true انحفظ بالسيرفر | false فشل الحفظ
+    savedEp: '',
+    ready: false,      // خلص الفحص الأول (المفتاح والاشتراك)
+    prepping: false,
+    prepGen: 0,        // يزيد بكل فحص جديد أو خروج — الفحص القديم يوكف
+    busy: false,
+    initTried: false,
+    meAt: 0,
+    note: '', noteKind: ''
+  }
 };
 try{ STAFF.auto = localStorage.getItem(STAFF_AUTO_KEY) === '1'; }catch(e){}
 
@@ -224,7 +254,7 @@ function staffAlarm(kind){
   staffBeep(kind === 'match' ? 6 : 4);
   try{ if(navigator.vibrate) navigator.vibrate([250, 120, 250, 120, 250]); }catch(e){}
   staffFlashTitle(STAFF_ALARM_TITLES[kind] || STAFF_ALARM_TITLES.wait);
-  /* الخطوة ٢: هنا ممكن ينضاف إشعار (Notification) إذا الصفحة مخفية */
+  /* الصفحة المخفية ما تسأل، فـ«wait» ما يرن وهي مخفية — هذاك يجي من السيرفر كإشعار (قسم «الإشعارات») */
 }
 
 /* ============================ الشاشة تبقى شاعلة (Wake Lock) ============================ */
@@ -272,7 +302,8 @@ async function staffPoll(){
     p_ticket: STAFF.ticket,
     p_ver: DUEL_PROTO_VER,
     p_auto: !!STAFF.auto,
-    p_claim: !!(STAFF.auto || STAFF.claimNext),
+    /* فتح من الإشعار (STAFF.catchUntil): نطلب حتى باليدوي — p_auto يبقى مثل ما هو */
+    p_claim: !!(STAFF.auto || STAFF.claimNext || STAFF.catchUntil > Date.now()),
     p_done_room: STAFF.doneRoom || null
   };
   STAFF.claimNext = false;
@@ -346,6 +377,11 @@ function staffOnPoll(d){
       STAFF.doneRoom = '';
       STAFF.dup = false;
       if(STAFF.pollWarn){ STAFF.pollWarn = false; staffSay('', ''); }
+      /* فتح من الإشعار وخلصت الـ٢٠ ثانية بلا لاعب: سبقنا أحد، أو اللاعب لكى خصم أو طلع */
+      if(STAFF.catchUntil && Date.now() >= STAFF.catchUntil){
+        STAFF.catchUntil = 0;
+        if(STAFF.catchNote){ STAFF.catchNote = false; staffSay('ماكو لاعب جاهز هسه — يمكن لكى خصم أو طلع 👍', 'info'); }
+      }
       staffApplyBoard(d);
       break;
     default:
@@ -401,6 +437,7 @@ function staffStartGame(room, secs){
   STAFF.endRound = -1; STAFF.endFast = false;
   STAFF.answered = {}; STAFF.guarded = {};
   STAFF.backQueued = false;
+  STAFF.catchUntil = 0; STAFF.catchNote = false; STAFF.goAt = 0;
   staffDisarmQuit();
   staffSay('', '');
   STAFF.pollWarn = false;
@@ -613,16 +650,21 @@ async function staffEnter(){
   STAFF.claimsOn = !!d.claims_enabled;
   if(Number.isInteger(d.grace_secs)) STAFF.grace = d.grace_secs;
   STAFF.ticket = duelNewTicket();
+  STAFF.push.srv = staffPushSrv(d.push);
+  STAFF.push.meAt = Date.now();
+  staffPushPrep();                       // بالخلفية: المفتاح والاشتراك (وحفظه من جديد)
   if(staffOnDuty()){
-    if(!(await staffBankReady())){ STAFF.phase = 'off'; staffDraw(); return; }
+    if(!(await staffBankReady())){ STAFF.phase = 'off'; staffDraw(); staffGoApply(); return; }
     STAFF.gen++;
     STAFF.phase = 'standby';
     staffSay('', '');
     staffWake();
+    staffGoApply();                      // انفتحت من إشعار: أول سؤال يطلب لاعب
     staffDraw();
     staffSchedule(0);
   } else {
     STAFF.phase = 'off';
+    staffGoApply();
     staffDraw();
     staffPeek();
   }
@@ -650,6 +692,7 @@ async function staffNotStaff(){
   STAFF.dutyUntil = 0;
   STAFF.board = null;
   STAFF.pollWarn = false;
+  staffPushReset();
   staffSay('هذا الحساب مو من الفريق', 'err');
   await staffSignOut();
   staffDraw();
@@ -666,6 +709,7 @@ function staffAuthLost(){
   STAFF.phase = 'signin';
   STAFF.label = ''; STAFF.dutyUntil = 0; STAFF.board = null;
   STAFF.fails = 0; STAFF.pollWarn = false;
+  staffPushReset();
   staffSay('انتهت الجلسة — ادخل مرة ثانية', 'err');
   staffDraw();
 }
@@ -701,10 +745,12 @@ async function staffSetDuty(minutes){
       staffWake();
       staffSay('بالدوام — خلّي الصفحة مفتوحة قدامك', 'ok');
       staffDraw();
+      staffGoApply();                    // انفتحت من إشعار والأسئلة ما چانت محمّلة: هسه ناخذ اللاعب
       staffSchedule(0);
     } else {
       if(STAFF.phase === 'standby') STAFF.phase = 'off';
       clearTimeout(STAFF.timer); STAFF.timer = null;
+      STAFF.catchUntil = 0; STAFF.catchNote = false;
       staffSleep();
       staffSay('انتهى الدوام — شكراً 🙏', 'info');
       staffDraw();
@@ -719,6 +765,7 @@ function staffDutyEnded(){
   STAFF.gen++;
   STAFF.phase = 'off';
   clearTimeout(STAFF.timer); STAFF.timer = null;
+  STAFF.catchUntil = 0; STAFF.catchNote = false;
   staffSleep();
   STAFF.pollWarn = false;
   staffSay('خلص وقت الدوام', 'info');
@@ -732,9 +779,22 @@ async function staffLogout(){
   staffSleep();
   STAFF.phase = 'signin';                // قبل signOut: حتى «SIGNED_OUT» ما يحسبها جلسة انتهت
   STAFF.label = ''; STAFF.dutyUntil = 0; STAFF.board = null; STAFF.pollWarn = false;
+  let sub = STAFF.push.sub;
+  const reg = STAFF.push.reg;
+  staffPushReset();
+  staffPushWant(false);                  // اللي يدخل بعده على هذا الجهاز ما نشتركله بصمت
   staffSay('', '');
   staffDraw();
   if(wasOn){ try{ await staffRpc('tajammo_staff_set_duty', { p_minutes: 0 }); }catch(e){} }
+  /* التجهيز بعده ما خلص (طلع بسرعة بعد ما دخل): نسأل المتصفح عن الاشتراك بنفسنا */
+  if(!sub){
+    try{
+      const r = reg || (staffSwP ? await staffSwP : null);
+      if(r && r.pushManager) sub = await staffWithin(r.pushManager.getSubscription(), staffMs('__staffRpcMs', STAFF_RPC_MS));
+    }catch(e){ sub = null; }
+  }
+  /* خروج من هذا الجهاز = ما يوصله إشعار بعد (يمكن الجهاز ينطى لغيره) — قبل signOut لأن الحذف يحتاج جلسته */
+  if(sub) await staffPushDrop(sub);
   await staffSignOut();
 }
 
@@ -757,6 +817,519 @@ function staffQuit(){
   if(STAFF.quitArmed){ staffDisarmQuit(); staffBack('طلعت من اللعبة'); return; }
   if(q){ q.textContent = 'متأكد؟ اضغط مرة ثانية'; q.classList.add('armed'); }
   STAFF.quitArmed = setTimeout(staffDisarmQuit, staffMs('__staffQuitMs', STAFF_QUIT_ARM_MS));
+}
+
+/* ============================ فتح من الإشعار (?go=1) ============================ */
+
+/* الإشعار انضغط: ?go=1 بالرابط (صفحة جديدة) أو {go:1} من sw.js (الصفحة مفتوحة أصلاً) */
+function staffGo(){
+  STAFF.goAt = Date.now();
+  staffGoApply();
+}
+
+/* بالانتظار: نطلب لاعب هسه ولحد ٢٠ ثانية (حتى باليدوي — هو ضغط الإشعار، يعني يريد يلعب).
+   بعده يدخل/يتحقق: نخليها لحد ما يوصل الانتظار (staffEnter ينادينا) */
+function staffGoApply(){
+  if(!STAFF.goAt) return;
+  if(Date.now() - STAFF.goAt > staffMs('__staffGoMaxMs', STAFF_GO_MAX_MS)){ STAFF.goAt = 0; return; }
+  if(STAFF.phase === 'game'){ STAFF.goAt = 0; return; }        // بلعبة أصلاً
+  /* بالدوام بس الأسئلة ما تحمّلت (staffEnter رجّعه لـoff): الغلط مكتوب، والطلب يبقى لحد ما يضغط
+     الدوام مرة ثانية (staffSetDuty ينادينا) — مو «إنت خارج الدوام» */
+  if(STAFF.phase === 'off' && staffOnDuty()) return;
+  if(STAFF.phase === 'off'){
+    STAFF.goAt = 0;
+    staffSay('إنت خارج الدوام — ابدأ الدوام حتى تاخذ اللاعبين', 'info');
+    staffDraw();
+    return;
+  }
+  if(STAFF.phase !== 'standby') return;
+  STAFF.goAt = 0;
+  STAFF.catchUntil = Date.now() + staffMs('__staffCatchMs', STAFF_CATCH_MS);
+  STAFF.catchNote = true;
+  STAFF.pollWarn = false;
+  staffSay('⚔️ فتحت من الإشعار — ناخذ أول لاعب جاهز', 'info');
+  staffDraw();
+  if(!STAFF.inflight) staffSchedule(0);  // واحد بالطريق: الجاي يطلب (catchUntil)
+}
+
+/* ?go=1 ينقرا مرة وحدة وينشال من الرابط — حتى التحديث أو «إضافة للشاشة» ما يعيده */
+function staffReadGo(){
+  try{
+    const u = new URL(location.href);
+    if(u.searchParams.get('go') !== '1') return;
+    STAFF.goAt = Date.now();
+    u.searchParams.delete('go');
+    history.replaceState(history.state, '', u.pathname + u.search + u.hash);
+  }catch(e){}
+}
+
+/* ============================ الإشعارات (Web Push) ============================
+ *
+ * عضو الفريق يفعّلها لكل جهاز: الصفحة تسجّل sw.js، تشترك بـpushManager بمفتاح VAPID العام
+ * (من tajammo_staff_me().push.vapid_public)، وتحفظ الاشتراك بـtajammo_staff_push_save.
+ * الاشتراك = عنوان خدمة إشعارات المتصفح (كوكل/آبل/موزيلا/مايكروسوفت) + مفتاحين للتشفير — لجهاز
+ * عضو الفريق نفسه، مو للاعبين. كل فتحة: نحفظه من جديد (السيرفر يشيله إذا خدمة الإشعارات رجّعت ٤٠٤/٤١٠).
+ *
+ * الآيفون: الإشعارات بس من «الشاشة الرئيسية» (iOS 16.4+)، وsubscribe لازم بنفس الضغطة — فالمفتاح
+ * نجيبه وقت اللوحة تنفتح، والضغطة ما تستنى ولا طلب نت قبل subscribe.
+ */
+
+function staffIsIOS(){
+  const ua = navigator.userAgent || '';
+  return /iPhone|iPad|iPod/.test(ua) || (/Macintosh/.test(ua) && (navigator.maxTouchPoints || 0) > 1);
+}
+function staffStandalone(){
+  try{
+    if(navigator.standalone === true) return true;
+    return !!(window.matchMedia && window.matchMedia('(display-mode: standalone)').matches);
+  }catch(e){ return false; }
+}
+/* ok | ios-install (آيفون بسفاري — لازم الشاشة الرئيسية) | ios-old (iOS أقدم من 16.4) | unsupported
+   (وstaffPushPrep يحط sw-failed: يدعمها بس sw.js ما انسجّل — نعيد لمن يرجع للصفحة) */
+function staffPushEnv(){
+  const ok = !!navigator.serviceWorker && typeof window.PushManager !== 'undefined' && typeof window.Notification !== 'undefined';
+  if(ok) return 'ok';
+  if(staffIsIOS()) return staffStandalone() ? 'ios-old' : 'ios-install';
+  return 'unsupported';
+}
+function staffPerm(){
+  try{ return typeof Notification !== 'undefined' ? String(Notification.permission || 'default') : 'default'; }catch(e){ return 'default'; }
+}
+
+/* وصف قصير للجهاز (مو الـUA كامل): «Android · Chrome» — حتى عضو الفريق يعرف أجهزته، بلا بصمة */
+function staffDeviceLabel(){
+  const ua = navigator.userAgent || '';
+  const os = /iPhone/.test(ua) ? 'iPhone'
+    : (/iPad/.test(ua) || (/Macintosh/.test(ua) && (navigator.maxTouchPoints || 0) > 1)) ? 'iPad'
+    : /Android/.test(ua) ? 'Android' : /Windows/.test(ua) ? 'Windows'
+    : /Mac OS X|Macintosh/.test(ua) ? 'Mac' : /Linux|CrOS/.test(ua) ? 'Linux' : 'other';
+  /* الآيفون من الشاشة الرئيسية: الـUA بلا «Safari/» — بس هو نفسه سفاري (WebKit) */
+  const br = /EdgA?\/|EdgiOS/.test(ua) ? 'Edge' : /SamsungBrowser/.test(ua) ? 'Samsung'
+    : /Firefox\/|FxiOS/.test(ua) ? 'Firefox' : /CriOS|Chrome\//.test(ua) ? 'Chrome'
+    : (/Safari\//.test(ua) || (staffIsIOS() && staffStandalone())) ? 'Safari' : 'other';
+  return os + ' · ' + br + (staffStandalone() ? ' · app' : '');
+}
+
+/* base64url ← بايتات (مفتاح VAPID العام: ٦٥ بايت، أوله 0x04) */
+function staffB64u(s){
+  try{
+    s = String(s || '').replace(/-/g, '+').replace(/_/g, '/');
+    while(s.length % 4) s += '=';
+    const bin = atob(s);
+    const a = new Uint8Array(bin.length);
+    for(let i = 0; i < bin.length; i++) a[i] = bin.charCodeAt(i);
+    return a;
+  }catch(e){ return null; }
+}
+function staffPushKey(){
+  const s = STAFF.push.srv;
+  const k = s && s.vapid_public ? staffB64u(s.vapid_public) : null;
+  return (k && k.length === 65 && k[0] === 4) ? k : null;
+}
+/* الاشتراك معمول بنفس مفتاح السيرفر؟ (إذا المتصفح ما يرجّع المفتاح، نعتبره نفسه) */
+function staffSameKey(sub, key){
+  try{
+    const b = sub && sub.options && sub.options.applicationServerKey;
+    if(!b || !key) return true;
+    const a = new Uint8Array(b);
+    if(a.length !== key.length) return false;
+    for(let i = 0; i < a.length; i++) if(a[i] !== key[i]) return false;
+    return true;
+  }catch(e){ return true; }
+}
+
+/* push من tajammo_staff_me — بالشكل المتفق عليه، وأي شي ناقص ياخذ قيمة آمنة */
+function staffPushSrv(p){
+  if(!p || typeof p !== 'object') return null;
+  return {
+    vapid_public: typeof p.vapid_public === 'string' && p.vapid_public ? p.vapid_public : null,
+    devices: Number.isInteger(p.devices) ? p.devices : 0,
+    muted_until: p.muted_until || null,
+    notify_enabled: !!p.notify_enabled,
+    sent_today: Number.isInteger(p.sent_today) ? p.sent_today : 0
+  };
+}
+function staffPushMutedUntil(){
+  const s = STAFF.push.srv;
+  const t = s && s.muted_until ? Date.parse(s.muted_until) || 0 : 0;
+  return t > Date.now() ? t : 0;
+}
+
+function staffPushSay(text, kind){
+  STAFF.push.note = text || '';
+  STAFF.push.noteKind = kind || '';
+}
+
+/* هذا الجهاز چان مفعّل؟ (حتى لو المتصفح شال الاشتراك أو مفتاح السيرفر تبدّل، نرجّعه بصمت) */
+function staffPushWanted(){
+  try{ return localStorage.getItem(STAFF_PUSH_WANT_KEY) === '1'; }catch(e){ return false; }
+}
+function staffPushWant(on){
+  try{
+    if(on) localStorage.setItem(STAFF_PUSH_WANT_KEY, '1');
+    else localStorage.removeItem(STAFF_PUSH_WANT_KEY);
+  }catch(e){}
+}
+
+/* طلع من الحساب أو انشال من الفريق: ننسى حالة السيرفر (الاشتراك نفسه يبقى بالمتصفح) */
+function staffPushReset(){
+  const P = STAFF.push;
+  P.prepGen++; P.prepping = false;
+  P.srv = null; P.ready = false; P.busy = false; P.saved = null; P.savedEp = '';
+  P.note = ''; P.noteKind = ''; P.meAt = 0;
+  STAFF.catchUntil = 0; STAFF.catchNote = false;
+}
+
+/* ضغط الإشعار والصفحة مفتوحة: sw.js يدزلنا {go:1} — نسمع من أول ما تنفتح الصفحة */
+function staffSwListen(){
+  try{
+    const sw = navigator.serviceWorker;
+    if(sw && typeof sw.addEventListener === 'function')
+      sw.addEventListener('message', e => { if(e && e.data && e.data.go) staffGo(); });
+  }catch(e){}
+}
+
+/* الـservice worker — ينسجّل بس لمن السيرفر بيه إشعارات وهذا المتصفح يدعمها، مرة وحدة بكل فتحة،
+   بنفس مجلد الصفحة (scope './' = /tajammo-game/staff/). وننتظر ready (worker شغّال) — subscribe
+   يرفض بلاه أول مرة. إذا فشل (نت؟) ننساه، فالمرة الجاية (رجع للصفحة) نعيد */
+let staffSwP = null;
+function staffSwRegister(){
+  if(staffSwP) return staffSwP;
+  const sw = navigator.serviceWorker;
+  if(!sw || typeof sw.register !== 'function') return Promise.resolve(null);
+  const p = staffSwP = Promise.resolve()
+    .then(() => sw.register('sw.js', { scope: './' }))
+    .then(r => r ? staffWithin(Promise.resolve(sw.ready), staffMs('__staffRpcMs', STAFF_RPC_MS)).then(x => x || r) : null)
+    .then(r => r || null, () => null)
+    .then(r => {
+      if(r) STAFF.push.reg = r;
+      else if(staffSwP === p) staffSwP = null;
+      return r;
+    });
+  return p;
+}
+
+/* نقرا push من السيرفر من جديد (بعد init، أو لمن يرجع للصفحة) */
+async function staffPushMe(){
+  let d = null;
+  try{ d = await staffRpc('tajammo_staff_me', {}); }
+  catch(e){ if(e && e.staffAuth) staffAuthLost(); return; }
+  if(d && d.status === 'not_staff'){ staffNotStaff(); return; }
+  if(d && d.status === 'ok'){ STAFF.push.srv = staffPushSrv(d.push); STAFF.push.meAt = Date.now(); }
+}
+
+/* السيرفر بعده بلا مفتاح VAPID: نطلب من الدالة تسوّيه ({"op":"init"} — بلا أي شي ثاني) ونقرا من جديد */
+async function staffPushInit(){
+  try{
+    const ctrl = typeof AbortController === 'function' ? new AbortController() : null;
+    await staffWithin(fetch(STAFF_NOTIFY_URL, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ op: 'init' }),
+      signal: ctrl ? ctrl.signal : undefined
+    }), staffMs('__staffRpcMs', STAFF_RPC_MS), () => { if(ctrl) ctrl.abort(); });
+  }catch(e){}
+  await staffPushMe();
+}
+
+function staffSignedIn(){ return STAFF.phase === 'off' || STAFF.phase === 'standby' || STAFF.phase === 'game' || STAFF.phase === 'checking'; }
+
+/* أول ما يدخل: نسجّل sw.js، نتأكد من المفتاح، ونحفظ اشتراك هذا الجهاز من جديد إذا موجود */
+async function staffPushPrep(){
+  const P = STAFF.push;
+  const g = ++P.prepGen;
+  const live = () => g === P.prepGen && staffSignedIn();
+  P.prepping = true;
+  try{
+    P.env = staffPushEnv();
+    P.perm = staffPerm();
+    if(!P.srv || P.env !== 'ok') return;
+    const reg = await staffSwRegister();
+    if(!live()) return;
+    if(!reg){ P.env = 'sw-failed'; return; }       // يدعمها بس التسجيل فشل — نعيد لمن يرجع للصفحة
+    if(!reg.pushManager){ P.env = 'unsupported'; return; }
+    if(!staffPushKey() && !P.initTried){ P.initTried = true; await staffPushInit(); }
+    if(!live() || !P.srv) return;
+    await staffPushSync(reg, live, true);
+  } finally {
+    if(g === P.prepGen){
+      P.prepping = false;
+      if(staffSignedIn()){ P.ready = true; staffDraw(); }
+    }
+  }
+}
+
+/* اشتراك المتصفح ← السيرفر (كل فتحة، وكل ما يرجع للصفحة):
+   - مفتاح السيرفر تبدّل: الاشتراك القديم ما يوصله شي — نشيله؛
+   - المتصفح شاله لحاله، أو شلناه هسه، والإذن موجود وهذا الجهاز چان مفعّل: نشترك من جديد بصمت؛
+     إذا ما صار (الآيفون أحياناً يريد ضغطة)، الزر يرجع ويّا سطر يقول ليش؛
+   - وإلا: نحفظه من جديد (force = كل فتحة؛ ولمن يرجع للصفحة بس إذا الـendpoint تغيّر) */
+async function staffPushSync(reg, live, force){
+  const P = STAFF.push;
+  let sub = null;
+  try{ sub = await reg.pushManager.getSubscription(); }catch(e){ return; }
+  if(!live()) return;
+  P.sub = sub;
+  P.perm = staffPerm();
+  const key = staffPushKey();
+  let lost = '';
+  if(sub && key && !staffSameKey(sub, key)){
+    await staffPushDrop(sub);
+    if(!live()) return;
+    sub = null; lost = 'key';
+  } else if(!sub && staffPushWanted()){
+    lost = 'gone';
+  }
+  if(lost && key && P.perm === 'granted' && staffPushWanted()){
+    try{ sub = await staffWithin(reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: key }), staffMs('__staffRpcMs', STAFF_RPC_MS)); }
+    catch(e){ sub = null; }
+    if(!live()){
+      if(sub && !staffSignedIn()){ try{ await sub.unsubscribe(); }catch(e){} }   // طلع وهو بالطريق
+      return;
+    }
+    if(sub){
+      P.sub = sub;
+      if(await staffPushSave(sub, false)) staffPushSay('', '');   // رجعت — أي سطر «فعّلها مرة ثانية» قديم
+      return;
+    }
+  }
+  if(lost === 'key') staffPushSay('مفتاح الإشعارات تبدّل — فعّلها مرة ثانية', 'warn');
+  else if(lost === 'gone' && P.perm !== 'denied') staffPushSay('الإشعارات انشالت من هذا الجهاز — فعّلها مرة ثانية', 'warn');
+  else if(sub && P.perm === 'granted' && (force || sub.endpoint !== P.savedEp)) await staffPushSave(sub, false);
+}
+
+/* رجع للصفحة: يمكن غيّر الإذن من الإعدادات، أو المتصفح بدّل الاشتراك، أو مفتاح السيرفر تبدّل */
+async function staffPushWake(){
+  const P = STAFF.push;
+  if(!P.ready || !P.srv || P.busy || P.prepping) return;
+  if(STAFF.phase !== 'off' && STAFF.phase !== 'standby') return;
+  /* sw.js ما انسجّل المرة الماضية (نت؟): نعيد التجهيز كله */
+  if(P.env === 'sw-failed'){ await staffPushPrep(); return; }
+  if(P.env !== 'ok' || !P.reg) return;
+  const g = P.prepGen;
+  const live = () => g === P.prepGen && staffSignedIn() && !P.busy;
+  if(Date.now() - P.meAt > staffMs('__staffPushMeMs', STAFF_PUSH_ME_MS)) await staffPushMe();   // مفتاح جديد؟
+  if(!P.srv || !live()) return;
+  await staffPushSync(P.reg, live);
+  staffDraw();
+}
+
+/* tajammo_staff_push_save — loud: ضغطة «فعّل» (نكتب النتيجة)، وإلا بصمت (كل فتحة) */
+async function staffPushSave(sub, loud){
+  const P = STAFF.push;
+  const j = (sub && typeof sub.toJSON === 'function') ? (sub.toJSON() || {}) : {};
+  const keys = j.keys || {};
+  const params = { p_endpoint: String(j.endpoint || (sub && sub.endpoint) || ''), p_p256dh: String(keys.p256dh || ''),
+                   p_auth: String(keys.auth || ''), p_ua: staffDeviceLabel() };
+  let d;
+  try{ d = await staffRpc('tajammo_staff_push_save', params); }
+  catch(e){
+    if(e && e.staffAuth){ staffAuthLost(); return false; }
+    if(loud){ P.saved = false; staffPushSay('تعذّر حفظ الإشعارات — تأكد من الإنترنت وحاول مرة ثانية', 'err'); }
+    return false;
+  }
+  if(d && d.status === 'not_staff'){ staffNotStaff(); return false; }
+  if(d && d.status === 'ok'){
+    P.saved = true; P.savedEp = params.p_endpoint;
+    staffPushWant(true);
+    if(P.srv && Number.isInteger(d.devices)) P.srv.devices = d.devices;
+    if(loud) staffPushSay('✓ تمام — هذا الجهاز يوصله إشعار لمن أحد يدوّر وإنت بالدوام', 'ok');
+    return true;
+  }
+  if(d && d.status === 'bad_input'){
+    /* المتصفح انطى اشتراك السيرفر ما يقبله (خدمة إشعارات مو معروفة) — نشيله حتى الحالة تبقى صادقة */
+    try{ await sub.unsubscribe(); }catch(e){}
+    P.sub = null; P.saved = null; P.savedEp = '';
+    staffPushWant(false);
+    staffPushSay('هذا المتصفح ما ينفع للإشعارات — جرّب كروم (أندرويد) أو سفاري من الشاشة الرئيسية (آيفون)', 'err');
+    return false;
+  }
+  if(loud){ P.saved = false; staffPushSay('تعذّر حفظ الإشعارات — حاول مرة ثانية', 'err'); }
+  return false;
+}
+
+/* شيل اشتراك هذا الجهاز: من المتصفح ومن السيرفر (لو السيرفر ما وصله، الاشتراك الميت يرجّع ٤١٠ وينشال) */
+async function staffPushDrop(sub){
+  const P = STAFF.push;
+  const ep = sub && sub.endpoint;
+  try{ if(sub) await sub.unsubscribe(); }catch(e){}
+  if(P.sub === sub){ P.sub = null; P.saved = null; P.savedEp = ''; }
+  if(!ep) return;
+  try{
+    const d = await staffRpc('tajammo_staff_push_delete', { p_endpoint: ep });
+    if(d && d.status === 'ok' && P.srv && P.srv.devices > 0) P.srv.devices--;
+  }catch(e){}
+}
+
+/* «🔔 فعّل الإشعارات على هذا الجهاز» — الإذن وsubscribe بنفس الضغطة (آيفون يرفض غير هيچ)،
+   وبلا أي طلب نت قبلهن: المفتاح جبناه من قبل (staffPushPrep) */
+function staffPushEnable(){
+  const P = STAFF.push;
+  if(P.busy) return;
+  const reg = P.reg, key = staffPushKey();
+  if(!reg || !reg.pushManager || !key){ staffPushSay('الإشعارات بعدها ما جاهزة — جرّب بعد شوية', 'warn'); staffDraw(); return; }
+  const opts = { userVisibleOnly: true, applicationServerKey: key };
+  let first;
+  try{
+    if(staffPerm() === 'granted'){
+      first = reg.pushManager.subscribe(opts);
+    } else {
+      /* requestPermission يرجّع وعد (iOS 16.4+ وكل اللي يدعم Web Push) — قبلها ماكو إشعارات أصلاً */
+      first = Promise.resolve(Notification.requestPermission()).then(p => {
+        P.perm = String(p || staffPerm());
+        return P.perm === 'granted' ? reg.pushManager.subscribe(opts) : null;
+      });
+    }
+  }catch(e){ first = Promise.reject(e); }
+  P.busy = true;
+  staffPushSay('', '');
+  staffDraw();
+  Promise.resolve(first).then(async sub => {
+    P.perm = staffPerm();
+    if(!sub){
+      if(P.perm !== 'denied') staffPushSay('ما سمحت بالإشعارات — اضغط مرة ثانية واختار «سماح»', 'warn');
+      return;
+    }
+    P.sub = sub;
+    await staffPushSave(sub, true);
+  }, () => {
+    P.perm = staffPerm();
+    if(P.perm !== 'denied') staffPushSay('تعذّر تفعيل الإشعارات — حاول مرة ثانية', 'err');
+  }).then(() => { P.busy = false; staffDraw(); });
+}
+
+/* «جرّب إشعار» — لأجهزتي بس، مرة كل ٢٠ ثانية، يشتغل حتى لو الإشعارات أو المطابقة مطفّية */
+const STAFF_PUSH_TEST_TEXT = {
+  ok: ['✓ انرسل — الإشعار يوصلك خلال ثواني', 'ok'],
+  rate_limited: ['استنى شوية — تجربة وحدة كل ٢٠ ثانية', 'warn'],
+  no_device: ['ماكو جهاز محفوظ — فعّل الإشعارات على هذا الجهاز أول', 'warn'],
+  not_ready: ['الإشعارات بعدها ما جاهزة بالسيرفر — جرّب بعد دقيقة', 'warn']
+};
+async function staffPushTest(){
+  const P = STAFF.push;
+  if(P.busy) return;
+  P.busy = true;
+  staffPushSay('', '');
+  staffDraw();
+  try{
+    let d;
+    try{ d = await staffRpc('tajammo_staff_push_test', {}); }
+    catch(e){
+      if(e && e.staffAuth){ staffAuthLost(); return; }
+      staffPushSay('تعذّر — تأكد من الإنترنت وحاول مرة ثانية', 'err');
+      return;
+    }
+    if(d && d.status === 'not_staff'){ staffNotStaff(); return; }
+    const t = (d && STAFF_PUSH_TEST_TEXT[d.status]) || ['تعذّر — حاول مرة ثانية', 'err'];
+    staffPushSay(t[0], t[1]);
+  } finally {
+    P.busy = false;
+    staffDraw();
+  }
+}
+
+/* «🔕 سكّت ساعة» (60) / «🔔 رجّع الإشعارات» (0) — لكل أجهزتي */
+async function staffPushMute(minutes){
+  const P = STAFF.push;
+  if(P.busy) return;
+  P.busy = true;
+  staffPushSay('', '');
+  staffDraw();
+  try{
+    let d;
+    try{ d = await staffRpc('tajammo_staff_push_mute', { p_minutes: minutes }); }
+    catch(e){
+      if(e && e.staffAuth){ staffAuthLost(); return; }
+      staffPushSay('تعذّر — تأكد من الإنترنت وحاول مرة ثانية', 'err');
+      return;
+    }
+    if(d && d.status === 'not_staff'){ staffNotStaff(); return; }
+    if(!d || d.status !== 'ok'){ staffPushSay('تعذّر — حاول مرة ثانية', 'err'); return; }
+    if(P.srv) P.srv.muted_until = d.muted_until || null;
+    const until = staffPushMutedUntil();
+    staffPushSay(until ? '🔕 سكّتناها لحد ' + staffClock(until) : '🔔 رجعت الإشعارات', until ? 'info' : 'ok');
+  } finally {
+    P.busy = false;
+    staffDraw();
+  }
+}
+
+/* «شيل الإشعارات من هذا الجهاز» */
+async function staffPushRemove(){
+  const P = STAFF.push;
+  if(P.busy || !P.sub) return;
+  P.busy = true;
+  staffPushSay('', '');
+  staffDraw();
+  try{
+    staffPushWant(false);                // شالها بإيده: ما نرجّعها بصمت
+    await staffPushDrop(P.sub);
+    staffPushSay('انشالت الإشعارات من هذا الجهاز', 'info');
+  } finally {
+    P.busy = false;
+    staffDraw();
+  }
+}
+
+/* الإذن مرفوض: المتصفح ما يرجّع يسأل — لازم من الإعدادات */
+function staffPushDeniedHelp(){
+  if(staffIsIOS()) return 'رجّعها من: الإعدادات ← الإشعارات ← فريق تجمّع ← اسمح بالإشعارات، وبعدين سكّر الصفحة وافتحها من جديد.';
+  if(/Android/.test(navigator.userAgent || '')) return 'رجّعها من: اضغط 🔒 (أو ⓘ) جنب الرابط ← الأذونات ← الإشعارات ← سماح، وحدّث الصفحة. ' +
+    'وإذا فاتحها من أيقونة الشاشة: اضغط مطوّل على الأيقونة ← معلومات التطبيق ← الإشعارات.';
+  return 'رجّعها من إعدادات المتصفح: اضغط 🔒 جنب الرابط ← الإشعارات ← سماح، وحدّث الصفحة.';
+}
+
+/* بطاقة «الإشعارات» باللوحة — فاضية إذا السيرفر بعده بلا إشعارات */
+function staffPushHtml(){
+  const P = STAFF.push;
+  const s = P.srv;
+  if(!s) return '';
+  const dis = P.busy ? 'disabled' : '';
+  const muted = staffPushMutedUntil();
+  const on = !!P.sub && P.saved !== false;
+  let state = '', body = '';
+  if(P.env === 'ios-install'){
+    state = '📲 بالآيفون الإشعارات تشتغل بس من الشاشة الرئيسية';
+    body = '<div class="staff-push-guide">افتح الرابط بسفاري ← مشاركة ← إضافة إلى الشاشة الرئيسية ← افتح «فريق تجمّع» من الشاشة وسجّل دخول هناك</div>' +
+      '<div class="section-sub">نسخة الشاشة الرئيسية منفصلة عن سفاري — فتحتاج تدخل بيها مرة ثانية.</div>';
+  } else if(P.env === 'ios-old'){
+    state = 'الإشعارات تحتاج iOS ١٦٫٤ أو أحدث — حدّث الآيفون';
+  } else if(P.env === 'unsupported'){
+    state = 'هذا المتصفح ما يدعم الإشعارات — استخدم كروم (أندرويد) أو سفاري من الشاشة الرئيسية (آيفون)';
+  } else if(P.env === 'sw-failed'){
+    state = 'تعذّر تجهيز الإشعارات على هذا الجهاز — تأكد من الإنترنت وحدّث الصفحة';
+  } else if(!P.ready){
+    state = 'لحظة <span class="duel-dots"></span>';
+  } else if(P.perm === 'denied'){
+    state = '🚫 الإشعارات مرفوضة على هذا الجهاز';
+    body = `<div class="staff-push-guide">${staffEsc(staffPushDeniedHelp())}</div>`;
+  } else if(on){
+    state = '✓ الإشعارات مفعّلة على هذا الجهاز' + (s.devices > 1 ? ' · أجهزتك: ' + staffNum(s.devices) : '');
+    body = `<div class="staff-chips">
+        <button class="btn btn-ghost btn-sm" id="staff-push-test" ${dis}>جرّب إشعار</button>
+        <button class="btn btn-ghost btn-sm" id="staff-push-drop" ${dis}>شيل الإشعارات من هذا الجهاز</button>
+      </div>`;
+  } else {
+    const key = staffPushKey();
+    state = '🔕 الإشعارات مو مفعّلة على هذا الجهاز';
+    body = `<div class="btn-row"><button class="btn btn-gold" id="staff-push-on" ${key ? dis : 'disabled'}>🔔 فعّل الإشعارات على هذا الجهاز</button></div>` +
+      (key ? '' : '<div class="section-sub">الإشعارات بعدها ما جاهزة بالسيرفر — جرّب بعد شوية</div>');
+  }
+  /* التسكيت لكل أجهزتي — يبين إذا عندي جهاز واحد على الأقل، أو مسكّتة هسه */
+  const mute = P.ready && (on || s.devices > 0 || muted)
+    ? `<div class="staff-push-mute">${muted ? '🔕 مسكّتة لحد ' + staffClock(muted) : ''}
+        <button class="btn btn-ghost btn-sm" id="${muted ? 'staff-push-unmute' : 'staff-push-mute'}" ${dis}>${muted ? '🔔 رجّع الإشعارات' : '🔕 سكّت ساعة'}</button></div>`
+    : '';
+  return `<div class="panel staff-card" id="staff-push">
+      <div class="section-title">🔔 الإشعارات</div>
+      <div class="staff-push-state">${state}</div>
+      ${body}
+      ${mute}
+      ${s.notify_enabled ? '' : '<div class="staff-warn">الإشعارات بعدها مطفّية من الإدارة — «جرّب إشعار» يشتغل عادي</div>'}
+      <div class="staff-note${P.noteKind ? ' ' + P.noteKind : ''}" id="staff-push-note">${staffEsc(P.note)}</div>
+      <div class="staff-tip">الإشعار يوصلك بس وإنت بالدوام (🟢) والصفحة مسكّرة أو مخفية — إذا الصفحة قدامك، هي اللي تنبّهك.
+        لمن تضغطه، الصفحة تنفتح وتاخذ أول لاعب جاهز (حتى باليدوي).</div>
+    </div>`;
 }
 
 /* ============================ اللوحة ============================ */
@@ -872,9 +1445,10 @@ function staffDraw(){
     <div class="panel staff-card">
       <div class="section-title">اليوم</div>
       <div class="staff-today">${today
-        ? `${staffNum(today.searches || 0)} بحث · لعبنا ويّا ${staffNum(today.served || 0)}`
+        ? `${staffNum(today.searches || 0)} بحث · ${STAFF.push.srv ? 'نبّهناكم ' + staffNum(STAFF.push.srv.sent_today) + ' · ' : ''}لعبنا ويّا ${staffNum(today.served || 0)}`
         : '…'}</div>
     </div>
+    ${staffPushHtml()}
     <div class="staff-note" id="staff-note"></div>
     <div class="staff-rules">${staffEsc(STAFF_RULES)}</div>`;
   /* نفس اللوحة = ما نعيد رسمها (حتى الضغطة ما تضيع إذا وصل جواب بنصها) */
@@ -897,6 +1471,17 @@ function staffDraw(){
   }));
   const take = root.querySelector('#staff-take');
   if(take) take.addEventListener('click', staffTake);
+  /* بطاقة الإشعارات */
+  const pOn = root.querySelector('#staff-push-on');
+  if(pOn) pOn.addEventListener('click', staffPushEnable);
+  const pTest = root.querySelector('#staff-push-test');
+  if(pTest) pTest.addEventListener('click', staffPushTest);
+  const pMute = root.querySelector('#staff-push-mute');
+  if(pMute) pMute.addEventListener('click', ()=> staffPushMute(60));
+  const pUnmute = root.querySelector('#staff-push-unmute');
+  if(pUnmute) pUnmute.addEventListener('click', ()=> staffPushMute(0));
+  const pDrop = root.querySelector('#staff-push-drop');
+  if(pDrop) pDrop.addEventListener('click', staffPushRemove);
   staffSay(STAFF.note, STAFF.noteKind);
 }
 
@@ -911,6 +1496,7 @@ document.addEventListener('visibilitychange', ()=>{
     }
     staffDraw();
     if(STAFF.phase === 'standby') staffSchedule(0);
+    staffPushWake();                     // يمكن غيّر إذن الإشعارات من الإعدادات وهو برّه
   } else {
     clearTimeout(STAFF.timer);
     STAFF.timer = null;
@@ -928,6 +1514,8 @@ document.addEventListener('visibilitychange', ()=>{
 })();
 
 async function staffBoot(){
+  staffReadGo();                         // انفتحت من إشعار؟ (?go=1 — وينشال من الرابط)
+  staffSwListen();
   state.screen = 'hub';
   state.history = [];
   render();
