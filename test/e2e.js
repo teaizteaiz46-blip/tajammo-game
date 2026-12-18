@@ -232,21 +232,23 @@ window.supabase = {
           else if(m.t === 'hello' && mine) bc.postMessage({ t: 'track', key: key, meta: mine });
         };
         var ch = {
+          /* مثل RealtimeChannel.state: joined بس لمن الاشتراك ماشي (ردود الفعل ما تندز بغيرها) */
+          state: 'closed',
           on: function(type, filter, fn){ var b = handlers[type]; (b[filter.event] = b[filter.event] || []).push(fn); return ch; },
           /* انسدت قبل ما يكمل الاشتراك (طلع بنفس اللحظة): مثل Supabase — CLOSED وبس */
-          subscribe: function(cb){ subCb = cb; setTimeout(function(){ if(closed){ cb('CLOSED'); return; } cb('SUBSCRIBED'); if(!closed) bc.postMessage({ t: 'hello' }); }, 20); return ch; },
+          subscribe: function(cb){ subCb = cb; ch.state = 'joining'; setTimeout(function(){ if(closed){ ch.state = 'closed'; cb('CLOSED'); return; } ch.state = 'joined'; cb('SUBSCRIBED'); if(!closed) bc.postMessage({ t: 'hello' }); }, 20); return ch; },
           track: function(meta){ if(closed) return Promise.resolve('error'); mine = meta; presence[key] = [meta]; bc.postMessage({ t: 'track', key: key, meta: meta }); sync(); return Promise.resolve('ok'); },
           untrack: function(){ if(closed) return Promise.resolve('error'); mine = null; delete presence[key]; bc.postMessage({ t: 'untrack', key: key }); return Promise.resolve('ok'); },
           presenceState: function(){ return JSON.parse(JSON.stringify(presence)); },
           send: function(msg){ if(closed) return Promise.resolve('error'); if(!down) bc.postMessage({ t: 'b', event: msg.event, payload: JSON.parse(JSON.stringify(msg.payload)) }); return Promise.resolve('ok'); },
-          __close: function(){ closed = true; try{ bc.close(); }catch(e){} },
+          __close: function(){ closed = true; ch.state = 'closed'; try{ bc.close(); }catch(e){} },
           /* انقطاع لحظة: الباقين يشوفونا طلعنا، وما يوصل ولا يطلع شي. لمن يرجع:
              نجمع وجود الباقين مرة وحدة (مثل Supabase)، وبعدها SUBSCRIBED من جديد */
           __blip: function(ms){
-            down = true; bc.postMessage({ t: 'untrack', key: key });
+            down = true; ch.state = 'errored'; bc.postMessage({ t: 'untrack', key: key });
             setTimeout(function(){
               if(closed) return;
-              down = false; rebuilding = true; presence = {};
+              down = false; rebuilding = true; presence = {}; ch.state = 'joined';
               bc.postMessage({ t: 'hello' });
               setTimeout(function(){ rebuilding = false; if(subCb) subCb('SUBSCRIBED'); else sync(); }, 60);
             }, ms);
@@ -8543,6 +8545,649 @@ const CANNED_BANK = (() => {
      مفعّل لمنصته ونسخته أقدم ← شاشة «لازم تحدّث التطبيق» ما تنسد. أي فشل ← ولا شي.
      الويب ما يسأل أبداً. Capacitor مزيّف من قبل ما تتحمّل الصفحة (addInitScript).
      ====================================================================== */
+  /* ======================================================================
+     ردود الفعل بالمبارزة (😀) — docs/reactions-design/design.md
+     صفحات بسياق لحاله: غرفة كود حقيقية بين صفحتين (Realtime محاكى مثل غرفة
+     الـ٣ لاعبين)، وغرفة مزيّفة بصفحة وحدة للحالات الدقيقة (الرسائل المدسوسة،
+     الحدود، التسكيت، المفاتيح، مكان الفقاعة)
+     ====================================================================== */
+  console.log('\nردود الفعل بالمبارزة');
+  const rxCtx = await browser.newContext();
+  await rxCtx.route('**/*', routeAll);
+  const mkRxPage = async () => {
+    const p = await rxCtx.newPage();
+    p.on('pageerror', e => errors.push('PAGEERROR (ردود الفعل): ' + e.message + ' @ ' +
+      String(e.stack || '').split(/\r?\n/).slice(1, 3).map(x => x.trim()).join(' | ')));
+    await p.goto(BASE, { waitUntil: 'domcontentloaded' });
+    await p.waitForFunction(() => typeof openDuel === 'function' && typeof duelOnRx === 'function' && typeof sb !== 'undefined' && sb);
+    await p.evaluate(async () => {
+      try { localStorage.setItem('tajammo.feedbackIntroSeen', '1'); localStorage.removeItem('tajammo.duelRxOff.v1'); } catch (e) {}
+      await ensureCategoryDatabase();
+      const T = 'اختبار مبارزة', tiers = { 100: [], 200: [], 400: [], 600: [] };
+      let id = 93000;
+      [100, 200, 400].forEach(pt => { for (let i = 0; i < 6; i++) { id++;
+        tiers[pt].push({ bankId: id, text: 'سؤال مبارزة ' + id, answer: 'صح ' + id, decoys: ['غلط أ ' + id, 'غلط ب ' + id], mediaType: null, image: null }); } });
+      CATEGORY_DATA[T] = tiers;
+      if (CATEGORY_TOPICS.indexOf(T) < 0) CATEGORY_TOPICS.push(T);
+      window.__rpcCalls = [];
+      window.__rpcMock = {};
+      window.__t = {
+        sleep: ms => new Promise(r => setTimeout(r, ms)),
+        until: async (f, ms, what) => {
+          const t0 = Date.now();
+          while (!f()) {
+            if (Date.now() - t0 > (ms || 4000)) throw new Error('ما صار: ' + (what || String(f)));
+            await new Promise(r => setTimeout(r, 25));
+          }
+        },
+        frames: () => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(() => r()))),
+        txt: el => (el ? el.textContent : '').replace(/\s+/g, ' ').trim(),
+        btn: () => document.querySelector('#app .duel-rx-btn'),
+        shown: () => !!document.querySelector('#app .duel-rx-btn:not([hidden])'),
+        sheet: () => document.getElementById('duel-rx-sheet'),
+        bubs: () => Array.from(document.querySelectorAll('.rx-bub')).map(b => ({
+          who: __t.txt(b.querySelector('.who')), what: __t.txt(b.querySelector('.what')),
+          mine: b.classList.contains('mine'), lane: !!b.closest('#duel-rx-lane'), layer: !!b.closest('#duel-rx-layer') })),
+        rxSent: () => (window.__sent || []).filter(m => m.event === 'rx'),
+        /* غرفة مزيّفة بصفحة وحدة: أنا guest-me1 (لاعب ٢)، وصاحب الغرفة host-aaa1 (١)، وguest-bbb1 (٣).
+           الوجود من window.__presence (الافتراضي: الثنين يعرفون ردود الفعل)، وكل اللي ينبعث بـ__sent */
+        fake: o => {
+          o = o || {};
+          leaveDuel();
+          duel.endReason = '';             // مثل duelEnterWait (الدخول الحقيقي لغرفة)
+          window.__sent = [];
+          const look = rx => rx ? { a: null, f: null, t: null, rx: 1 } : { a: null, f: null, t: null };
+          window.__presence = o.presence || {
+            'host-aaa1': [{ role: 'host', look: look(true) }], 'guest-bbb1': [{ role: 'guest', look: look(true) }] };
+          duel.channel = {
+            state: 'joined',
+            send: m => { window.__sent.push(JSON.parse(JSON.stringify(m))); return Promise.resolve('ok'); },
+            track: () => Promise.resolve('ok'), untrack: () => Promise.resolve('ok'),
+            presenceState: () => JSON.parse(JSON.stringify(window.__presence || {}))
+          };
+          duel.role = 'guest';
+          duel.myKey = 'guest-me1';
+          duel.round = 3;
+          duel.accepted = true;
+          duel.random = !!o.random;
+          duel.players = [{ key: 'host-aaa1', slot: 1, look: {} }, { key: 'guest-me1', slot: 2, look: {} }, { key: 'guest-bbb1', slot: 3, look: {} }];
+          duel.scores = { 'host-aaa1': 0, 'guest-me1': 0, 'guest-bbb1': 0 };
+          duel.gone = {}; duel.endGone = {};
+          duel.qSeconds = 20;
+          duel.qs = [0, 1, 2].map(n => ({ id: 99100 + n, order: [0, 1, 2], t: 'سؤال ردود ' + n, o: ['أ ' + n, 'ب ' + n, 'ج ' + n], c: 1, topic: 'اختبار' }));
+          state.history = ['duel-home'];
+          if (o.phase === 'waiting') { duel.phase = 'waiting'; state.screen = 'duel-wait'; render(); }
+          else if (o.phase === 'end') { duel.phase = 'reveal'; state.screen = 'duel-play'; duelShowEnd(); }
+          else { duel.phase = 'countdown'; state.screen = 'duel-play'; duelShowQuestion(0); if (o.picked !== false) duelPick(1); }
+        },
+        /* رد من برّا (مثل اللي يوصل من القناة) */
+        rx: (r, from, extra) => duelOnRx(Object.assign({ round: duel.round, from: from || 'host-aaa1', r }, extra || {}))
+      };
+    });
+    return p;
+  };
+  const rxLive = {};
+
+  await step('ردود الفعل: غرفة كود بين صفحتين — الزر بالانتظار، ينرسل {round, from, r} بس، والفقاعة «لاعب N» عند الثاني و«أنت» بحد ذهبي عندي', async () => {
+    const host = await mkRxPage(), guest = await mkRxPage();
+    rxLive.host = host; rxLive.guest = guest;
+    /* ٣ مقاعد وبينا ٢: الغرفة ما تبدي لحالها (تبدي لمن تتعبى) — نبقى بالانتظار */
+    await host.evaluate(() => { openDuel(); duel.section = 'general'; duel.capacity = 3; duel.seconds = 20; duelHost(); });
+    await host.waitForFunction(() => duel.phase === 'waiting' && duel.code, null, { timeout: 8000 });
+    const code = await host.evaluate(() => duel.code);
+    await guest.evaluate(c => { openDuel(); duel.joinInput = c; duelJoin(); }, code);
+    await guest.waitForFunction(() => duel.accepted && duel.phase === 'waiting' && state.screen === 'duel-wait', null, { timeout: 8000 });
+    await host.waitForFunction(() => duel.players.length === 2 && __t.shown(), null, { timeout: 8000 });
+    await guest.waitForFunction(() => __t.shown(), null, { timeout: 4000 });
+    /* كل اللي ينبعث من الصفحتين ينكتب */
+    for (const p of [host, guest]) await p.evaluate(() => {
+      const ch = duel.channel, orig = ch.send.bind(ch);
+      window.__out = [];
+      ch.send = m => { window.__out.push(JSON.parse(JSON.stringify(m))); return orig(m); };
+    });
+    const keys = { host: await host.evaluate(() => duel.myKey), guest: await guest.evaluate(() => duel.myKey) };
+    /* بالانتظار: بزاوية اللوحة، ووجودي يعلن look.rx = 1 */
+    const corner = await guest.evaluate(() => ({ corner: __t.btn().classList.contains('rx-corner'),
+      inPanel: !!__t.btn().closest('.panel.duel-rx-host'), meta: duelPresenceMeta('guest').look }));
+    if (!corner.corner || !corner.inPanel || corner.meta.rx !== 1) throw new Error('الزر بالانتظار أو علامة الوجود: ' + JSON.stringify(corner));
+    await guest.click('#app .duel-rx-btn');
+    await guest.waitForSelector('#duel-rx-sheet');
+    const sheet = await guest.evaluate(() => ({ emo: __t.sheet().querySelectorAll('.rx-emojis .rx-e').length,
+      phr: Array.from(__t.sheet().querySelectorAll('.rx-p')).map(b => Array.from(b.children).map(__t.txt).join(' ')),
+      mute: Array.from(__t.sheet().querySelectorAll('.rx-mchip')).map(b => __t.txt(b)),
+      sw: __t.sheet().querySelector('#duel-rx-switch').getAttribute('aria-checked'), old: !!__t.sheet().querySelector('.rx-old'),
+      expanded: __t.btn().getAttribute('aria-expanded') }));
+    if (sheet.emo !== 6 || sheet.phr.join('|') !== 'ما اخليك تفوز 😏|عاشت ايدك 👏|هاي جانت صعبة 😅' || sheet.mute.join('|') !== 'لاعب ١'
+        || sheet.sw !== 'true' || sheet.old || sheet.expanded !== 'true')
+      throw new Error('القائمة: ' + JSON.stringify(sheet));
+    await guest.click('#duel-rx-sheet .rx-e[data-rx="2"]');
+    const g = await guest.evaluate(() => ({ sent: window.__out.filter(m => m.event === 'rx'), sheet: !!__t.sheet(), bubs: __t.bubs(),
+      cool: __t.btn().classList.contains('cool'), dis: __t.btn().disabled, num: __t.txt(__t.btn()), lobby: duel.rx.lobby }));
+    if (g.sent.length !== 1 || JSON.stringify(Object.keys(g.sent[0].payload).sort()) !== '["from","r","round"]' ||
+        g.sent[0].payload.r !== 2 || g.sent[0].payload.from !== keys.guest || g.sent[0].payload.round !== 0 || g.sent[0].type !== 'broadcast')
+      throw new Error('اللي انبعث لازم {round, from, r} بس: ' + JSON.stringify(g.sent));
+    if (g.sheet || g.bubs.length !== 1 || g.bubs[0].who !== 'أنت' || g.bubs[0].what !== '👏' || !g.bubs[0].mine || !g.bubs[0].lane)
+      throw new Error('بعد ما دزّيت: ' + JSON.stringify(g));
+    if (!g.cool || !g.dis || g.num !== '٣' || g.lobby !== 1) throw new Error('الزر لازم يعدّ ٣-٢-١: ' + JSON.stringify(g));
+    await host.waitForFunction(() => document.querySelector('#duel-rx-lane .rx-bub'), null, { timeout: 3000 });
+    const h = await host.evaluate(k => ({ bubs: __t.bubs(), glow: Array.from(document.querySelectorAll('.rx-glow')).map(n => n.getAttribute('data-pk')),
+      live: __t.txt(document.getElementById('duel-rx-live')) }), keys.guest);
+    if (h.bubs.length !== 1 || h.bubs[0].who !== 'لاعب ٢' || h.bubs[0].what !== '👏' || h.bubs[0].mine || !h.bubs[0].lane)
+      throw new Error('صاحب الغرفة ما شاف الفقاعة صح: ' + JSON.stringify(h));
+    if (h.glow.join() !== keys.guest) throw new Error('مقعد اللي دز لازم يلمع: ' + JSON.stringify(h.glow));
+    if (h.live !== 'لاعب ٢: 👏') throw new Error('قارئ الشاشة: ' + h.live);
+    /* صاحب الغرفة يدز جملة، والضيف يشوفها من قائمته */
+    await host.click('#app .duel-rx-btn');
+    await host.click('#duel-rx-sheet .rx-p[data-rx="7"]');
+    await guest.waitForFunction(() => __t.bubs().some(b => !b.mine), null, { timeout: 3000 });
+    const g2 = await guest.evaluate(() => __t.bubs().find(b => !b.mine));
+    if (g2.who !== 'لاعب ١' || g2.what !== 'عاشت ايدك 👏') throw new Error('الضيف شاف: ' + JSON.stringify(g2));
+    /* الفقاعة تختفي بعد ٢٫٥ ثانية، والتوهج وياها */
+    await guest.waitForFunction(() => !document.querySelector('.rx-bub') && !document.querySelector('.rx-glow'), null, { timeout: 4000 });
+  });
+
+  await step('ردود الفعل باللعب (صاحب الغرفة والضيف): القائمة تنسد بالسؤال وبالكشف، مقفول قبل الجواب ويشعل بعده، واللي يوصل وانت تفكر ينرمى، والفقاعة فوك مربع صاحبها', async () => {
+    const { host, guest } = rxLive;
+    for (const p of [host, guest]) await p.evaluate(() => { duel.rx.sentAt = 0; });   // مهلة الـ٣ ثواني من الانتظار
+    await host.evaluate(() => duelHostStartNow());
+    for (const p of [host, guest]) {
+      await p.waitForFunction(() => duel.phase === 'countdown' && __t.shown(), null, { timeout: 5000 });
+      await p.click('#app .duel-rx-btn');
+      await p.waitForSelector('#duel-rx-sheet');
+    }
+    const inStrip = await guest.evaluate(() => !!__t.btn().closest('.duel-rank-row') && !__t.btn().classList.contains('rx-corner'));
+    if (!inStrip) throw new Error('بالعد الزر لازم بآخر شريط اللاعبين');
+    await host.evaluate(() => { duel.rx.perQ = 2; });    // سؤال جديد يصفّره (صاحب الغرفة: duelHostAsk ← duelShowQuestion)
+    for (const p of [host, guest]) await p.waitForFunction(() => duel.phase === 'question', null, { timeout: 6000 });
+    const q = await Promise.all([host, guest].map(p => p.evaluate(() => ({ sheet: !!__t.sheet(), open: duel.rx.open, perQ: duel.rx.perQ,
+      locked: __t.btn().classList.contains('locked'), dis: __t.btn().disabled, hidden: __t.btn().hidden }))));
+    q.forEach((s, n) => { if (s.sheet || s.open || s.perQ !== 0 || !s.locked || !s.dis || s.hidden)
+      throw new Error((n ? 'الضيف' : 'صاحب الغرفة') + ' بأول السؤال: ' + JSON.stringify(s)); });
+    /* صاحب الغرفة يجاوب: الزر يشعل ذهبي، ويدز — والضيف بعده يفكر: تنرمى (ولا تنحسب) */
+    await host.evaluate(() => duelPick(duel.qs[duel.i].c));
+    const on = await host.evaluate(() => ({ on: __t.btn().classList.contains('on'), dis: __t.btn().disabled }));
+    if (!on.on || on.dis) throw new Error('بعد الجواب الزر لازم يشعل: ' + JSON.stringify(on));
+    const room0 = await guest.evaluate(() => duel.rx.room.length);   // نافذة الـ١٠ ثواني (بيها اللي وصل بالانتظار)
+    await host.click('#app .duel-rx-btn');
+    await host.click('#duel-rx-sheet .rx-e[data-rx="0"]');
+    await guest.waitForTimeout(500);
+    const thinking = await guest.evaluate(() => ({ bubs: __t.bubs().length, recv: Object.keys(duel.rx.recv).length, room: duel.rx.room.length }));
+    if (thinking.bubs || thinking.recv || thinking.room > room0) throw new Error('وصل رد وانا بعدني أفكر: ' + JSON.stringify(thinking));
+    /* صاحب الغرفة فاتح القائمة، والضيف يجاوب ← الكشف يسدها */
+    await host.evaluate(() => { duel.rx.sentAt = 0; duelRxPaint(); });
+    await host.click('#app .duel-rx-btn');
+    await host.waitForSelector('#duel-rx-sheet');
+    await guest.evaluate(() => duelPick(duel.qs[duel.i].c));
+    await host.waitForFunction(() => duel.phase === 'reveal', null, { timeout: 4000 });
+    await guest.waitForFunction(() => duel.phase === 'reveal', null, { timeout: 4000 });
+    if (await host.evaluate(() => !!__t.sheet() || duel.rx.open)) throw new Error('القائمة ما انسدت بالكشف');
+    /* هاي آخر جولة (سؤال واحد)، والكشف يدز فقاعة توصل (الضيف جاوب) */
+    await host.evaluate(() => { duel.qs = duel.qs.slice(0, 1); duel.rx.sentAt = 0; duelRxSend(5); });
+    await guest.waitForFunction(() => document.querySelector('#duel-rx-layer .rx-bub'), null, { timeout: 2000 });
+    await guest.evaluate(() => __t.frames());
+    const pos = await guest.evaluate(hk => {
+      const b = document.querySelector('#duel-rx-layer .rx-bub').getBoundingClientRect();
+      const chip = Array.from(document.querySelectorAll('.duel-chip')).find(c => c.getAttribute('data-pk') === hk).getBoundingClientRect();
+      const tail = document.querySelector('#duel-rx-layer .rx-bub .tail').getBoundingClientRect();
+      const opts = document.querySelector('.duel-opts').getBoundingClientRect();
+      const top = document.querySelector('#app .topbar').getBoundingClientRect();
+      return { bub: __t.bubs()[0], tailX: tail.left + tail.width / 2, chipX: chip.left + chip.width / 2,
+               bBottom: b.bottom, bTop: b.top, opts: opts.top, topbar: top.bottom, chipBottom: chip.bottom, chipGlow: Array.from(document.querySelectorAll('.duel-chip.rx-glow')).length };
+    }, await host.evaluate(() => duel.myKey));
+    if (pos.bub.who !== 'لاعب ١' || pos.bub.what !== '😎' || !pos.bub.layer) throw new Error('فقاعة الكشف: ' + JSON.stringify(pos.bub));
+    if (Math.abs(pos.tailX - pos.chipX) > 12) throw new Error('الفقاعة لازم تأشر على مربع صاحبها: ' + JSON.stringify(pos));
+    if (pos.bTop < pos.topbar || pos.bBottom > pos.opts || pos.bBottom > pos.chipBottom) throw new Error('مكان الفقاعة: ' + JSON.stringify(pos));
+    if (pos.chipGlow !== 1) throw new Error('مربع صاحب الغرفة لازم يلمع');
+    /* حد السؤال يشمل كشفه: صاحب الغرفة دز ٢ بهذا السؤال */
+    const third = await host.evaluate(() => { duel.rx.sentAt = 0; const n = window.__out.filter(m => m.event === 'rx').length;
+      return { ok: duelRxSend(1), perQ: duel.rx.perQ, perRound: duel.rx.perRound, same: window.__out.filter(m => m.event === 'rx').length === n }; });
+    if (third.ok || third.perQ !== 2 || third.perRound !== 2 || !third.same) throw new Error('الثالث بنفس السؤال لازم ينمنع: ' + JSON.stringify(third));
+  });
+
+  await step('ردود الفعل بالنتيجة: الزر بالزاوية، حد الجولة ما ينصفّر، «🔇 سكّت» جنب اللاعب يوقفه ويرجع، حد الـ٥، والطلعة تمسح كلشي', async () => {
+    const { host, guest } = rxLive;
+    for (const p of [host, guest]) await p.waitForFunction(() => duel.phase === 'end' && state.screen === 'duel-end' && __t.shown(), null, { timeout: 10000 });
+    const hk = await host.evaluate(() => duel.myKey);
+    const st = await host.evaluate(() => ({ perRound: duel.rx.perRound, end: duel.rx.end, corner: __t.btn().classList.contains('rx-corner') }));
+    if (st.perRound !== 2 || st.end !== 0 || !st.corner) throw new Error('بالنتيجة: ' + JSON.stringify(st));
+    const row = await guest.evaluate(hk => {
+      const r = Array.from(document.querySelectorAll('.duel-rankrow')).find(n => n.getAttribute('data-pk') === hk);
+      const b = r && r.querySelector('[data-rx-mute]');
+      return { has: !!b, text: __t.txt(b), mine: !!document.querySelector('.duel-rankrow.me [data-rx-mute]') };
+    }, hk);
+    if (!row.has || row.text !== '🔇 سكّت' || row.mine) throw new Error('زر «🔇 سكّت» جنب اللاعب: ' + JSON.stringify(row));
+    await host.evaluate(() => duelRxSend(3));
+    await guest.waitForFunction(() => __t.bubs().some(b => b.what === '😮' && b.lane), null, { timeout: 3000 });
+    /* سكّته: فقاعته تختفي، والجاية ما تطلع */
+    await guest.evaluate(hk => Array.from(document.querySelectorAll('.duel-rankrow')).find(n => n.getAttribute('data-pk') === hk).querySelector('[data-rx-mute]').click(), hk);
+    const muted = await guest.evaluate(hk => { const r = Array.from(document.querySelectorAll('.duel-rankrow')).find(n => n.getAttribute('data-pk') === hk);
+      return { text: Array.from(r.querySelector('.duel-rxmod').children).map(__t.txt).join('|'), bubs: __t.bubs().length, m: !!duel.rx.muted[hk] }; }, hk);
+    if (muted.text !== '🔇 مسكّت|ما تطلعلك ردوده' || muted.bubs || !muted.m) throw new Error('بعد «🔇 سكّت»: ' + JSON.stringify(muted));
+    await host.evaluate(() => { duel.rx.sentAt = 0; duelRxSend(4); });
+    await guest.waitForTimeout(500);
+    if ((await guest.evaluate(() => __t.bubs().length)) !== 0) throw new Error('المسكّت وصلت فقاعته');
+    /* يرجّعه من القائمة (رقمه بالأحمر) */
+    await guest.click('#app .duel-rx-btn');
+    const chip = await guest.evaluate(hk => { const c = Array.from(__t.sheet().querySelectorAll('.rx-mchip')).find(b => b.getAttribute('data-rx-mute') === hk);
+      return { on: c.classList.contains('on'), pressed: c.getAttribute('aria-pressed'), text: __t.txt(c) }; }, hk);
+    if (!chip.on || chip.pressed !== 'true' || chip.text !== '🔇 لاعب ١') throw new Error('رقمه بالقائمة: ' + JSON.stringify(chip));
+    await guest.evaluate(hk => Array.from(__t.sheet().querySelectorAll('.rx-mchip')).find(b => b.getAttribute('data-rx-mute') === hk).click(), hk);
+    if (await guest.evaluate(hk => !!duel.rx.muted[hk], hk)) throw new Error('ما رجع من التسكيت');
+    await guest.evaluate(() => { duelRxClose(); duel.rx.recv = {}; });   // مهلة الثانيتين من نفس اللاعب
+    await host.evaluate(() => { duel.rx.sentAt = 0; duelRxSend(0); });
+    await guest.waitForFunction(() => __t.bubs().some(b => b.what === '😂'), null, { timeout: 3000 });
+    /* حد شاشة النتيجة ٥ */
+    const cap = await host.evaluate(() => {
+      const res = [];
+      for (let n = 0; n < 4; n++){ duel.rx.sentAt = 0; res.push(duelRxSend(n)); }
+      duel.rx.sentAt = 0;
+      res.push(duelRxSend(1));
+      duel.rx.open = true; duelRxDrawSheet();
+      const note = __t.txt(__t.sheet().querySelector('.rx-note')), dis = __t.sheet().querySelector('.rx-e').disabled;
+      duelRxClose();
+      return { res, end: duel.rx.end, note, dis };
+    });
+    /* قبلها دز ٣ بالنتيجة (😮، واللي انرمى عند المسكّت، و😂) — ينحسبن عنده هم */
+    if (cap.res.join() !== 'true,true,false,false,false' || cap.end !== 5 || cap.note !== 'وصلت حد شاشة النتيجة (٥)' || !cap.dis)
+      throw new Error('حد النتيجة: ' + JSON.stringify(cap));
+    /* الضيف فاتح القائمة ويطلع: كلشي ينمسح، وصاحب الغرفة يبقى بلا زر (ماكو أحد يستلم) */
+    await guest.evaluate(hk => { duel.rx.muted[hk] = true; duel.rx.open = true; duelRxDrawSheet(); }, hk);
+    await guest.evaluate(() => duelHome());
+    const left = await guest.evaluate(() => ({ sheet: !!__t.sheet(), scrim: !!document.getElementById('duel-rx-scrim'), bubs: __t.bubs().length,
+      rx: JSON.stringify([duel.rx.muted, duel.rx.perQ, duel.rx.perRound, duel.rx.end, duel.rx.lobby, duel.rx.open, duel.rx.shown.length]) }));
+    if (left.sheet || left.scrim || left.bubs || left.rx !== '[{},0,0,0,0,false,0]') throw new Error('بعد الطلعة: ' + JSON.stringify(left));
+    await host.waitForFunction(() => !__t.shown(), null, { timeout: 6000 });
+    await host.evaluate(() => duelHome());
+  });
+
+  await step('ردود الفعل: رسالة مدسوسة تنهمل — رقم غريب أو كسر أو نص أو HTML، لاعب مو بالغرفة، أنا، جولة ثانية؛ وما يطلع إلا نص قائمتنا', async () => {
+    const p = await mkRxPage();
+    try {
+      const r = await p.evaluate(async () => {
+        const { fake, rx, bubs } = __t;
+        fake();
+        const bad = [
+          null, 'نص', 7, [], { round: duel.round, from: 'host-aaa1' }, { round: duel.round, from: 'host-aaa1', r: 99 },
+          { round: duel.round, from: 'host-aaa1', r: 9 }, { round: duel.round, from: 'host-aaa1', r: -1 },
+          { round: duel.round, from: 'host-aaa1', r: 1.5 }, { round: duel.round, from: 'host-aaa1', r: '1' },
+          { round: duel.round, from: 'host-aaa1', r: '<img src=x onerror="window.__pwned=1">' },
+          { round: duel.round, from: 'host-aaa1', text: '<b>x</b>' }, { round: duel.round, from: 'host-unknown', r: 0 },
+          { round: duel.round, from: 'guest-me1', r: 0 }, { round: duel.round, from: '<b>x</b>', r: 0 }, { round: duel.round, from: 7, r: 0 },
+          { round: duel.round - 1, from: 'host-aaa1', r: 0 }, { round: String(duel.round), from: 'host-aaa1', r: 0 }, { from: 'host-aaa1', r: 0 }
+        ];
+        bad.forEach(m => duelOnRx(m));
+        const none = bubs().length, recv = Object.keys(duel.rx.recv).length;
+        /* رقم صحيح ويّا حقول زايدة: يطلع نص القائمة بس */
+        rx(2, 'host-aaa1', { text: '<img src=x onerror="window.__pwned=1">', who: 'المشرف', r2: 5, name: 'سارة' });
+        await __t.frames();
+        const b = document.querySelector('#duel-rx-layer .rx-bub');
+        return { none, recv, b: bubs(), html: b ? b.innerHTML : '', imgs: document.querySelectorAll('#duel-rx-layer img').length,
+                 pwned: !!window.__pwned, proto: DUEL_PROTO_VER, table: DUEL_RX.length };
+      });
+      if (r.none || r.recv) throw new Error('رسالة مدسوسة عدّت: ' + JSON.stringify(r));
+      if (r.b.length !== 1 || r.b[0].what !== '👏' || r.b[0].who !== 'لاعب ١') throw new Error('الرقم الصحيح: ' + JSON.stringify(r.b));
+      if (/سارة|المشرف|<b>|onerror/.test(r.html) || r.imgs || r.pwned) throw new Error('نص من الرسالة طلع بالصفحة: ' + r.html);
+      if (r.proto !== 1 || r.table !== 9) throw new Error('DUEL_PROTO_VER لازم يبقى ١، والقائمة ٩: ' + JSON.stringify(r));
+    } finally { await p.close(); }
+  });
+
+  await step('ردود الفعل: حدود المرسل (٣ ثواني، ٢ بالسؤال ويّا الكشف، ١٥ بالجولة، ٥ بالنتيجة، ١٠ بالانتظار لكل دخلة) والمستلم (ثانيتين، ٢٠ بالجولة)', async () => {
+    const p = await mkRxPage();
+    try {
+      const r = await p.evaluate(async () => {
+        const { fake, rx, rxSent } = __t;
+        const out = {};
+        fake();
+        const a = duelRxSend(0), gap = duelRxSend(1);
+        duel.rx.sentAt = 0; const b = duelRxSend(2);
+        duel.rx.sentAt = 0; const cap = duelRxSend(3);
+        duelShowReveal({ i: 0, picks: {} });
+        duel.rx.sentAt = 0; const inReveal = duelRxSend(3);
+        out.q = [a, gap, b, cap, inReveal, rxSent().length, duel.rx.perQ, duel.rx.perRound].join();
+        duelShowQuestion(1); duelPick(1);
+        duel.rx.sentAt = 0; out.next = [duelRxSend(4), duel.rx.perQ, duel.rx.perRound].join();
+        duel.rx.perRound = 15; duel.rx.perQ = 0; duel.rx.sentAt = 0;
+        out.round = [duelRxSend(4), rxSent().length].join();
+        /* النتيجة: حد الجولة ما ينصفّر بـduelShowEnd، وحدها ٥ */
+        duelShowEnd();
+        out.end = [duel.rx.perRound, duel.rx.end].join();
+        const ends = [];
+        for (let n = 0; n < 6; n++){ duel.rx.sentAt = 0; ends.push(duelRxSend(n)); }
+        out.ends = ends.join();
+        /* العد الجاي يصفّر حد الجولة */
+        duelBeginCountdown();
+        out.cd = [duel.rx.perRound, duel.rx.perQ].join();
+        duel.rx.sentAt = 0; out.cdSend = [duelRxSend(0), duel.rx.perRound, duel.rx.perQ].join();
+        /* الانتظار: ١٠ لكل دخلة */
+        fake({ phase: 'waiting' });
+        const lob = [];
+        for (let n = 0; n < 11; n++){ duel.rx.sentAt = 0; lob.push(duelRxSend(n % 9)); }
+        out.lobby = [lob.filter(Boolean).length, lob[10], duel.rx.lobby].join();
+        /* المستلم: من نفس اللاعب وحدة كل ثانيتين و٢٠ بالجولة */
+        fake();
+        rx(0); rx(1);
+        out.recvGap = document.querySelectorAll('.rx-bub').length + ':' + __t.txt(document.querySelector('.rx-bub .what'));
+        duel.rx.recv['host-aaa1'].at = 0; rx(1);
+        out.recvAfter = __t.txt(document.querySelector('.rx-bub .what'));
+        duel.rx.recv['host-aaa1'] = { at: 0, n: 20 }; duelRxClearBubbles(); rx(2);
+        out.recv20 = document.querySelectorAll('.rx-bub').length;
+        return out;
+      });
+      if (r.q !== 'true,false,true,false,false,2,2,2') throw new Error('السؤال وكشفه: ' + r.q);
+      if (r.next !== 'true,1,3') throw new Error('سؤال جديد يصفّر حد السؤال بس: ' + r.next);
+      if (r.round !== 'false,3') throw new Error('حد الجولة ١٥: ' + r.round);
+      if (r.end !== '15,0') throw new Error('duelShowEnd لازم ما يصفّر حد الجولة: ' + r.end);
+      if (r.ends !== 'true,true,true,true,true,false') throw new Error('حد النتيجة ٥: ' + r.ends);
+      if (r.cd !== '0,0' || r.cdSend !== 'true,1,0') throw new Error('العد يصفّر حد الجولة (والعد ما يحسب بالسؤال): ' + r.cd + ' / ' + r.cdSend);
+      if (r.lobby !== '10,false,10') throw new Error('حد الانتظار: ' + r.lobby);
+      if (r.recvGap !== '1:😂' || r.recvAfter !== '🔥' || r.recv20 !== 0) throw new Error('حد المستلم: ' + JSON.stringify(r));
+      /* دخلة جديدة للغرفة: حد الانتظار من جديد */
+      const again = await p.evaluate(async () => {
+        const room = async () => { openDuel(); duel.section = 'general'; duel.capacity = 2; duelHost();
+          await __t.until(() => duel.phase === 'waiting' && duel.code, 6000, 'الغرفة'); };
+        await room();
+        duel.rx.lobby = DUEL_RX_LOBBY;
+        duelHome();
+        await room();
+        const l = duel.rx.lobby; duelHome(); return String(l);
+      });
+      if (again !== '0') throw new Error('حد الانتظار لكل دخلة: ' + again);
+    } finally { await p.close(); }
+  });
+
+  await step('ردود الفعل: الغرفة كلها — أكثر من max(٦، ٢ × الباقين) خلال ١٠ ثواني (حتى لو from يتبدّل) = توقف ٣٠ ثانية وتنشال الفقاعات', async () => {
+    const p = await mkRxPage();
+    try {
+      const r = await p.evaluate(() => {
+        __t.fake();
+        const seen = [];
+        /* ٢ باقين ← الحد ٦: نبدّل from، وكأن الثانيتين فاتت لكل واحد */
+        for (let n = 0; n < 7; n++){ duel.rx.recv = {}; __t.rx(n % 6, n % 2 ? 'host-aaa1' : 'guest-bbb1'); seen.push(document.querySelectorAll('.rx-bub').length); }
+        const paused = duel.rx.pausedTill - Date.now();
+        duel.rx.recv = {}; __t.rx(0, 'host-aaa1');
+        return { seen: seen.join(), paused, after: document.querySelectorAll('.rx-bub').length, glow: document.querySelectorAll('.rx-glow').length };
+      });
+      if (r.seen !== '1,2,2,2,2,2,0') throw new Error('قبل وبعد الحد: ' + r.seen);
+      if (!(r.paused > 29000 && r.paused <= 30000) || r.after || r.glow) throw new Error('التوقف: ' + JSON.stringify(r));
+      /* اتصالات زايدة بالكود (وجود بمفاتيح مو بقائمة اللاعبين) ما ترفع الحد — «الباقين» من القائمة */
+      const r2 = await p.evaluate(() => {
+        const pres = { 'host-aaa1': [{ role: 'host', look: { rx: 1 } }], 'guest-bbb1': [{ role: 'guest', look: { rx: 1 } }] };
+        for (let i = 0; i < 15; i++) pres['spy-x' + i] = [{ role: 'spy', look: { rx: 1 } }];
+        __t.fake({ presence: pres });
+        const before = duel.rx.pausedTill;
+        for (let n = 0; n < 7; n++){ duel.rx.recv = {}; __t.rx(n % 6, n % 2 ? 'host-aaa1' : 'guest-bbb1'); }
+        return { others: duelOthers().length, before, paused: duel.rx.pausedTill > Date.now() };
+      });
+      if (r2.others < 15 || r2.before || !r2.paused) throw new Error('الوجود المزيّف رفع حد الغرفة: ' + JSON.stringify(r2));
+    } finally { await p.close(); }
+  });
+
+  await step('ردود الفعل: «🔇 سكّت» و«🚫 احظر» (والمحظور من السيرفر)، مفتاح «ردود الفعل» بالجهاز، وزر الإطفاء من الإدارة (rx: false ← ماكو زر وتنرمى؛ ماكو الحقل = شغّالة)', async () => {
+    const p = await mkRxPage();
+    try {
+      const r = await p.evaluate(async () => {
+        const { fake, rx, bubs } = __t;
+        const out = {};
+        fake();
+        duelRxMute('host-aaa1', true); rx(0); rx(1, 'guest-bbb1');
+        out.mute = bubs().map(b => b.who).join();
+        duelRxMute('host-aaa1', false); duel.rx.recv = {}; rx(0);
+        out.unmute = bubs().map(b => b.who).sort().join();
+        /* «🚫 احظر» بالنهاية = يسكّته لباقي الغرفة */
+        duelMarkBlocked(3);
+        out.block = [!!duel.rx.muted['guest-bbb1'], bubs().some(b => b.who === 'لاعب ٣')].join();
+        /* المفتاح: يطفّي وينحفظ بالجهاز، والقائمة تكدر ترجّعه */
+        fake();
+        duel.rx.open = true; duelRxDrawSheet();
+        document.getElementById('duel-rx-switch').click();
+        out.offKey = localStorage.getItem('tajammo.duelRxOff.v1');
+        out.offSheet = [__t.sheet().querySelector('#duel-rx-switch').getAttribute('aria-checked'), __t.txt(__t.sheet().querySelector('.rx-note')),
+                        __t.sheet().querySelector('.rx-e').disabled, __t.shown()].join('|');
+        rx(0);
+        out.offRecv = bubs().length + ':' + duelRxSend(0) + ':' + __t.rxSent().length;
+        document.getElementById('duel-rx-switch').click();
+        out.onKey = localStorage.getItem('tajammo.duelRxOff.v1');
+        duelRxClose();
+        duel.rx.recv = {}; rx(0);
+        out.onRecv = bubs().length;
+        /* زر الإطفاء: rx: false من tajammo_app_gate_get */
+        fake();
+        window.__rpcMock.tajammo_app_gate_get = () => ({ data: { android: { force: false, min: null }, ios: { force: false, min: null }, rx: false }, error: null });
+        duelRxRemote.at = 0;
+        duelRxRemoteCheck();
+        await __t.until(() => !duelRxRemote.on, 3000, 'الإطفاء من الإدارة');
+        render(); await __t.frames();
+        duel.rx.recv = {}; rx(0);
+        duel.rx.sentAt = 0;
+        out.remoteOff = [__t.shown(), bubs().length, duelRxSend(0), __t.rxSent().length].join();
+        /* ماكو الحقل (سيرفر قبل rx-switch.sql) = شغّالة */
+        window.__rpcMock.tajammo_app_gate_get = () => ({ data: { android: { force: false, min: null }, ios: { force: false, min: null } }, error: null });
+        duelRxRemote.at = 0;
+        duelRxRemoteCheck();
+        await __t.until(() => duelRxRemote.on, 3000, 'ترجع شغّالة');
+        render(); await __t.frames();
+        out.remoteOn = __t.shown();
+        /* ما نسأل كل مرة: بعد جواب، الـ١٠ دقايق */
+        const n = __rpcCalls.filter(c => c.name === 'tajammo_app_gate_get').length;
+        duelRxRemoteCheck(); openDuel();
+        out.cached = __rpcCalls.filter(c => c.name === 'tajammo_app_gate_get').length === n;
+        /* فشل (نت) = نبقى على آخر جواب */
+        window.__rpcMock.tajammo_app_gate_get = () => ({ data: null, error: { message: 'Failed to fetch' } });
+        duelRxRemote.at = 0; duelRxRemoteCheck();
+        await __t.sleep(100);
+        out.failOpen = duelRxRemote.on;
+        return out;
+      });
+      if (r.mute !== 'لاعب ٣' || r.unmute !== 'لاعب ١,لاعب ٣') throw new Error('التسكيت: ' + JSON.stringify(r));
+      if (r.block !== 'true,false') throw new Error('الحظر يسكّت: ' + r.block);
+      if (r.offKey !== '1' || r.offSheet !== 'false|ردود الفعل مطفّية بهذا الموبايل — تكدر تشغّلها من تحت|true|true' || r.offRecv !== '0:false:0')
+        throw new Error('المفتاح مطفّي: ' + JSON.stringify(r));
+      if (r.onKey !== null || r.onRecv !== 1) throw new Error('المفتاح رجع: ' + JSON.stringify(r));
+      if (r.remoteOff !== 'false,0,false,0') throw new Error('الإطفاء من الإدارة: ' + r.remoteOff);
+      if (!r.remoteOn || !r.cached || !r.failOpen) throw new Error('الإدارة: ' + JSON.stringify(r));
+    } finally { await p.close(); }
+  });
+
+  await step('ردود الفعل: ماكو زر ولا إرسال إذا ماكو أحد نسخته جديدة (وسطر «نسخته قديمة»)، ولا ضد الكمبيوتر، ولا «لكينالك لاعب!»، ولا وقت الإعلان، ولا بلا اتصال', async () => {
+    const p = await mkRxPage();
+    try {
+      const r = await p.evaluate(async () => {
+        const { fake, rx, bubs, rxSent } = __t;
+        const out = {};
+        const old = { 'host-aaa1': [{ role: 'host', look: { a: null } }], 'guest-bbb1': [{ role: 'guest', look: { a: null } }] };
+        fake({ presence: old });
+        out.none = [__t.shown(), duelRxSend(0), rxSent().length].join();
+        /* واحد جديد وواحد قديم: الزر يطلع، وسطر «لاعب ٣ نسخته قديمة» */
+        window.__presence['host-aaa1'] = [{ role: 'host', look: { a: null, rx: 1 } }];
+        duelOnPresence();
+        out.one = __t.shown();
+        duel.rx.open = true; duelRxDrawSheet();
+        out.oldLine = __t.txt(__t.sheet().querySelector('.rx-old'));
+        duelRxClose();
+        /* علامة غلط (مو ١ بالضبط) = قديم */
+        window.__presence['host-aaa1'] = [{ role: 'host', look: { rx: true } }];
+        duelOnPresence();
+        out.badFlag = __t.shown();
+        /* بلا اتصال (القناة مو joined): ما ندز */
+        fake(); duel.channel.state = 'errored';
+        out.conn = [duelRxSend(0), rxSent().length].join();
+        /* وقت الإعلان: الزر مقفول وتنرمى */
+        fake(); duel.inAd = true; render(); await __t.frames();
+        rx(0);
+        out.ad = [__t.btn().disabled, __t.btn().classList.contains('locked'), bubs().length, duelRxSend(0)].join();
+        duel.inAd = false;
+        /* «لكينالك لاعب!» (عشوائي قبل ما يبدي) */
+        fake({ phase: 'waiting', random: true });
+        rx(0);
+        out.splash = [!!__t.btn(), bubs().length, duelRxSend(0)].join();
+        /* ضد الكمبيوتر: ماكو زر، وماكو قناة أصلاً */
+        leaveDuel();
+        duelBotStart();
+        await __t.until(() => duel.phase === 'question', 8000, 'سؤال الكمبيوتر');
+        duelPick(0);
+        out.bot = [!!__t.btn(), duelRxSend(0), document.querySelectorAll('[data-rx-mute]').length].join();
+        duelHome();
+        return out;
+      });
+      if (r.none !== 'false,false,0') throw new Error('ماكو أحد جديد: ' + r.none);
+      if (!r.one || r.oldLine !== 'لاعب ٣ نسخته قديمة، ما يشوف ردود الفعل') throw new Error('واحد قديم: ' + JSON.stringify(r));
+      if (r.badFlag) throw new Error('rx: true مو ١ — لازم ينحسب قديم');
+      if (r.conn !== 'false,0') throw new Error('بلا اتصال: ' + r.conn);
+      if (r.ad !== 'true,true,0,false') throw new Error('وقت الإعلان: ' + r.ad);
+      if (r.splash !== 'false,0,false') throw new Error('«لكينالك لاعب!»: ' + r.splash);
+      if (r.bot !== 'false,false,0') throw new Error('ضد الكمبيوتر: ' + r.bot);
+    } finally { await p.close(); }
+  });
+
+  await step('ردود الفعل: الفقاعة تاخذ الضغطة (الشعار و«رجوع» ما يطلّعون من الغرفة)، تلحك مربع صاحبها لمن يترتّب الشريط، وما تغطي الخيارات بعد ما الكشف ينزّل الصفحة', async () => {
+    const p = await mkRxPage();
+    await p.setViewportSize({ width: 375, height: 667 });
+    try {
+      /* فقاعة فوك الشعار بالضبط: الضغطة تخفيها بس */
+      const pos = await p.evaluate(async () => {
+        __t.fake();
+        __t.rx(0, 'guest-bbb1');
+        await __t.frames();
+        const b = document.querySelector('#duel-rx-layer .rx-bub'), brand = document.querySelector('#app .brand').getBoundingClientRect();
+        b.style.left = (brand.left + window.scrollX) + 'px'; b.style.top = (brand.top + window.scrollY) + 'px';
+        const r = b.getBoundingClientRect();
+        return { x: r.left + 10, y: r.top + r.height / 2 };
+      });
+      await p.mouse.click(pos.x, pos.y);
+      const after = await p.evaluate(() => ({ screen: state.screen, phase: duel.phase, bubs: __t.bubs().length, ch: !!duel.channel }));
+      if (after.screen !== 'duel-play' || after.phase !== 'question' || after.bubs || !after.ch) throw new Error('ضغطة الفقاعة وصلت للشعار: ' + JSON.stringify(after));
+      /* الكشف يرتّب الشريط بالنقاط: الفقاعة تلحك المربع */
+      const follow = await p.evaluate(async () => {
+        const center = sel => { const r = sel.getBoundingClientRect(); return r.left + r.width / 2; };
+        const chipOf = k => Array.from(document.querySelectorAll('.duel-chip')).find(c => c.getAttribute('data-pk') === k);
+        duel.rx.recv = {};
+        __t.rx(1, 'guest-bbb1');
+        await __t.frames();
+        const tail = () => center(document.querySelector('#duel-rx-layer .rx-bub .tail'));
+        const before = [tail(), center(chipOf('guest-bbb1'))];
+        duelShowReveal({ i: 0, picks: { 'guest-bbb1': { pick: 1, pts: 200 }, 'guest-me1': { pick: 1, pts: 150 }, 'host-aaa1': { pick: 0, pts: 0 } } });
+        duel.scores = { 'guest-bbb1': 200, 'guest-me1': 150, 'host-aaa1': 0 }; render();
+        await __t.frames();
+        const moved = [tail(), center(chipOf('guest-bbb1'))];
+        return { before, moved, order: Array.from(document.querySelectorAll('.duel-chip')).map(c => c.getAttribute('data-pk')).join() };
+      });
+      if (follow.order.split(',')[0] !== 'guest-bbb1' || Math.abs(follow.before[1] - follow.moved[1]) < 5)
+        throw new Error('الشريط ما ترتّب: ' + JSON.stringify(follow));
+      if (Math.abs(follow.moved[0] - follow.moved[1]) > 12) throw new Error('الفقاعة ما لحكت مربعها: ' + JSON.stringify(follow));
+      /* غرفة كبيرة (١٠) بموبايل صغير: الكشف ينزّل الصفحة — الفقاعة تبقى فوك الشريط، مو فوك الخيارات */
+      const big = await p.evaluate(async () => {
+        __t.fake();
+        const pres = {};
+        for (let n = 1; n <= 10; n++){
+          const k = n === 1 ? 'host-aaa1' : n === 2 ? 'guest-me1' : 'guest-p' + n;
+          if (n > 2) duel.players.push({ key: k, slot: n, look: {} });
+          if (k !== 'guest-me1') pres[k] = [{ role: n === 1 ? 'host' : 'guest', look: { rx: 1 } }];
+        }
+        duel.players = duel.players.filter((x, i, a) => a.findIndex(y => y.key === x.key) === i && x.key !== 'guest-bbb1');
+        window.__presence = pres;
+        const picks = {}; duel.players.forEach((x, n) => { picks[x.key] = { pick: n % 3, pts: n % 3 === 1 ? 100 + n : 0, ms: 900 + n * 100 }; });
+        duelShowReveal({ i: 0, picks });
+        await __t.sleep(700);
+        duel.rx.recv = {};
+        __t.rx(6, 'guest-p9');
+        await __t.frames();
+        const b = document.querySelector('#duel-rx-layer .rx-bub').getBoundingClientRect();
+        const opts = document.querySelector('.duel-opts').getBoundingClientRect();
+        return { scrolled: window.scrollY, bBottom: b.bottom, optsTop: opts.top, what: __t.bubs()[0].what };
+      });
+      if (big.what !== 'ما اخليك تفوز 😏' || big.bBottom > big.optsTop) throw new Error('الفقاعة غطّت الخيارات: ' + JSON.stringify(big));
+      await p.evaluate(() => duelHome());
+    } finally { await p.close(); }
+  });
+
+  await step('ردود الفعل: القائمة تنسد بالكشف، والنتيجة، والعد، وطلع/انقطع، والطلعة، ولمن تنفتح نافذة؛ وضغطة برّاها تسدها بس', async () => {
+    const p = await mkRxPage();
+    try {
+      const r = await p.evaluate(async () => {
+        const open = async () => { duelRxOpen(); await __t.frames(); return !!__t.sheet(); };
+        const closed = () => !__t.sheet() && !document.getElementById('duel-rx-scrim') && !duel.rx.open;
+        const out = {};
+        __t.fake();
+        out.q = [await open()];
+        duelShowReveal({ i: 0, picks: {} }); out.q.push(closed());
+        out.r = [await open()];
+        duelShowEnd(); out.r.push(closed());
+        out.e = [await open(), __t.btn().classList.contains('rx-corner')];
+        duelBeginCountdown(); out.e.push(closed());
+        out.c = [await open()];
+        duelEndForMe('صاحب الغرفة طلع'); out.c.push(closed(), !!__t.btn());
+        __t.fake();
+        out.l = [await open()];
+        leaveDuel(); out.l.push(closed());
+        /* نافذة الدخول من النتيجة */
+        __t.fake({ phase: 'end' });
+        out.m = [await open()];
+        state.showAuthModal = true; state.authFromDuel = true; render(); await __t.frames();
+        out.m.push(closed());
+        closeAuthModal(); render();
+        /* ضغطة على الخلفية (فوك «رجوع»): تسد القائمة بس */
+        out.s = [await open()];
+        document.getElementById('duel-rx-scrim').click();
+        out.s.push(closed(), state.screen, duel.phase);
+        duelHome();
+        return out;
+      });
+      const want = { q: 'true,true', r: 'true,true', e: 'true,true,true', c: 'true,true,false', l: 'true,true', m: 'true,true', s: 'true,true,duel-end,end' };
+      Object.keys(want).forEach(k => { if (String(r[k]) !== want[k]) throw new Error('القائمة (' + k + '): ' + JSON.stringify(r)); });
+    } finally { await p.close(); }
+  });
+
+  await step('ردود الفعل: سؤال جديد يشيل فقاعات الباقين وتوهجهم (فقاعتي تبقى)؛ الغرفة اللي خلصت عندي (صاحبها طلع) أو انشالت قناتها ما بيها زر ولا «🔇 سكّت» ولا استلام؛ وفشل السؤال عن زر الإطفاء ما يتعاد قبل دقيقة', async () => {
+    const p = await mkRxPage();
+    try {
+      const r = await p.evaluate(async () => {
+        const out = {};
+        __t.fake();                                 // جاوبت السؤال ٠
+        duel.rx.sentAt = 0;
+        __t.rx(0, 'host-aaa1');
+        duelRxSend(1);
+        await __t.frames();
+        out.before = [__t.bubs().map(b => b.mine).join('|'), document.querySelectorAll('.rx-glow').length].join();
+        duelShowQuestion(1); await __t.frames();
+        out.after = [__t.bubs().map(b => b.mine).join('|'), Object.keys(duel.rx.glow).length, document.querySelectorAll('.rx-glow').length].join();
+        /* النتيجة، وبعدين صاحب الغرفة طلع (endReason) */
+        __t.fake({ phase: 'end' }); await __t.frames();
+        out.endBefore = [__t.shown(), document.querySelectorAll('[data-rx-mute]').length].join();
+        duelEndForMe('صاحب الغرفة طلع — انتهت المبارزة'); await __t.frames();
+        duel.rx.recv = {};
+        __t.rx(2, 'host-aaa1');
+        duel.rx.sentAt = 0;
+        out.endAfter = [__t.shown(), document.querySelectorAll('[data-rx-mute]').length, __t.bubs().length, duelRxSend(3), __t.rxSent().length].join();
+        /* القناة انشالت: الزر يختفي والقائمة تنسد، حتى بلا رسم جديد */
+        __t.fake({ phase: 'end' }); await __t.frames();
+        duelRxOpen(); await __t.frames();
+        const wasOpen = !!__t.sheet();
+        duelDropChannel();
+        out.drop = [wasOpen, __t.shown(), !!__t.sheet()].join();
+        /* زر الإطفاء: فشل ← ما نعيد نسأل قبل دقيقة (لا بفتحة المبارزة ولا بالدخول)، والحالة تبقى */
+        window.__rpcMock.tajammo_app_gate_get = () => ({ data: null, error: { message: 'Failed to fetch' } });
+        duelRxRemote.at = 0; duelRxRemote.failAt = 0;
+        const calls = () => __rpcCalls.filter(c => c.name === 'tajammo_app_gate_get').length;
+        const n0 = calls();
+        duelRxRemoteCheck();
+        await __t.until(() => !duelRxRemote.busy && duelRxRemote.failAt > 0, 3000, 'الفشل ينحسب');
+        duelRxRemoteCheck(); openDuel();
+        out.backoff = [calls() - n0, duelRxRemote.on].join();
+        duelRxRemote.failAt = Date.now() - 61000;
+        duelRxRemoteCheck();
+        await __t.until(() => !duelRxRemote.busy, 3000, 'خلص');
+        out.retry = calls() - n0;
+        duelHome();
+        return out;
+      });
+      const want = { before: 'false|true,1', after: 'true,0,0', endBefore: 'true,2', endAfter: 'false,0,0,false,0', drop: 'true,false,false', backoff: '1,true', retry: '2' };
+      Object.keys(want).forEach(k => { if (String(r[k]) !== want[k]) throw new Error(k + ': ' + JSON.stringify(r)); });
+    } finally { await p.close(); }
+  });
+
+  await Promise.all(Object.values(rxLive).map(p => p.close().catch(() => {})));
+  await rxCtx.close();
+
   console.log('\nإجبار التحديث (التطبيق)');
   const gateCtx = await browser.newContext();
   await gateCtx.route('**/*', routeAll);
@@ -8849,6 +9494,13 @@ window.supabase = { createClient: function(){
       if (name === 'is_app_admin') return { data: window.__role === 'admin', error: null };
       if (name === 'is_content_editor') return { data: window.__role === 'editor', error: null };
       if (name === 'bank_topic_stats') return { data: [], error: null };
+      /* زر إطفاء ردود الفعل (rx-switch.sql): window.__rxDeny = NOT_ADMIN */
+      if (name === 'tajammo_app_gate_set_rx') {
+        if (window.__gateMissing || window.__rxMissing) return { data: null, error: { code: 'PGRST202', message: 'Could not find the function public.' + name + ' in the schema cache' } };
+        if (window.__rxDeny) return { data: null, error: { code: '42501', message: 'NOT_ADMIN' } };
+        window.__gateDb.rx = params.p_on;
+        return { data: { rx: params.p_on, updated_at: '2026-12-19T00:00:00Z' }, error: null };
+      }
       if (name === 'tajammo_app_gate_get' || name === 'tajammo_app_gate_set') {
         if (window.__gateMissing) return { data: null, error: { code: 'PGRST202', message: 'Could not find the function public.' + name + ' in the schema cache' } };
         if (name === 'tajammo_app_gate_get' && window.__gateDelay) await new Promise(r => setTimeout(r, window.__gateDelay));
@@ -9017,6 +9669,100 @@ window.supabase = { createClient: function(){
       });
       if (!r.btnHidden || !r.tabHidden || r.calls || !r.editor) throw new Error('المحرر: ' + JSON.stringify(r));
     } finally { await p.close(); }
+  });
+
+  /* تبويب «😀 ردود الفعل» (قرار ١٠، rx-switch.sql): للمشرف بس؛ يقرا rx من
+     tajammo_app_gate_get ويحفظ بـtajammo_app_gate_set_rx(p_on)؛ الإطفاء يطلب تأكيد؛ وبلا
+     الحقل (الملف ما انطبق) الحفظ مقفول ويكول «لازم ينطبق rx-switch.sql» */
+  const rxSetCalls = p => p.evaluate(() => (window.__adminCalls || []).filter(c => c.name === 'tajammo_app_gate_set_rx').map(c => c.params));
+  await step('لوحة الإدارة: «😀 ردود الفعل» — للمشرف بس، بلا الحقل rx مقفول، الإطفاء بتأكيد ← set_rx(p_on:false)، التشغيل بلا تأكيد، NOT_ADMIN ما يغيّر الحالة', async () => {
+    const p = await mkAdminPage('admin');
+    const dialogs = [];
+    let answer = true;
+    p.on('dialog', d => { dialogs.push(d.message()); answer ? d.accept() : d.dismiss(); });
+    try {
+      if (await p.evaluate(() => document.getElementById('tab-btn-r').classList.contains('hidden'))) throw new Error('زر التبويب مخفي عن المشرف');
+      /* (١) السيرفر قبل rx-switch.sql: الجواب بلا rx */
+      await p.click('#tab-btn-r');
+      await p.waitForFunction(() => document.getElementById('r-msg').textContent.indexOf('rx-switch.sql') !== -1, null, { timeout: 3000 });
+      const s0 = await p.evaluate(() => ({ shown: !document.getElementById('tab-r').classList.contains('hidden'),
+        others: ['tab-u', 'tab-q', 'tab-p'].every(id => document.getElementById(id).classList.contains('hidden')),
+        dis: document.getElementById('r-save').disabled, now: document.getElementById('r-now').textContent }));
+      if (!s0.shown || !s0.others || !s0.dis || s0.now !== '—') throw new Error('بلا الحقل: ' + JSON.stringify(s0));
+      if (!(await p.evaluate(() => document.getElementById('r-on').disabled))) throw new Error('المربع لازم مقفول لحد ما توصل الحالة');
+      await p.evaluate(() => { document.getElementById('r-save').click(); if (typeof saveRx === 'function') saveRx(); });
+      await p.waitForTimeout(150);
+      if ((await rxSetCalls(p)).length || dialogs.length) throw new Error('بلا الحقل انرسل حفظ');
+      /* (٢) بعد التطبيق: rx: true */
+      await p.evaluate(() => { window.__gateDb.rx = true; });
+      await p.click('#tabs button[data-t="q"]');
+      await p.click('#tab-btn-r');
+      await p.waitForFunction(() => document.getElementById('r-now').textContent.indexOf('شغّالة') !== -1, null, { timeout: 3000 });
+      const s1 = await p.evaluate(() => ({ on: document.getElementById('r-on').checked, dis: document.getElementById('r-save').disabled,
+        msg: document.getElementById('r-msg').textContent, text: document.getElementById('tab-r').textContent }));
+      if (!s1.on || s1.dis || s1.msg) throw new Error('rx: true: ' + JSON.stringify(s1));
+      for (const w of ['للكل', 'بلا تحديث للمتاجر', '٣٫٦'])
+        if (s1.text.indexOf(w) === -1) throw new Error('الشرح ناقص «' + w + '»');
+      if (await p.evaluate(() => document.getElementById('r-on').disabled)) throw new Error('المربع بقى مقفول بعد ما وصلت الحالة');
+      /* (٢ب) مشرف ثاني طفّاها من فتحت التبويب: أطفّي ← نقرا من جديد = «أصلاً مطفّية»، بلا تأكيد ولا حفظ */
+      await p.evaluate(() => { window.__gateDb.rx = false; });
+      await p.uncheck('#r-on');
+      await p.click('#r-save');
+      await p.waitForFunction(() => document.getElementById('r-msg').textContent.indexOf('أصلاً مطفّية') !== -1, null, { timeout: 3000 });
+      if ((await rxSetCalls(p)).length || dialogs.length || (await p.textContent('#r-now')).indexOf('مطفّية') === -1) throw new Error('الحالة الجديدة ما انقرت قبل المقارنة');
+      await p.evaluate(() => { window.__gateDb.rx = true; });
+      await p.click('#tabs button[data-t="q"]');
+      await p.click('#tab-btn-r');
+      await p.waitForFunction(() => document.getElementById('r-now').textContent.indexOf('شغّالة') !== -1, null, { timeout: 3000 });
+      /* (٣) حفظ بلا تغيير ← ولا شي */
+      await p.evaluate(() => say(document.getElementById('r-msg'), '', ''));
+      await p.click('#r-save');
+      await p.waitForFunction(() => document.getElementById('r-msg').textContent.indexOf('أصلاً') !== -1, null, { timeout: 3000 });
+      if ((await rxSetCalls(p)).length || dialogs.length) throw new Error('حفظ بلا تغيير انرسل');
+      /* (٤) إطفاء: «إلغاء» ← ولا شي؛ «موافق» ← p_on:false */
+      await p.uncheck('#r-on');
+      answer = false;
+      await p.click('#r-save');
+      await p.waitForTimeout(150);
+      if ((await rxSetCalls(p)).length || dialogs.length !== 1 || dialogs[0].indexOf('للكل') === -1) throw new Error('بعد «إلغاء»: ' + JSON.stringify(dialogs));
+      answer = true;
+      await p.click('#r-save');
+      await p.waitForFunction(() => document.getElementById('r-msg').textContent.indexOf('انحفظ') !== -1, null, { timeout: 3000 });
+      const s2 = await p.evaluate(() => ({ now: document.getElementById('r-now').textContent, on: document.getElementById('r-on').checked, db: window.__gateDb.rx }));
+      if (JSON.stringify(await rxSetCalls(p)) !== JSON.stringify([{ p_on: false }]) || s2.now.indexOf('مطفّية') === -1 || s2.on || s2.db !== false)
+        throw new Error('الإطفاء: ' + JSON.stringify([await rxSetCalls(p), s2]));
+      /* (٥) تشغيل ← بلا تأكيد */
+      await p.check('#r-on');
+      await p.click('#r-save');
+      await p.waitForFunction(() => document.getElementById('r-now').textContent.indexOf('شغّالة') !== -1, null, { timeout: 3000 });
+      if (dialogs.length !== 2 || JSON.stringify((await rxSetCalls(p))[1]) !== JSON.stringify({ p_on: true })) throw new Error('التشغيل: ' + JSON.stringify([dialogs.length, await rxSetCalls(p)]));
+      /* (٦) القاعدة ترفض (مو مشرف) ← رسالة، والمحفوظ يبقى شغّالة */
+      await p.evaluate(() => { window.__rxDeny = true; });
+      await p.uncheck('#r-on');
+      await p.click('#r-save');
+      await p.waitForFunction(() => document.getElementById('r-msg').textContent.indexOf('مو مشرف') !== -1, null, { timeout: 3000 });
+      if ((await p.textContent('#r-now')).indexOf('شغّالة') === -1 || (await p.evaluate(() => window.__gateDb.rx)) !== true) throw new Error('بعد NOT_ADMIN تغيّرت الحالة');
+      /* (٧) الدوال كلها مو موجودة ← نفس رسالة rx-switch.sql */
+      await p.evaluate(() => { window.__gateMissing = true; });
+      await p.click('#tabs button[data-t="q"]');
+      await p.click('#tab-btn-r');
+      await p.waitForFunction(() => document.getElementById('r-msg').textContent.indexOf('rx-switch.sql') !== -1, null, { timeout: 3000 });
+      if (!(await p.evaluate(() => document.getElementById('r-save').disabled))) throw new Error('الحفظ لازم ينقفل');
+    } finally { await p.close(); }
+    /* المحرر: ما يشوفه ولا ينادي */
+    const e = await mkAdminPage('editor');
+    try {
+      const r = await e.evaluate(async () => {
+        const out = { btnHidden: document.getElementById('tab-btn-r').classList.contains('hidden') };
+        document.getElementById('tab-btn-r').click();
+        if (typeof saveRx === 'function') await saveRx();
+        await new Promise(r => setTimeout(r, 200));
+        out.tabHidden = document.getElementById('tab-r').classList.contains('hidden');
+        out.calls = (window.__adminCalls || []).filter(c => /^tajammo_app_gate/.test(c.name)).length;
+        return out;
+      });
+      if (!r.btnHidden || !r.tabHidden || r.calls) throw new Error('المحرر: ' + JSON.stringify(r));
+    } finally { await e.close(); }
   });
 
   /* تبويب «👤 الأسماء والبلاغات» (names.sql + design.md §٥): للمشرف بس؛ الشارة تحمرّ بعد
@@ -9952,6 +10698,38 @@ window.supabase = { createClient: function(){
       if (pe.rec !== 1) throw new Error('سكور اللاعب ما انحفظ');
       if (se.user !== null || se.rec !== 'signin') throw new Error('صفحة الفريق عندها حساب باللعبة: ' + JSON.stringify(se));
       if (se.shown.length) throw new Error('أزرار ما إلها مكان بصفحة الفريق ظاهرة: ' + se.shown.join(' '));
+
+      /* ردود الفعل بنفس الغرفة الحقيقية (قرار ٦): صفحة الفريق تشوف وتسكّت بس — الزر يطلع (اللاعب
+         يعرفها)، القائمة بلا إيموجي ولا جمل (بس «🔇 سكّت» والمفتاح)، وولا طريق يدز rx؛ واللاعب يدز ←
+         توصل لصفحة الفريق «لاعب ١» */
+      const srx = await staff.evaluate(async () => {
+        const out = { can: duelRxCanSend(), btn: !!document.querySelector('#app .duel-rx-btn:not([hidden])') };
+        const ch = duel.channel, orig = ch.send.bind(ch);
+        window.__rxOut = [];
+        ch.send = m => { if (m && m.event === 'rx') window.__rxOut.push(JSON.parse(JSON.stringify(m))); return orig(m); };
+        if (out.btn) document.querySelector('#app .duel-rx-btn').click();
+        await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+        const sh = document.getElementById('duel-rx-sheet');
+        const vis = sel => { const e = sh && sh.querySelector(sel); return !!e && getComputedStyle(e).display !== 'none' && e.getBoundingClientRect().height > 0; };
+        Object.assign(out, { sheet: !!sh, emo: vis('.rx-emojis'), phr: vis('.rx-phrases'), hint: vis('.rx-hint'), mute: vis('.rx-mute'), sw: vis('.rx-off'),
+          chips: sh ? Array.from(sh.querySelectorAll('.rx-mchip')).map(b => b.textContent.replace(/\s+/g, ' ').trim()) : [] });
+        /* حتى لو أحد ضغط زر مخفي، أو نادى الدالة */
+        if (sh) sh.querySelectorAll('.rx-e, .rx-p').forEach(b => b.click());
+        out.send = [0, 6].map(r => duelRxSend(r));
+        out.blocked = duelRxBlocked();
+        duelRxClose();
+        out.sent = window.__rxOut.length;
+        out.mine = document.querySelectorAll('.rx-bub.mine').length;
+        return out;
+      });
+      if (!srx.btn || srx.can !== false || !srx.sheet || srx.emo || srx.phr || srx.hint || !srx.mute || !srx.sw || srx.chips.join() !== 'لاعب ١'
+          || srx.send.some(Boolean) || srx.sent || srx.mine || srx.blocked !== 'صفحة الفريق ما تدز ردود فعل')
+        throw new Error('ردود الفعل بصفحة الفريق: ' + JSON.stringify(srx));
+      if (!(await player.evaluate(() => duelRxSend(1)))) throw new Error('اللاعب ما كدر يدز رد فعل للفريق');
+      await staff.waitForFunction(() => Array.from(document.querySelectorAll('.rx-bub')).some(b =>
+        /لاعب ١/.test(b.textContent) && /🔥/.test(b.textContent) && !b.classList.contains('mine')), null, { timeout: 4000 });
+      await player.evaluate(() => duelRxClearBubbles());
+      await staff.evaluate(() => duelRxClearBubbles());   // غلاف send يمرّر كلشي، فيبقى
 
       /* «جولة ثانية» بنفس الغرفة: اللاعب (صاحب الغرفة) يضغطها قبل ما تخلص مهلة نهاية الفريق —
          صفحة الفريق تبقى باللعبة وتلعب الجولة الثانية (gid جديد)، وولا سؤال للوحة بنصها.
