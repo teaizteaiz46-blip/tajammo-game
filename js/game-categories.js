@@ -10,7 +10,8 @@ async function openCategoryGame(){
       await ensureCategoryDatabase();
     }catch(e){
       console.error('loadCategoryDatabase failed:', e);
-      state.categoryDataError = 'تعذّر تحميل بنك الأسئلة — ' + (e && (e.message || e.error_description || JSON.stringify(e)) || 'خطأ غير معروف');
+      /* قبل چان يطلع نص الخطأ الخام («Failed to fetch» بالإنكليزي) */
+      state.categoryDataError = contentErrorText(e, 'الأسئلة');
       render();
       return;
     }
@@ -42,7 +43,7 @@ function renderCatLoading(){
   } else {
     wrap.appendChild(el(`<div class="panel" style="text-align:center;">
       <div class="section-title">...جاري تحميل بنك الأسئلة</div>
-      <div class="section-sub">يحتاج اتصال إنترنت</div>
+      <div class="section-sub">أول مرة بس يحتاج إنترنت — بعدها ينحفظ بجهازك ويشتغل بلا نت</div>
     </div>`));
   }
   return wrap;
@@ -457,12 +458,22 @@ function wireSongPlayer(modal, q){
       <button class="btn btn-ghost btn-sm" id="song-retry" style="margin-top:8px;">↻ حاول مرة ثانية</button>`;
     container.querySelector('#song-retry').addEventListener('click', ()=> wireSongPlayer(modal, q));
   };
+  /* بلا نت المقطع ما ينزل أبداً — «النت بطيء» چانت تغشّ اللاعب. نكوله ماكو
+     اتصال، ونعطيه السؤال كنص (اسم الأغنية) حتى الفريق يكدر يجاوب بلا مقطع */
+  const showOffline = ()=>{
+    const asText = songQuestionToText(q);
+    const hint = asText !== q && asText.text ? ' اسألوا الفريق بدالها: ' + escapeAttr(asText.text) : '';
+    showRetry('ماكو اتصال بالإنترنت — مقاطع الأغاني تحتاج نت.' + hint);
+  };
+  if(typeof navigator !== 'undefined' && navigator.onLine === false){ showOffline(); return; }
   container.innerHTML = '<div class="section-sub">...جاري تحميل المقطع</div>';
 
   // limit=5 مو 1: أول نتيجة مو دائماً الصح، وتشغيل أغنية غلط أسوأ من
   // عدم تشغيل أي شي لأن اللاعب يحسب الجواب غلط
   Promise.race([
-    fetch('https://itunes.apple.com/search?term=' + encodeURIComponent(q.image) + '&entity=song&limit=5'),
+    /* fetch نفسه فشل = ما وصلنا لآبل أصلاً (ماكو اتصال) — نعلّمه حتى ما ينخلط ويّا المهلة */
+    fetch('https://itunes.apple.com/search?term=' + encodeURIComponent(q.image) + '&entity=song&limit=5')
+      .catch(()=>{ throw new Error('offline'); }),
     new Promise((_, no) => setTimeout(()=> no(new Error('timeout')), SONG_SEARCH_TIMEOUT_MS))
   ])
     .then(r=>r.json())
@@ -512,7 +523,9 @@ function wireSongPlayer(modal, q){
       audio.addEventListener('pause', ()=> setLoading(false));
       audio.addEventListener('error', ()=>{
         setLoading(false);
-        note.textContent = 'ما تحمّل الصوت — النت بطيء، اضغط «شغّل» مرة ثانية';
+        note.textContent = navigator.onLine === false
+          ? 'ما تحمّل الصوت — ماكو اتصال بالإنترنت. لمن يرجع النت اضغط «شغّل» مرة ثانية'
+          : 'ما تحمّل الصوت — النت بطيء، اضغط «شغّل» مرة ثانية';
       });
 
       /* الآيفون ما يحمّل الصوت مسبقاً (يتجاهل preload)، فلو نحدد البداية قبل
@@ -534,7 +547,11 @@ function wireSongPlayer(modal, q){
       playBtn.addEventListener('click', playClip);
       container.querySelector('#song-again').addEventListener('click', playClip);
     })
-    .catch(()=> showRetry('النت بطيء — ما تحمّل المقطع'));
+    /* ما وصلنا لآبل = ماكو اتصال، مو «بطيء». المهلة وباقي الأخطاء مثل قبل */
+    .catch(e=>{
+      if(e && e.message === 'offline') showOffline();
+      else showRetry('النت بطيء — ما تحمّل المقطع');
+    });
 }
 
 function renderQuestionOverlay(){

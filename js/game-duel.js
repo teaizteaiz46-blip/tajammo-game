@@ -1306,7 +1306,7 @@ function duelHome(){
 
 async function duelHost(){
   if(duel.busy) return;                          // ضغطتين ورا بعض = غرفة وحدة
-  if(!sb){ duel.error = 'المبارزة تحتاج إنترنت'; render(); return; }
+  if(noInternet()){ duel.error = 'المبارزة تحتاج إنترنت'; render(); return; }
   duel.busy = true; duel.error = ''; render();
   try{
     await ensureCategoryDatabase();
@@ -1512,7 +1512,7 @@ async function duelJoin(){
   /* كود «متفاهمين؟» (٦ أرقام) انكتب هنا بالغلط: نوجّهه لمكانه */
   if(code.length === 6 && /^[1-9]/.test(code)){ duel.error = 'هذا كود متفاهمين؟ — افتحه من 🤝 متفاهمين؟ ← عندي كود'; render(); return; }
   if(code.length !== 4){ duel.error = 'الكود ٤ أرقام'; render(); return; }
-  if(!sb){ duel.error = 'المبارزة تحتاج إنترنت'; render(); return; }
+  if(noInternet()){ duel.error = 'المبارزة تحتاج إنترنت'; render(); return; }
   duel.error = '';
   /* الأسئلة توصل أرقام وكل جهاز يقراها من بنكه — فلازم بنكنا جاهز قبل الدخول */
   duel.busy = true; render();
@@ -2511,7 +2511,7 @@ function duelRecHtml(){
    (نفس المهلة والفحص)، بعدين البحث */
 async function duelRandom(){
   if(duel.busy) return;                          // ضغطتين ورا بعض = بحث واحد
-  if(!sb){ duel.error = 'المبارزة تحتاج إنترنت'; render(); return; }
+  if(noInternet()){ duel.error = 'المبارزة تحتاج إنترنت'; render(); return; }
   duel.busy = true; duel.busyRandom = true; duel.error = ''; render();
   try{
     await ensureCategoryDatabase();
@@ -2545,6 +2545,9 @@ function duelNewTicket(){
    بحث جديد. ترجع البحث، أو null إذا ماكو اتصال */
 function duelSearchOpen(phase, note, carry){
   leaveDuel();                                   // غرفة قديمة («bye») أو بحث قديم (نطلع من الطابور)
+  /* !sb بس، مو noInternet(): مرحلة 'error' هي شاشة «تعذّر الاتصال» اللي بيها
+     «العب ضد الكمبيوتر» — لازم تطلع حتى لو الجهاز طفى النت بنص البحث.
+     الدخول للعشوائي نفسه (duelRandom) يفحص noInternet() */
   if(!sb){ duel.error = 'المبارزة تحتاج إنترنت'; duelHome(); return null; }
   const now = Date.now();
   const startedAt = carry ? carry.since : now;

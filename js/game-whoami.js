@@ -7,24 +7,99 @@
  */
 
 /* ============================ WHO AM I? (من أنا؟) ============================ */
-async function fetchRandomCharacters(n){
-  const { data, error } = await sb
-    .from('whoami_characters')
-    .select('name,pack')
-    .limit(1000);
-  if(error) throw error;
-  /* شخصيات الباقة ما ترجع من السيرفر إلا لمن فاتحها. «الباقة بس» هو
-     الافتراضي لمن تكون مفتوحة؛ إذا ما تكفي للاعبين نستخدم الكل */
+/* الشخصيات تنحفظ بالجهاز (نفس فكرة كلمات الدخيل والقنبلة بـparty-data.js):
+   أول فتحة بالنت تنزّلها، وبعدها اللعبة تشتغل بلا نت. قبل چانت تنجاب من
+   السيرفر بكل جولة، فبلا نت «من أنا؟» ما تشتغل أبداً.
+   - التحديث يستبدل النسخة كاملة (الشخصية الممسوحة من السيرفر تختفي).
+   - شخصيات الباقة («نجوم الكرة») السيرفر ما يرجّعها إلا لمن فاتحها، وحتى لو
+     بقت بنسخة الجهاز (الباقة خلصت، طلع من الحساب) ما تنستعمل إلا والباقة
+     مفتوحة (packMode) — نفس القفل مال قبل. */
+const WHOAMI_CACHE_KEY = 'tajammo.whoamiCharacters.v1';
+
+let whoamiCharacters = [];        // [{ name, pack }]
+let whoamiFetching = null;
+let whoamiFetchedThisRun = false;
+
+function loadWhoamiCache(){
+  try{
+    const data = JSON.parse(localStorage.getItem(WHOAMI_CACHE_KEY) || 'null');
+    if(data && Array.isArray(data.rows)){
+      whoamiCharacters = data.rows
+        .filter(r => r && typeof r.name === 'string' && r.name)
+        .map(r => ({ name: r.name, pack: r.pack || null }));
+    }
+  }catch(e){ /* ذاكرة مقفلة أو نسخة تالفة — ننزّل من جديد */ }
+}
+
+function saveWhoamiCache(){
+  try{
+    localStorage.setItem(WHOAMI_CACHE_KEY, JSON.stringify({ rows: whoamiCharacters, at: Date.now() }));
+  }catch(e){ /* ما نكدر نخزّن — تشتغل بهذي الجلسة على الأقل */ }
+}
+
+/* ينزّل الكل ويستبدل النسخة. يرجّع true لو نجح. ما يرمي أبداً. */
+async function fetchWhoamiCharacters(){
+  if(!sb) return false;
+  if(whoamiFetching) return whoamiFetching;
+  whoamiFetching = (async ()=>{
+    try{
+      const { data, error } = await withTimeout(
+        sb.from('whoami_characters').select('name,pack').limit(1000),
+        CONTENT_FETCH_TIMEOUT_MS);
+      if(error) throw error;
+      const rows = (data || [])
+        .filter(r => r && r.name)
+        .map(r => ({ name: String(r.name), pack: r.pack || null }));
+      /* رد فاضي ما يمسح النسخة — ممكن خلل مؤقت بالسيرفر */
+      if(!rows.length) return false;
+      whoamiCharacters = rows;
+      whoamiFetchedThisRun = true;
+      saveWhoamiCache();
+      return true;
+    }catch(e){
+      console.warn('تعذّر تحديث شخصيات «من أنا؟»', e);
+      return false;
+    }finally{
+      whoamiFetching = null;
+    }
+  })();
+  return whoamiFetching;
+}
+
+/* من main.js وقت الإقلاع — النسخة المحفوظة فوراً، والتحديث بالخلفية */
+function prefetchWhoamiCharacters(){
+  loadWhoamiCache();
+  fetchWhoamiCharacters();
+}
+
+/* الشخصيات اللي تنفع هسه (حسب الباقة)، أو null إذا ما تكفي n لاعب */
+function pickWhoamiNames(n){
+  /* «الباقة بس» هو الافتراضي لمن تكون مفتوحة؛ إذا ما تكفي للاعبين نستخدم الكل */
   const p = packForGame('whoami');
   const mode = packMode('whoami');
-  let rows = data.filter(r => !r.pack || (p && r.pack === p.id && mode));
+  let rows = whoamiCharacters.filter(r => !r.pack || (p && r.pack === p.id && mode));
   if(mode === 'pack'){
     const only = rows.filter(r => r.pack === p.id);
     if(only.length >= n) rows = only;
   }
-  const shuffled = rows.map(r=>r.name).sort(()=> Math.random()-0.5);
-  if(shuffled.length < n) throw new Error('not enough characters');
-  return shuffled.slice(0, n);
+  const names = rows.map(r => r.name).sort(()=> Math.random() - 0.5);
+  return names.length >= n ? names.slice(0, n) : null;
+}
+
+async function fetchRandomCharacters(n){
+  if(!whoamiCharacters.length) loadWhoamiCache();
+  const p = packForGame('whoami');
+  const packMissing = !!(p && packMode('whoami') && !whoamiCharacters.some(r => r.pack === p.id));
+  if(!pickWhoamiNames(n) || packMissing){
+    /* أول مرة (ماكو نسخة)، أو الباقة مفتوحة وشخصياتها مو بالنسخة — ننتظر
+       السيرفر (إله مهلة). بلا نت نكمل بالموجود إذا يكفي */
+    await fetchWhoamiCharacters();
+  } else if(!whoamiFetchedThisRun){
+    fetchWhoamiCharacters();         // تحديث بالخلفية — الجولة ما تنتظره
+  }
+  const names = pickWhoamiNames(n);
+  if(!names) throw new Error('not enough characters');
+  return names;
 }
 
 function renderWhoamiSetup(){
@@ -32,7 +107,7 @@ function renderWhoamiSetup(){
 
   const intro = el(`<div class="panel">
     <div class="section-title">من أنا؟</div>
-    <div class="section-sub">كل لاعب تنحط له شخصية بالسر — يشوفها كل الحاضرين إلا هو، ويحاول يخمنها بأسئلة نعم/لا. الشخصيات تنجلب أونلاين من قاعدة بيانات، فلازم اتصال إنترنت.</div>
+    <div class="section-sub">كل لاعب تنحط له شخصية بالسر — يشوفها كل الحاضرين إلا هو، ويحاول يخمنها بأسئلة نعم/لا. الشخصيات تنزل من الإنترنت أول مرة، وبعدها تنحفظ بجهازك وتنلعب بلا نت.</div>
   </div>`);
   wrap.appendChild(intro);
   wrap.appendChild(renderPackPicker('whoami'));   // باقة «نجوم الكرة» من متجر الكوينز
@@ -114,7 +189,10 @@ function renderWhoamiSetup(){
       goto('whoami-reveal');
     } catch(e){
       state.whoamiLoading = false;
-      state.whoamiError = 'تعذّر جلب الشخصيات — تأكد من اتصال الإنترنت وحاول مرة ثانية.';
+      /* يوصل هنا بس إذا ماكو نسخة بالجهاز (أول مرة) والسيرفر ما رد */
+      state.whoamiError = navigator.onLine === false
+        ? 'ماكو اتصال بالإنترنت. الشخصيات تنزل من النت أول مرة بس، وبعدها تنحفظ بجهازك وتنلعب بلا نت.'
+        : 'تعذّر جلب الشخصيات — أول مرة تحتاج إنترنت (بعدها تنلعب بلا نت). تأكد من الاتصال وجرّب مرة ثانية.';
       render();
     }
   });

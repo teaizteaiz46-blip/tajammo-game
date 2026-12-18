@@ -7,8 +7,9 @@
  *    تجمّع» ومكتوب عليه هيچ (للتعريف أول مرة ولمراجع آبل).
  *  - ماكو أسماء ولا كتابة: وجه من ١٢ إيموجي ثابتة (رقمها بس ينحفظ)، والنسبة، والوقت.
  *  - الاتفاق ويّا السيرفر كله بـ«Claude outputs/match/contract.md» — أي status ما نعرفه = busy.
- *  - الإعلانات (بالتطبيق بس): بيني لمن يطلع من شاشة الكود أو شاشة النتيجة، وبنفس
- *    مهلة الـ٣ دقايق مال المبارزة (duelEntryAdAt). أبداً بنص الجواب أو الحزورة.
+ *  - الإعلانات (بالتطبيق بس): بيني لمن يبدي (يضغط «سوّي تحدي» أو «ابدي» على تحدي صديقه —
+ *    مثل إعلان دخول المبارزة؛ التحدي التجريبي بلاه)، ولمن يطلع من شاشة الكود أو شاشة النتيجة،
+ *    وبنفس مهلة الـ٣ دقايق مال المبارزة (duelEntryAdAt). أبداً بنص الجواب أو الحزورة.
  */
 
 /* لا تبدّل ترتيبها ولا تشيل منها: السيرفر يحفظ الرقم (٠–١١) */
@@ -324,8 +325,10 @@ function matchLeaveGuard(next){
 }
 
 /* ---------------- الإعلان (بالتطبيق بس) ----------------
-   لمن يطلع من شاشة الكود (match-made) أو النتيجة (match-result) — فاصل طبيعي.
-   نفس مهلة المبارزة: إعلان وحد كل ٣ دقايق للاثنين (duelEntryAdAt). */
+   لمن يبدي (قبل «سوّي تحدي» وقبل ما يبدي يحزر — مثل إعلان دخول المبارزة)، ولمن يطلع من
+   شاشة الكود (match-made) أو النتيجة (match-result) — فواصل طبيعية.
+   نفس مهلة المبارزة: إعلان وحد كل ٣ دقايق للاثنين (duelEntryAdAt) — فاللي شاف إعلان
+   البداية ما يشوف إعلان الطلعة إلا إذا قعد أكثر من ٣ دقايق. */
 let matchLastScreen = '';
 function matchAdCooling(){
   const cd = (typeof DUEL_AD_COOLDOWN_MS === 'number') ? DUEL_AD_COOLDOWN_MS : 3 * 60 * 1000;
@@ -335,16 +338,43 @@ function matchPreloadAd(){
   if(!(typeof isNativeApp === 'function' && isNativeApp())) return;
   try{ if(typeof preloadInterstitialAd === 'function') preloadInterstitialAd(); }catch(e){}
 }
-async function matchBreakAd(){
+/* stillWanted: بعدنا نريد الإعلان لحظة ما يجهز؟ (الافتراضي: مو بشاشة جواب أو حزورة) */
+async function matchBreakAd(stillWanted){
   if(typeof showInterstitialAndWait !== 'function') return;
   if(!(typeof isNativeApp === 'function' && isNativeApp())) return;
   if(matchAdCooling()) return;
   if(typeof duelEntryAdAt === 'number') duelEntryAdAt = Date.now();   // المحاولة تنحسب، طلع لو ما طلع
+  const noPlay = () => MATCH_NO_AD_SCREENS.indexOf(state.screen) === -1;
   try{
     await showInterstitialAndWait({ loadWaitMs: MATCH_AD_LOAD_WAIT_MS, capMs: MATCH_AD_CAP_MS,
       /* بدا يجاوب أو يحزر وهو ينتظر الإعلان يتحمّل: ما نطلّعه */
-      stillWanted: () => MATCH_NO_AD_SCREENS.indexOf(state.screen) === -1 });
+      stillWanted: typeof stillWanted === 'function' ? () => noPlay() && stillWanted() : noPlay });
   }catch(e){ /* احتياط — نكمل */ }
+}
+/* إعلان البداية: قبل «سوّي تحدي» (من شاشة البداية) وقبل ما يبدي يحزر تحدي صديقه.
+   الزر يتقفل وهو ينتظر (match.busy)، وإذا طلع من الشاشة وهو ينتظر ما نكمل.
+   ترجع false إذا طلع من الشاشة (ما نكمل الخطوة)، وtrue غير هيچ — طلع الإعلان لو ما طلع */
+async function matchEntryAd(screen, stillWanted){
+  if(matchAdCooling() || !(typeof isNativeApp === 'function' && isNativeApp())) return true;
+  const want = () => state.screen === screen && (typeof stillWanted !== 'function' || stillWanted());
+  match.busy = true;
+  if(state.screen === screen) render();
+  await matchBreakAd(want);
+  match.busy = false;
+  const ok = want();
+  /* طلع لشاشة ثانية وهو ينتظر: هاي انرسمت وأزرارها مقفولة («...لحظة») — نعيد رسمها */
+  if(!ok) matchRedrawBusy();
+  return ok;
+}
+/* الشاشات اللي أزرارها تتقفل بـmatch.busy (مو شاشات الجواب والحزورة — ما نعيد رسمها بنص اللعب) */
+function matchRedrawBusy(){
+  if(['match-home', 'match-join', 'match-result'].indexOf(state.screen) !== -1) render();
+}
+/* «سوّي تحدي عن نفسك» من شاشة البداية */
+async function matchNewFromHome(){
+  if(match.busy) return;
+  if(!(await matchEntryAd('match-home'))) return;
+  openMatchMake(null);
 }
 /* ينادى ببداية كل render: إذا طلعنا من الكود أو النتيجة لشاشة ما بيها لعب = إعلان */
 function matchOnRender(){
@@ -354,7 +384,8 @@ function matchOnRender(){
   /* دخلنا البداية: نحدّث «N حزروا» والأسئلة (ولا واحد يرسم هسه — يرسمون لمن يرجع الرد) */
   if(cur === 'match-home') matchAfterHome();
   if((prev === 'match-made' || prev === 'match-result') && MATCH_NO_AD_SCREENS.indexOf(cur) === -1) matchBreakAd();
-  if(cur === 'match-made' || cur === 'match-result') matchPreloadAd();
+  /* نحمّله مسبقاً: البداية والكود (إعلان البداية) والكود والنتيجة (إعلان الطلعة) */
+  if(cur === 'match-home' || cur === 'match-join' || cur === 'match-made' || cur === 'match-result') matchPreloadAd();
 }
 
 /* ---------------- الرابط ?m=CODE (الويب) ----------------
@@ -580,6 +611,12 @@ async function matchStart(){
   const old = matchRecLive(ch);
   if(old && !old.done){ matchEnterGuess(); return; }     // عنده محاولة ما خلصت: نكمّلها، بلا start ثاني
   if(old && old.done && !ch.is_demo) return;              // خلّصه — التجريبي بس ينعاد
+  /* إعلان البداية (مو للتجريبي): قبل ما تنحسب المحاولة بالسيرفر — إذا طلع من الشاشة ما نبدي */
+  if(!ch.is_demo){
+    match.error = '';
+    const stay = await matchEntryAd('match-join', () => match.ch === ch);
+    if(!stay || match.ch !== ch){ matchRedrawBusy(); return; }
+  }
   const av = matchIsInt(match.face, 0, 11) ? match.face : matchDefaultAvatar();
   matchStore(MATCH_KEY.avatar, av);
   match.busy = true; match.error = '';
@@ -779,7 +816,7 @@ async function matchFlip(){
   match.busy = true; render();
   await matchBreakAd();
   match.busy = false;
-  if(state.screen !== 'match-result') return;
+  if(state.screen !== 'match-result'){ matchRedrawBusy(); return; }
   openMatchMake(reply);
 }
 
@@ -802,7 +839,7 @@ function renderMatchHome(){
       <div class="section-sub">جاوب عن نفسك ${matchNum(MATCH_N)} أسئلة، دزّ الكود لأهلك أو ربعك، وشوف منو يعرفك صدك.
         كل واحد يحزر بوقته — ما تحتاجون تكونون أونلاين سوا. تحتاج إنترنت.</div>
       <div class="match-home-btns">
-        <button class="btn btn-gold" id="match-new">سوّي تحدي عن نفسك</button>
+        <button class="btn btn-gold" id="match-new" ${match.busy ? 'disabled' : ''}>${match.busy ? '...لحظة' : 'سوّي تحدي عن نفسك'}</button>
         <button class="btn btn-ghost" id="match-have">عندي كود</button>
       </div>
     </div>
@@ -839,7 +876,7 @@ function renderMatchHome(){
     </div>
     ${match.homeError ? `<div class="section-sub duel-error">${escapeAttr(match.homeError)}</div>` : ''}
   </div>`);
-  wrap.querySelector('#match-new').addEventListener('click', () => openMatchMake(null));
+  wrap.querySelector('#match-new').addEventListener('click', () => matchNewFromHome());
   wrap.querySelector('#match-have').addEventListener('click', () => { match.error = ''; match.ch = null; goto('match-join'); });
   const demo = wrap.querySelector('#match-demo');
   if(demo) demo.addEventListener('click', () => { matchStore(MATCH_KEY.demo, 1); matchOpenCode(MATCH_DEMO_CODE); });

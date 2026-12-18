@@ -204,8 +204,12 @@ async function onUserChanged(){
     return;
   }
   const rs = await loadRewardState();
-  if(rs && Object.keys(rs.packs || {}).length && typeof fetchPartyItems === 'function'){
-    await fetchPartyItems();
+  if(rs && Object.keys(rs.packs || {}).length){
+    /* محتوى الباقات ما ينقرا إلا والحساب داخل — نحدّث نسخ الجهاز هسه */
+    await Promise.all([
+      typeof fetchPartyItems === 'function' ? fetchPartyItems() : null,
+      typeof fetchWhoamiCharacters === 'function' ? fetchWhoamiCharacters() : null
+    ]);
   }
   render();
 }
@@ -360,9 +364,10 @@ async function buyPack(packId){
     const { error } = await sb.rpc('buy_pack', { p_pack: packId });
     if(error) throw error;
     await loadRewardState();
-    // المحتوى ما كان ينقرا قبل الفتح — نجيبه هسه
+    // المحتوى ما كان ينقرا قبل الفتح — نجيبه هسه (وينحفظ بالجهاز ويّا الباقي)
     const p = PACKS.find(x => x.id === packId);
-    if(p && p.game !== 'whoami' && typeof fetchPartyItems === 'function') await fetchPartyItems();
+    if(p && p.game === 'whoami'){ if(typeof fetchWhoamiCharacters === 'function') await fetchWhoamiCharacters(); }
+    else if(p && typeof fetchPartyItems === 'function') await fetchPartyItems();
     state.rewardMsg = `انفتحت «${p ? p.name : ''}» — باقي ${packHoursLeft(packId)} ساعة`;
   }catch(e){
     state.rewardMsg = translateRewardError(e);

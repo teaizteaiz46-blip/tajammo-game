@@ -32,22 +32,76 @@ function bankCacheKey(){
 const BANK_CACHE_KEY = bankCacheKey();
 const BANK_CACHE_TTL = 24 * 60 * 60 * 1000;   // بعد يوم نجدّده بالخلفية
 
+/* ============================ حد زمني لطلبات المحتوى ============================
+   بالعراق هواية مرات الموبايل «متصل» بالواي فاي أو الداتا بس ماكو إنترنت
+   فعلي: الطلب ما يفشل ولا يرجع، يبقى معلّك. بلا حد زمني شاشة «جاري التحميل»
+   تبقى للأبد. فكل طلب محتوى (البنك، كلمات الدخيل والقنبلة، شخصيات من أنا؟)
+   إله مهلة، وبعدها يفشل بخطأ بيه code نترجمه لرسالة مفهومة.
+   let مو const: التستات تصغّرها حتى ما تنتظر ٢٠ ثانية. */
+let CONTENT_FETCH_TIMEOUT_MS = 20000;   // لحد ما يرد السيرفر (الترويسات) — وللطلبات الصغار كلها
+let CONTENT_BODY_TIMEOUT_MS  = 60000;   // صفحة البنك (١٠٠٠ سؤال) تنزل بالنت البطيء — نصبر عليها أكثر
+
+/* code: TIMEOUT = طوّل وما رد، NETWORK = ما وصلنا للسيرفر أصلاً، HTTP = السيرفر رد بخطأ */
+function contentError(code, msg){
+  const e = new Error(msg || code);
+  e.code = code;
+  return e;
+}
+
+/* يسابق الوعد ويّا مؤقت. onTimeout يلغي الطلب الحقيقي (AbortController) إذا أكو. */
+function withTimeout(promise, ms, onTimeout){
+  let timer = null;
+  const timeout = new Promise((_, reject)=>{
+    timer = setTimeout(()=>{
+      /* reject قبل الإلغاء: الإلغاء يرفض الطلب الأصلي (AbortError) فوراً، ولو
+         سبقنا يفوز بالسباق والخطأ يطلع «ماكو اتصال» بدل «النت بطيء» */
+      reject(contentError('TIMEOUT', 'انتهت المهلة'));
+      try{ if(onTimeout) onTimeout(); }catch(e){ /* الإلغاء نفسه فشل — مو مهم */ }
+    }, ms);
+  });
+  return Promise.race([Promise.resolve(promise), timeout]).finally(()=> clearTimeout(timer));
+}
+
+/* fetch يرمي TypeError («Failed to fetch» بالإنكليزي) لمن ما يوصل للسيرفر —
+   نحوّله لـNETWORK حتى ما يطلع للاعب نص إنكليزي */
+function asContentError(e){
+  if(e && (e.code === 'TIMEOUT' || e.code === 'NETWORK' || e.code === 'HTTP')) return e;
+  if(e && e.name === 'SyntaxError') return contentError('HTTP', 'رد غير مفهوم من السيرفر');   // JSON مقطوع أو خربان
+  return contentError('NETWORK', String((e && e.message) || e || 'NETWORK'));
+}
+
+/* رسالة للاعب حسب سبب الفشل — بالعراقي، بلا «Failed to fetch» */
+function contentErrorText(e, what){
+  const code = e && e.code;
+  if(code === 'TIMEOUT') return 'النت بطيء هواية — ' + what + ' ما خلص تحميلها. تأكد من الاتصال وجرّب مرة ثانية.';
+  if(code === 'NETWORK' || (typeof navigator !== 'undefined' && navigator.onLine === false))
+    return 'ماكو اتصال بالإنترنت. ' + what + ' تنزل من النت أول مرة بس، وبعدها تنحفظ بجهازك وتشتغل بلا نت.';
+  return 'صار خلل بتحميل ' + what + ' — جرّب مرة ثانية بعد شوية.';
+}
+
 /* طلب صفحة وحدة. Prefer: count=exact يخلي السيرفر يرجّع العدد الكلي
    بترويسة Content-Range (مثال: 0-999/3091)، وبيها نعرف كم صفحة باقية
    ونجيبهن كلهن بالتوازي بدل وحدة ورا وحدة. */
 async function fetchBankRange(from, to){
-  const res = await fetch(
-    SUPABASE_URL + '/rest/v1/category_questions?' + BANK_SELECT,
-    { headers: {
-        'apikey': SUPABASE_ANON_KEY,
-        'Authorization': 'Bearer ' + SUPABASE_ANON_KEY,
-        'Range-Unit': 'items',
-        'Range': from + '-' + to,
-        'Prefer': 'count=exact'
-    } }
-  );
-  if(!res.ok && res.status !== 206) throw new Error('فشل تحميل الأسئلة (HTTP ' + res.status + ')');
-  const page = await res.json();
+  const ctl = typeof AbortController === 'function' ? new AbortController() : null;
+  const abort = ()=>{ if(ctl) ctl.abort(); };
+  const opts = { headers: {
+    'apikey': SUPABASE_ANON_KEY,
+    'Authorization': 'Bearer ' + SUPABASE_ANON_KEY,
+    'Range-Unit': 'items',
+    'Range': from + '-' + to,
+    'Prefer': 'count=exact'
+  } };
+  if(ctl) opts.signal = ctl.signal;
+  let res, page;
+  try{
+    res = await withTimeout(fetch(SUPABASE_URL + '/rest/v1/category_questions?' + BANK_SELECT, opts),
+                            CONTENT_FETCH_TIMEOUT_MS, abort);
+  }catch(e){ throw asContentError(e); }
+  if(!res.ok && res.status !== 206) throw contentError('HTTP', 'فشل تحميل الأسئلة (HTTP ' + res.status + ')');
+  /* الترويسات وصلت بس الجسم ممكن يعلّك بالنص — إله مهلة لحاله */
+  try{ page = await withTimeout(res.json(), CONTENT_BODY_TIMEOUT_MS, abort); }
+  catch(e){ throw asContentError(e); }
   const cr = res.headers.get('content-range') || '';
   const total = parseInt(cr.split('/')[1], 10);
   return { rows: Array.isArray(page) ? page : [], total: isFinite(total) ? total : null };
@@ -84,14 +138,15 @@ function isPlayableBankRow(row){
 /* الأقسام جدولين صغار (بحدود مية سطر). تنجاب ويّا البنك بالتوازي، ولو
    فشلت ما نوقف اللعبة — الشاشة تعرض الفئات بلا تقسيم. */
 async function fetchBankSections(){
-  const get = async path => {
+  /* إلها مهلة هي هم: fetchWholeBank ينتظرها بالآخر، فلو علّكت يعلّك البنك كله */
+  const get = path => withTimeout((async ()=>{
     const res = await fetch(SUPABASE_URL + '/rest/v1/' + path, { headers: {
       'apikey': SUPABASE_ANON_KEY, 'Authorization': 'Bearer ' + SUPABASE_ANON_KEY
     } });
     if(!res.ok) throw new Error('HTTP ' + res.status);
     const d = await res.json();
     return Array.isArray(d) ? d : [];
-  };
+  })(), CONTENT_FETCH_TIMEOUT_MS);
   const [list, map] = await Promise.all([
     get('category_sections?select=name,emoji,sort_order&order=sort_order.asc'),
     get('category_topic_sections?select=topic,section')
@@ -132,37 +187,139 @@ async function fetchWholeBank(){
   return { grouped: grouped, topics: topics, total: first.total || rows.length, sections: await sectionsJob };
 }
 
-function readBankCache(){
+/* ============================ نسخة البنك بالجهاز (IndexedDB) ============================
+   قبل چانت بـlocalStorage: قيمة وحدة بحدود ٢٫٥ مليون حرف ≈ ٥ ميغا (المتصفح
+   يحسب الحرف ٢ بايت)، وسقف localStorage بالآيفون (WKWebView) ٥ ميغا للتطبيق
+   كله — يعني البنك وصل السقف، وكل ما يكبر الحفظ يفشل بصمت والبنك ينزل من
+   النت بكل فتحة (وبلا نت ما يشتغل). وچان ياكل المكان من تسجيل الدخول وباقي
+   الإعدادات هم. IndexedDB ما بيه هالسقف (مئات الميغات).
+   - ينحفظ نفس النص (JSON) اللي چان بـlocalStorage، تحت نفس المفتاح.
+   - مخزن «bank» بيه البنك الحالي بس: كل حفظ يمسح اللي قبله (نسخ قديمة بشكل ثاني).
+   - النسخة القديمة بـlocalStorage تنقرا مرة وحدة، تنتقل لـIndexedDB، وتنمسح.
+   - إذا IndexedDB ما يشتغل بالجهاز (نادر)، نرجع لـlocalStorage مثل قبل بالضبط. */
+const BANK_IDB_NAME = 'tajammo';
+const BANK_IDB_STORE = 'bank';
+/* بعض نسخ iOS القديمة چان indexedDB.open يعلّك بأول فتحة — ما ننتظر للأبد */
+let BANK_IDB_OPEN_TIMEOUT_MS = 4000;
+
+function openBankIdb(){
+  return new Promise(resolve=>{
+    let settled = false;
+    const done = db => {
+      if(settled){ if(db) try{ db.close(); }catch(e){} return; }
+      settled = true;
+      resolve(db || null);
+    };
+    let req;
+    try{
+      if(typeof indexedDB === 'undefined' || !indexedDB) return done(null);
+      req = indexedDB.open(BANK_IDB_NAME, 1);
+    }catch(e){ return done(null); }
+    req.onupgradeneeded = ()=>{
+      try{
+        const db = req.result;
+        if(!db.objectStoreNames.contains(BANK_IDB_STORE)) db.createObjectStore(BANK_IDB_STORE);
+      }catch(e){ /* الفتح راح يفشل وننزل لـonerror */ }
+    };
+    req.onsuccess = ()=> done(req.result);
+    req.onerror = ()=> done(null);
+    setTimeout(()=> done(null), BANK_IDB_OPEN_TIMEOUT_MS);
+  });
+}
+
+/* يرجّع النص المحفوظ، null إذا ماكو، وundefined إذا IndexedDB ما يشتغل */
+async function bankIdbGet(key){
+  const db = await openBankIdb();
+  if(!db) return undefined;
+  return new Promise(resolve=>{
+    try{
+      const tx = db.transaction(BANK_IDB_STORE, 'readonly');
+      const req = tx.objectStore(BANK_IDB_STORE).get(key);
+      req.onsuccess = ()=> resolve(typeof req.result === 'string' ? req.result : null);
+      req.onerror = ()=> resolve(null);
+      tx.oncomplete = tx.onabort = tx.onerror = ()=>{ try{ db.close(); }catch(e){} };
+    }catch(e){
+      try{ db.close(); }catch(e2){}
+      resolve(null);
+    }
+  });
+}
+
+/* يمسح كل اللي بالمخزن ويحط هذا بس. true = انحفظ فعلاً (المعاملة كملت) */
+async function bankIdbReplace(key, raw){
+  const db = await openBankIdb();
+  if(!db) return false;
+  return new Promise(resolve=>{
+    try{
+      const tx = db.transaction(BANK_IDB_STORE, 'readwrite');
+      const store = tx.objectStore(BANK_IDB_STORE);
+      store.clear();
+      store.put(raw, key);
+      tx.oncomplete = ()=>{ try{ db.close(); }catch(e){} resolve(true); };
+      tx.onabort = tx.onerror = ()=>{ try{ db.close(); }catch(e){} resolve(false); };
+    }catch(e){
+      try{ db.close(); }catch(e2){}
+      resolve(false);
+    }
+  });
+}
+
+function parseBankCache(raw){
+  if(!raw) return null;
   try{
-    const raw = localStorage.getItem(BANK_CACHE_KEY);
-    if(!raw) return null;
     const c = JSON.parse(raw);
     if(!c || !c.data || !Array.isArray(c.topics) || !c.topics.length) return null;
     return c;
   }catch(e){ return null; }
 }
 
-/* نسخ البنك القديمة (مفاتيح BANK_SELECT سابقة) — كل وحدة بحدود ٢ ميغا،
-   وذاكرة المتصفح بحدود ٥. لو بقت، الكاش الجديد ما يلكى مكان وينحفظ. */
-function dropOldBankCaches(){
+/* نسخ البنك بـlocalStorage. keep = مفتاح ما ينمسح (للرجوع لـlocalStorage
+   لمن IndexedDB ما يشتغل). بلا keep تنمسح كلها — صارت بـIndexedDB. */
+function dropLocalStorageBankCaches(keep){
   try{
     const old = [];
     for(let i = 0; i < localStorage.length; i++){
       const k = localStorage.key(i);
-      if(k && k.indexOf('tajammo.bank.') === 0 && k !== BANK_CACHE_KEY) old.push(k);
+      if(k && k.indexOf('tajammo.bank.') === 0 && k !== keep) old.push(k);
     }
     old.forEach(k => localStorage.removeItem(k));
   }catch(e){ /* ذاكرة ممنوعة — ماكو شي نمسحه */ }
 }
 
-function writeBankCache(bank){
-  dropOldBankCaches();
+async function readBankCache(){
+  const fromIdb = await bankIdbGet(BANK_CACHE_KEY);
+  const cached = parseBankCache(fromIdb);
+  if(cached) return cached;
+
+  /* نسخة قديمة بـlocalStorage (قبل هالتحديث، أو جهاز IndexedDB بيه عاطل) */
+  let raw = null;
+  try{ raw = localStorage.getItem(BANK_CACHE_KEY); }catch(e){}
+  const old = parseBankCache(raw);
+  /* IndexedDB شغّال ← ننقلها وتنمسح من localStorage (تفضّي ٥ ميغا). ما ننتظر:
+     اللاعب يلعب من هسه، والنقل يكمل بالخلفية */
+  if(old && fromIdb !== undefined){
+    bankIdbReplace(BANK_CACHE_KEY, raw).then(ok=>{ if(ok) dropLocalStorageBankCaches(null); });
+  }
+  return old;
+}
+
+/* يرجّع وين انحفظ: 'idb' أو 'ls' أو null (ما انحفظ — مو مشكلة حرجة، ينجاب من النت) */
+async function writeBankCache(bank){
+  const raw = JSON.stringify({
+    at: Date.now(), total: bank.total, topics: bank.topics, data: bank.grouped,
+    sections: bank.sections || null
+  });
+  if(await bankIdbReplace(BANK_CACHE_KEY, raw)){
+    dropLocalStorageBankCaches(null);
+    return 'idb';
+  }
+  /* IndexedDB ما يشتغل بهالجهاز — مثل قبل: localStorage، والنسخ القديمة
+     (مفاتيح BANK_SELECT سابقة) تنمسح حتى يلكى مكان */
+  dropLocalStorageBankCaches(BANK_CACHE_KEY);
   try{
-    localStorage.setItem(BANK_CACHE_KEY, JSON.stringify({
-      at: Date.now(), total: bank.total, topics: bank.topics, data: bank.grouped,
-      sections: bank.sections || null
-    }));
-  }catch(e){ /* ذاكرة الجهاز ممتلئة — نكمل بدون كاش، مو مشكلة حرجة */ }
+    localStorage.setItem(BANK_CACHE_KEY, raw);
+    return 'ls';
+  }catch(e){ return null; /* ذاكرة الجهاز ممتلئة — نكمل بدون كاش */ }
 }
 
 function applyBank(grouped, topics, sections){
@@ -178,7 +335,7 @@ function refreshBankInBackground(){
   if(bankRefreshing) return;
   bankRefreshing = true;
   fetchWholeBank()
-    .then(bank=>{ applyBank(bank.grouped, bank.topics, bank.sections); writeBankCache(bank); })
+    .then(bank=>{ applyBank(bank.grouped, bank.topics, bank.sections); return writeBankCache(bank); })
     .catch(e=> console.warn('تعذّر تحديث بنك الأسئلة بالخلفية:', e))
     .then(()=>{ bankRefreshing = false; });
 }
@@ -186,7 +343,8 @@ function refreshBankInBackground(){
 async function loadCategoryDatabase(){
   if(CATEGORY_TOPICS.length) return;
 
-  const cached = readBankCache();
+  /* نسخة الجهاز أول (بلا نت تكفي)، والتحديث بالخلفية بعد يوم */
+  const cached = await readBankCache();
   if(cached){
     applyBank(cached.data, cached.topics, cached.sections);
     if(Date.now() - (cached.at || 0) > BANK_CACHE_TTL) refreshBankInBackground();
@@ -195,7 +353,8 @@ async function loadCategoryDatabase(){
 
   const bank = await fetchWholeBank();
   applyBank(bank.grouped, bank.topics, bank.sections);
-  writeBankCache(bank);
+  /* الحفظ ما يأخّر اللاعب — البنك صار جاهز بالذاكرة */
+  writeBankCache(bank).catch(()=>{});
 }
 
 /* نقطة الدخول الوحيدة: لو التحميل شغّال أصلاً (تحميل مسبق مثلاً)،
@@ -273,6 +432,7 @@ function loadSeenCycles(){
 }
 
 /* البنك راح يكبر (١٠٠ سؤال وأكثر بكل فئة)، ونسخته بالجهاز تكبر وياه.
+   (هسه البنك بـIndexedDB، بس بالأجهزة اللي IndexedDB بيها عاطل يبقى بـlocalStorage)
    لو الذاكرة امتلأت، الدورة أهم من الكاش: الكاش ينجاب من النت مرة ثانية،
    بس الدورة لو ما انحفظت تضيع لمن ينسد التطبيق. فنمسح الكاش ونعيد. */
 function saveSeenCycles(){
@@ -424,7 +584,15 @@ try{
   if(typeof supabase !== 'undefined'){
     sb = supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
   }
-}catch(e){ console.warn('تعذّر تهيئة Supabase (لا يوجد اتصال بالإنترنت على الأغلب)', e); }
+}catch(e){ console.warn('تعذّر تهيئة Supabase', e); }
+
+/* قبل، supabase-js چان ينزل من unpkg، فبلا نت sb يبقى null وهذا چان علامة
+   «ماكو نت». هسه المكتبة ويّا التطبيق وsb موجود دائماً — فالجهاز نفسه يكلنا
+   إذا ماكو شبكة أصلاً (وضع الطيران، الواي فاي والداتا مطفيات). «متصل بس ماكو
+   إنترنت» ما ينكشف هنا — ذاك تمسكه مهلة الطلبات. */
+function noInternet(){
+  return !sb || (typeof navigator !== 'undefined' && navigator.onLine === false);
+}
 
 async function signUpWithEmail(email, password){
   if(!sb) throw new Error('لا يوجد اتصال بالإنترنت');
@@ -455,7 +623,14 @@ async function deleteMyAccount(){
 }
 
 async function loadOrCreateProfile(authUser){
-  let { data } = await sb.from('tajammo_profiles').select('*').eq('id', authUser.id).single();
+  let { data, error, status } = await sb.from('tajammo_profiles').select('*').eq('id', authUser.id).single();
+  /* supabase-js صار ويّا التطبيق، فتسجيل الدخول المحفوظ يرجع حتى بلا نت.
+     status 0 = الطلب ما وصل للسيرفر أصلاً (المكتبة ترجّعه هيچ بلا نت) — هذا
+     مو «ماكو ملف»: ما نسوي ملف جديد ولا نعرض كوينات صفر. نرمي، وmain.js يعيد
+     المحاولة لمن يرجع النت. باقي الحالات مثل قبل بالضبط. */
+  if(!data && error && status === 0){
+    throw contentError('NETWORK', String(error.message || 'PROFILE_LOAD_FAILED'));
+  }
   if(!data){
     const fresh = {
       id: authUser.id,

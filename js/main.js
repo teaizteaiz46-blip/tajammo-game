@@ -1,17 +1,43 @@
-if(sb){
-  sb.auth.onAuthStateChange(async (event, session)=>{
-    if(session && session.user){
+/* ملف اللاعب ما وصل (بلا نت — supabase-js صار ويّا التطبيق، فالجلسة المحفوظة
+   ترجع حتى بلا نت). نخليه «مو مسجّل» هسه، ونعيد لمن يرجع النت. */
+let profileRetrySession = null;
+
+async function applyAuthSession(session){
+  if(session && session.user){
+    try{
       state.user = await loadOrCreateProfile(session.user);
-    } else {
+      profileRetrySession = null;
+    }catch(e){
+      console.warn('تعذّر تحميل ملف اللاعب (النت؟) — نعيد لمن يرجع:', e);
+      /* نفس الحساب ومحمّل من قبل: المكتبة تدز SIGNED_IN بكل رجعة من الخلفية، والنت
+         ممكن يتعثّر لحظتها. نخلي الملف اللي عندنا مثل ما هو — ما نطلّعه «ضيف» بنص
+         غرفة، ولا نمسح الأسماء والباقات والأصدقاء، ولا نخسر سكور المبارزة */
+      if(state.user && state.user.uid === session.user.id) return;
       state.user = null;
-      clearUserScopedState();
+      profileRetrySession = session;
     }
-    render();
-    onUserChanged();            // الثيم والباقات المفتوحة من متجر الكوينز
-    /* المبارزة: سكور ينتظر تسجيل الدخول ينحفظ هسه. الأصدقاء: عدد الطلبات
-       والقائمة مال الحساب الجديد (أو تنمسح إذا طلع) */
-    if(typeof duelOnAuthChanged === 'function') duelOnAuthChanged();
-    if(typeof friendsOnAuthChanged === 'function') friendsOnAuthChanged();
+  } else {
+    profileRetrySession = null;
+    state.user = null;
+    clearUserScopedState();
+  }
+  render();
+  onUserChanged();            // الثيم والباقات المفتوحة من متجر الكوينز
+  /* المبارزة: سكور ينتظر تسجيل الدخول ينحفظ هسه. الأصدقاء: عدد الطلبات
+     والقائمة مال الحساب الجديد (أو تنمسح إذا طلع) */
+  if(typeof duelOnAuthChanged === 'function') duelOnAuthChanged();
+  if(typeof friendsOnAuthChanged === 'function') friendsOnAuthChanged();
+}
+
+if(sb){
+  sb.auth.onAuthStateChange(async (event, session)=>{ await applyAuthSession(session); });
+  const retryProfile = ()=>{
+    if(profileRetrySession && !state.user) applyAuthSession(profileRetrySession);
+  };
+  window.addEventListener('online', retryProfile);
+  /* «متصل بالواي فاي بس ماكو نت» ما يطلّع online أبداً — نعيد هم لمن يرجع للتطبيق */
+  document.addEventListener('visibilitychange', ()=>{
+    if(document.visibilityState === 'visible') retryProfile();
   });
 }
 
@@ -191,6 +217,8 @@ prefetchCategoryDatabase();
 /* كلمات «من الدخيل؟» و«القنبلة»: تنقرأ من نسخة الجهاز فوراً، ويتحدث
    المخزون بالخلفية من Supabase — الاستبدال كامل، فالمحذوف يختفي. */
 prefetchPartyItems();
+/* شخصيات «من أنا؟»: نفس الشي — نسخة بالجهاز حتى تنلعب بلا نت */
+prefetchWhoamiCharacters();
 /* زر الرجوع بالأندرويد. شاشة «لازم تحدّث» مفتوحة: نطلع من التطبيق — ما نرجع للعبة تحتها */
 if(window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.App){ window.Capacitor.Plugins.App.addListener('backButton', ()=>{ if(appGateShown()){ window.Capacitor.Plugins.App.exitApp(); return; } if(state.history && state.history.length){ goBack(); } else if(state.screen !== 'hub'){ goto('hub'); } else { window.Capacitor.Plugins.App.exitApp(); } }); }
 document.addEventListener('click', function(e){ if(e.target.closest('#back-arrow')){ stopTimer(); stopSpyTimer(); stopBombTicker(); goBack(); } });
