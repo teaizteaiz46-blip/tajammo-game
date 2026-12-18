@@ -15,6 +15,12 @@ body.staff-game #staff{ display:none; }
 .streak-line, .hub-streak,
 #open-auth{ display:none !important; }
 
+/* ردود الفعل: الفريق ما يدز (duelRxCanSend بـstaff.js) — القائمة بلا إيموجي ولا جمل،
+   بس «🔇 سكّت» ومفتاح «ردود الفعل» */
+#duel-rx-sheet .rx-emojis, #duel-rx-sheet .rx-phrases,
+#duel-rx-sheet .rx-hint, #duel-rx-sheet .rx-note,
+#duel-rx-sheet .rx-sep{ display:none !important; }
+
 /* شريط «وضع الفريق» فوق اللعبة */
 #staff-banner{
   display:flex; align-items:center; justify-content:space-between; gap:10px;

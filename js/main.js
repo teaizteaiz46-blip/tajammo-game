@@ -123,6 +123,10 @@ async function appGateCheck(force){
     const late = new Promise((_, reject) => { timer = setTimeout(() => reject(new Error('TIMEOUT')), appGateTimeoutMs()); });
     const [info, res] = await Promise.race([Promise.all([App.getInfo(), sb.rpc('tajammo_app_gate_get')]), late]);
     if(!res || res.error || !res.data || typeof res.data !== 'object') return;
+    /* زر إطفاء ردود الفعل بالمبارزة (rx — false = مطفّية للكل؛ ماكو = شغّالة). نفس الطلب،
+       وما ينرسل وياه شي من الجهاز — شوف «ردود الفعل» بـgame-duel.js */
+    /* بـtry: أي خطأ بالرسم ما يوقّف فحص التحديث تحته */
+    try{ if(typeof duelRxSetRemote === 'function') duelRxSetRemote(res.data.rx); }catch(e){}
     const g = res.data[platform];
     if(!g || typeof g !== 'object') return;
     /* الـ١٠ دقايق تنحسب بس من فحص وصلنا جوابه: فحص فشل (بلا نت، مهلة، رد غريب)
@@ -220,7 +224,7 @@ prefetchPartyItems();
 /* شخصيات «من أنا؟»: نفس الشي — نسخة بالجهاز حتى تنلعب بلا نت */
 prefetchWhoamiCharacters();
 /* زر الرجوع بالأندرويد. شاشة «لازم تحدّث» مفتوحة: نطلع من التطبيق — ما نرجع للعبة تحتها */
-if(window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.App){ window.Capacitor.Plugins.App.addListener('backButton', ()=>{ if(appGateShown()){ window.Capacitor.Plugins.App.exitApp(); return; } if(state.history && state.history.length){ goBack(); } else if(state.screen !== 'hub'){ goto('hub'); } else { window.Capacitor.Plugins.App.exitApp(); } }); }
+if(window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.App){ window.Capacitor.Plugins.App.addListener('backButton', ()=>{ if(appGateShown()){ window.Capacitor.Plugins.App.exitApp(); return; } /* قائمة ردود الفعل مفتوحة: «رجوع» يسدها بس، ما يطلّعه من الغرفة */ if(typeof duelRxIsOpen === 'function' && duelRxIsOpen()){ duelRxClose(); return; } if(state.history && state.history.length){ goBack(); } else if(state.screen !== 'hub'){ goto('hub'); } else { window.Capacitor.Plugins.App.exitApp(); } }); }
 document.addEventListener('click', function(e){ if(e.target.closest('#back-arrow')){ stopTimer(); stopSpyTimer(); stopBombTicker(); goBack(); } });
 
 /* إجبار التحديث (شوف فوق): أول فتحة، وكل ما يرجع للتطبيق (مرة كل ١٠ دقايق) */

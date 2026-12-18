@@ -588,6 +588,11 @@ duelFail = function(msg){
   leaveDuel();
 };
 
+/* ردود الفعل: الفريق يشوفها ويسكّت بس — ما يدز أبداً (قواعد الفريق: ما يتواصل ويّا
+   اللاعب). كل طرق الإرسال بـgame-duel.js تمر من duelRxCanSend، والقائمة بلا إيموجي ولا
+   جمل (staff.css) — يبقى «🔇 سكّت» ومفتاح «ردود الفعل» بس */
+duelRxCanSend = function(){ return false; };
+
 /* «ما جاوبت»: نسجّل كل جواب حقيقي (مو «خلص الوقت»)... */
 duelPick = function(idx){
   const before = duel.myPick, i = duel.i, gid = duel.gid, wasQ = duel.phase === 'question';

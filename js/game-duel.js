@@ -247,6 +247,32 @@ const DUEL_BOT_P = [0.65, 0.85];         // احتمال يجاوب صح — ي�
 const DUEL_BOT_DELAY = [0.15, 0.60];     // يجاوب بعد هالنسبة من وقت السؤال...
 const DUEL_BOT_MIN_MS = 800;             // ...بس مو أبكر من هذا (يلحك اللاعب يقرا السؤال)
 const DUEL_BOT_EDGE_MS = 300;            // ...ودايماً قبل ما يخلص الوقت بهالكثر على الأقل
+/* ---- ردود الفعل (شوف قسم «ردود الفعل» تحت) ---- */
+/* الرقم هو الشي الوحيد اللي يمشي بالشبكة، وكل جهاز يطلّع النص من هنا.
+   الأرقام ما تتغير أبداً: لا نرتّب ولا نعيد استعمال رقم — اللي ينشال يصير null،
+   والجديد ياخذ رقم جديد بالآخر (٩، ١٠...). أي تغيير = تحديث ومراجعة وسطر بالسجل */
+const DUEL_RX = Object.freeze(['😂', '🔥', '👏', '😮', '😅', '😎',
+                 'ما اخليك تفوز 😏', 'عاشت ايدك 👏', 'هاي جانت صعبة 😅']);
+/* رقم صالح = نص بقائمتنا (مو null، ولا فراغ، ولا undefined) */
+function duelRxValid(r){ return Number.isInteger(r) && r >= 0 && r < DUEL_RX.length && typeof DUEL_RX[r] === 'string'; }
+const DUEL_RX_EMOJIS = [0, 1, 2, 3, 4, 5];  // سطر الإيموجي بالقائمة
+const DUEL_RX_PHRASES = [6, 7, 8];          // والجمل تحته
+const DUEL_RX_GAP_MS = 3000;             // المرسل: وحدة كل ٣ ثواني...
+const DUEL_RX_PER_Q = 2;                 // ...و٢ بالسؤال (ويّا كشفه)...
+const DUEL_RX_PER_ROUND = 15;            // ...و١٥ بالجولة (من العد لآخر كشف)...
+const DUEL_RX_LOBBY = 10;                // ...و١٠ بالانتظار لكل دخلة للغرفة...
+const DUEL_RX_END = 5;                   // ...و٥ بشاشة النتيجة
+const DUEL_RX_SHOW_MS = 2500;            // الفقاعة تبقى هالكثر (والتوهج وياها)
+const DUEL_RX_MAX_ON_SCREEN = 3;         // بالأكثر ٣ فقاعات سوا
+const DUEL_RX_RECV_GAP_MS = 2000;        // المستلم (الحد الحقيقي): من نفس اللاعب وحدة كل ثانيتين...
+const DUEL_RX_RECV_PER_ROUND = 20;       // ...و٢٠ بالجولة، والزايد ينرمى (ما نسكّته لحاله: from ممكن ينزوّر)
+const DUEL_RX_ROOM_WIN_MS = 10000;       // الغرفة كلها: أكثر من max(٦، ٢ × الباقين) خلال ١٠ ثواني...
+const DUEL_RX_ROOM_PAUSE_MS = 30000;     // ...= ردود الفعل توقف ٣٠ ثانية بهذا الجهاز
+const DUEL_RX_OFF_KEY = 'tajammo.duelRxOff.v1';   // مفتاح «ردود الفعل» — بالجهاز بس
+const DUEL_RX_REMOTE_MS = 10 * 60 * 1000;         // زر الإطفاء من الإدارة: نعيد نسأل بعد هالكثر
+const DUEL_RX_REMOTE_WAIT_MS = 8000;              // ...وما ننتظر جوابه أكثر من هذا
+const DUEL_RX_AD_PX = 90;                // شريط الإعلان تحت (لحد ٩٠ بالتابلت) — القائمة تبقى فوكه...
+const DUEL_RX_AD_GAP_PX = 16;            // ...بهالكثر على الأقل
 /* الاختبارات تقصّر المهل (window.__duelSearchMs مثلاً)؛ بالتطبيق ما تنحط
    أبداً فتبقى الافتراضية */
 function duelMsOf(key, def){
@@ -350,7 +376,15 @@ const duel = {
   searchNote: '',      // سطر صغير فوق البحث (مثلاً «اللاعب الثاني ما وصل»)
   randomBudget: null,  // الغرفة العشوائية قبل ما تبدي: {since, lost, wideAt} من البحث — إذا ما زبطت نكمل بنفس الوقت والمرحلة
   busyRandom: false,   // «العب ويّا لاعب عشوائي» دا يحمّل الأسئلة أو ينتظر الإعلان
-  homePick: null       // اختيارات شاشة البداية (القسم والعدد) — ترجع بعد العشوائي أو الكمبيوتر
+  homePick: null,      // اختيارات شاشة البداية (القسم والعدد) — ترجع بعد العشوائي أو الكمبيوتر
+  /* ---- ردود الفعل (شوف قسمها) — كلها بالذاكرة بس، ما ينحفظ منها شي ----
+     muted: مفتاح ← true (🔇 لحد ما أطلع من الغرفة — مو بـmembers، تلك تنمسح بكل نهاية).
+     العدّادات (perQ، perRound، lobby، end) مال اللي دزّيته؛ recv: مفتاح ← {at, n} مال
+     اللي وصلني؛ room: أوقات اللي وصل خلال آخر ١٠ ثواني؛ glow: مفتاح ← لوكت شكد يلمع
+     مربعه؛ shown: الفقاعات اللي طالعة. مؤقتاتها بـtimers مالتها (مو duel.timers —
+     تلك تنمسح بكل سؤال) */
+  rx: { muted: {}, sentAt: 0, perQ: 0, perRound: 0, lobby: 0, end: 0, recv: {}, room: [], pausedTill: 0,
+        glow: {}, shown: [], timers: [], open: false }
 };
 
 /* اللاعب يطلع للواتساب يدز الكود ويرجع: الموبايل ممكن وقّف الاتصال
@@ -391,7 +425,9 @@ function duelMyLook(){
    sh: بصمة رمزي السري (مو الرمز نفسه) — صاحب الغرفة يحطها بقائمة البداية.
    at: وقت دخولي حسب ساعتي — معلومة بس، ما نرتب بيها شي (أي جهاز يكتب اللي يريده) */
 function duelPresenceMeta(role){
-  const meta = { role, at: duel.trackAt, look: duelMyLook() };
+  /* look.rx = 1: هذا الجهاز يعرف ردود الفعل (شوف قسمها). داخل look مو مفتاح جديد —
+     النسخ القديمة (3.3–3.6) تشيله بـduelSafeLook مالتها فما يوصل لأي مكان */
+  const meta = { role, at: duel.trackAt, look: Object.assign(duelMyLook(), { rx: 1 }) };
   if(state.user) meta.acct = 1;
   if(duel.sh) meta.sh = duel.sh;
   /* إعلان بين اللعبات (شوف هناك): adw = هذا الجهاز يعرف هاي العلامات — صاحب
@@ -656,6 +692,7 @@ function duelScrollBack(){
 
 function openDuel(){
   duel.error = '';
+  duelRxRemoteCheck();       // زر إطفاء ردود الفعل (إذا آخر جواب أقدم من ١٠ دقايق)
   goto('duel-home');
   // البنك نحتاجه بس لصاحب الغرفة، بس ننزّله من هسه حتى يكون جاهز
   ensureCategoryDatabase().then(()=>{ if(state.screen === 'duel-home') render(); }).catch(()=>{});
@@ -1116,7 +1153,9 @@ function duelOthers(){
                ad: meta.ad === 1, adw: meta.adw === 1, endr: Number.isInteger(meta.endr) ? meta.endr : 0,
                sb: meta.sb === DUEL_BONUS,
                /* -1 = نسخة قديمة ما تصوّت (بلا rdy)، ٠ = بعده ما ضغط، غيرها = رقم الجولة اللي صوّت بيها */
-               rdy: Number.isInteger(meta.rdy) && meta.rdy >= 0 ? meta.rdy : -1 });
+               rdy: Number.isInteger(meta.rdy) && meta.rdy >= 0 ? meta.rdy : -1,
+               /* يعرف ردود الفعل؟ ١ بالضبط بس (duelSafeLook ما تبقيه — نقراه من وجوده) */
+               rx: !!(meta.look && typeof meta.look === 'object' && meta.look.rx === 1) });
   });
   return out;
 }
@@ -1127,6 +1166,7 @@ function duelDropChannel(){
     duel.channel = null;
     try{ ch.untrack(); }catch(e){}
     try{ sb.removeChannel(ch); }catch(e){}
+    duelRxPaint();           // ردود الفعل: بلا قناة الزر يختفي والقائمة تنسد
   }
 }
 
@@ -1182,6 +1222,8 @@ function leaveDuel(){
   duel.botP = 0;
   duel.busyRandom = false;
   duelRestoreHomePick();
+  /* ردود الفعل: القائمة والفقاعات والعدّادات والتسكيت إلها هاي الغرفة بس */
+  duelRxLeave();
   /* ما نرسم من هنا (ممكن انطلبت من داخل render) — بس نسد النوافذ */
   duelCloseEndModals();
 }
@@ -1232,6 +1274,9 @@ function duelCleanupIfLeft(){
 
 /* code: كود الـ٤ أرقام، أو 'r-' + رقم الغرفة العشوائية ('tajammo-duel-r-...') */
 function duelSubscribe(code, role){
+  /* ردود الفعل: حد الانتظار لكل دخلة للغرفة، وزر الإطفاء (إذا آخر جواب قديم) */
+  duel.rx.lobby = 0;
+  duelRxRemoteCheck();
   return new Promise((resolve, reject)=>{
     duel.myKey = role + '-' + duelRandomKey();
     const ch = sb.channel('tajammo-duel-' + code, {
@@ -1247,6 +1292,7 @@ function duelSubscribe(code, role){
     ch.on('broadcast', { event: 'full' },   m => duelOnFull(m.payload));
     ch.on('broadcast', { event: 'bye' },    m => duelOnBye(m.payload));
     ch.on('broadcast', { event: 'fr' },     m => duelOnFr(m.payload));
+    ch.on('broadcast', { event: 'rx' },     m => duelOnRx(m && m.payload));
     ch.on('presence',  { event: 'sync' },   () => duelOnPresence());
     let settled = false;
     ch.subscribe(async status=>{
@@ -1613,12 +1659,14 @@ function duelOnPresence(){
   if(duel.role === 'host') duelHostOnPresence(others);
   else duelGuestOnPresence(others);
   duelVotePresence();        // بالنهاية: عدّ «🔁 جولة ثانية» (وصاحب الغرفة يبدي إذا الكل صوّتوا)
+  duelRxPaint();             // زر «😀»: يطلع بس إذا أحد موجود نسخته تعرفه
 }
 
 /* اللعبة خلصت لهذا الجهاز (صاحب الغرفة طلع، أو بقى لحاله، أو انقطع النت) */
 function duelEndForMe(reason){
   if(duel.phase === 'idle' || duel.phase === 'left') return;
   duelClearTimers();
+  duelRxClose();
   if(duel.phase === 'end'){
     /* بطاقة النهاية تبقى، والسكور اللي ينتظر بعده صالح (الحفظ بدالة السيرفر،
        مو بالقناة) — فنافذة الدخول تبقى مفتوحة باللي كتبه. وما نرسم تحتها
@@ -1674,6 +1722,12 @@ function duelStartRound(){
 
 function duelBeginCountdown(){
   duelClearTimers();
+  /* ردود الفعل: جولة جديدة = حد الجولة من جديد (هنا بس — مو بالنهاية) */
+  duelRxClose();
+  duel.rx.perRound = 0;
+  duel.rx.perQ = 0;
+  duel.rx.recv = {};
+  duelRxRemoteCheck();       // زر الإطفاء: غرفة تعيد جولات ما تبقى على جواب قديم (مرة كل ١٠ دقايق)
   duelResetRoundEnd();       // حفظ السكور والصداقة مال الجولة اللي فاتت
   duelCloseEndModals();      // «سجّل حسابك» أو اسم الأصدقاء من الجولة اللي فاتت — اللعبة ما تبدي تحتهن
   /* صوت «🔁 جولة ثانية» إله الجولة اللي فاتت بس (وجودي يتحدّث بأول track) */
@@ -1753,6 +1807,9 @@ function duelOnQuestion(p){
 
 function duelShowQuestion(i){
   duelClearTimers();
+  duelRxClose();             // سؤال جديد: القائمة تنسد، وحد السؤال من جديد (يشمل كشفه)
+  duel.rx.perQ = 0;
+  duelRxQuiet();             // وفقاعات الباقين من قبل السؤال تنشال — محد يشتتك وانت تفكر
   duel.i = i;
   duel.phase = 'question';
   duel.myPick = null;
@@ -1857,6 +1914,7 @@ function duelOnReveal(p){
 
 function duelShowReveal(p){
   duelClearTimers();
+  duelRxClose();
   /* فاتنا السؤال (انقطعنا لحظة): نروح للسؤال المكشوف، واختيارنا القديم مال سؤال ثاني */
   if(p.i !== duel.i){
     duel.i = p.i;
@@ -1910,6 +1968,8 @@ function duelOnEnd(p){
 
 function duelShowEnd(){
   duelClearTimers();
+  duelRxClose();
+  duel.rx.end = 0;           // حد شاشة النتيجة (perRound ما ينصفّر هنا)
   duel.phase = 'end';
   duel.endAt = Date.now();
   duel.endSentAt = {};
@@ -2198,6 +2258,7 @@ function duelBlockedByMe(slot){
 function duelMarkBlocked(slot){
   const p = duel.players.find(x => x.slot === slot);
   if(p) delete duel.names[p.key];
+  if(p) duelRxMute(p.key, true);   // وردود فعله ما تطلعلي بعد (لحد ما أطلع من الغرفة)
   duelPatchMember(slot, { status: 'unavailable', req: null, name: null, blockedByMe: true });
   if(typeof friendsInvalidate === 'function') friendsInvalidate();
 }
@@ -2229,6 +2290,12 @@ async function duelFetchMembers(gid){
     });
     duel.members = fresh;
     duelSetNames(fresh);
+    /* اللي السيرفر يكول «إنت حاظره» ينسكّت لباقي الغرفة */
+    Object.keys(fresh).forEach(s=>{
+      if(fresh[s].blockedByMe !== true) return;
+      const bp = duel.players.find(x => x.slot === parseInt(s, 10));
+      if(bp) duelRxMute(bp.key, true);
+    });
     duelRenderEnd();
   } else if(code === 'NOT_IN_GAME' || code === 'SIGNIN_REQUIRED'){
     return;                                        // ما نعيد — ما راح يتغير
@@ -3067,11 +3134,586 @@ function renderDuelSearch(){
   return wrap;
 }
 
+/* ============================ ردود الفعل ============================
+ *
+ * زر «😀» يفتح قائمة صغيرة: ٦ إيموجي و٣ جمل كتبها فريقنا (DUEL_RX فوق). ضغطة وحدة
+ * = ندز للغرفة **رقمها بس** (حدث rx: {round, from, r})، فتطلع فقاعة فوك مربعي عند
+ * الكل ٢٫٥ ثانية وتختفي. ماكو كتابة أبداً، وما تنحفظ بأي مكان، وبلا صوت.
+ * - ماكو نص يمشي بالشبكة: المستلم يطلّع النص من قائمته هو (textContent)، ورقم ما
+ *   يعرفه أو أي شي غريب = يتجاهله. فحتى تطبيق معدّل ما يكدر يطلّع كلمة عند أحد.
+ * - النسخ القديمة (3.3–3.6) ما رابطة rx، فما يوصلها شي ولا يخرب عندها شي. وجودي يعلن
+ *   look.rx = 1، والزر يطلع بس إذا لاعب ثاني موجود يعلنه (وإلا ما ندز شي).
+ *   DUEL_PROTO_VER ما يتغير (البحث العشوائي ما ينقسم بين 3.6 و3.7).
+ * - قبل ما أجاوب: الزر باهت ومقفول، وردود الباقين تنرمى (مو تنتظر) — حتى محد يلمّحلي
+ *   الجواب، وضغطة غلط ما تضيّع نقاط السرعة.
+ * - الحدود: بالمرسل (الزر يعدّ ٣-٢-١) وبالمستلم (الحد الحقيقي — المرسل ممكن معدّل)،
+ *   وحد للغرفة كلها: from ممكن ينزوّر باسم لاعب ثاني ويتجاوز 🔇، بس يوكف بهذا.
+ * - «🔇 سكّت» لكل لاعب لحد ما أطلع من الغرفة («🚫 احظر» يسكّته هم)، ومفتاح «ردود
+ *   الفعل» بالجهاز، وزر إطفاء للكل من لوحة الإدارة (tajammo_app_gate_get ← rx).
+ * - ماكو: ضد الكمبيوتر، «لكينالك لاعب!» (العشوائي قبل ما يبدي)، «طلع/انقطع»، ووقت الإعلان.
+ * - صفحة الفريق تشوف وتسكّت بس، ما تدز: staff.js يبدّل duelRxCanSend.
+ * - الفقاعات برّا #app (render يمسح #app): أثناء اللعب بطبقة تمشي ويّا الصفحة فوك مربع
+ *   صاحبها بالشريط (ما تغطي الخيارات أبداً)، وبالانتظار والنتيجة بسطر ثابت تحت الشريط
+ *   العلوي. وتاخذ الضغطة: ضغطة عليها تخفيها بس — «رجوع» والشعار يطلّعون من الغرفة.
+ * التصميم كامل والأسباب: docs/reactions-design/design.md
+ */
+
+/* صفحة الفريق تبدّلها بـ() => false (staff/staff.js) — لازم تبقى function مو const،
+   وكل طرق الإرسال تمر منها (duelRxBlocked) */
+function duelRxCanSend(){ return true; }
+
+/* ---- زر الإطفاء من لوحة الإدارة ----
+   tajammo_app_gate_get يرجّع rx: false = مطفّية للكل. ماكو الحقل (سيرفر قبل
+   rx-switch.sql) أو أي شي غير false = شغّالة. بالتطبيق appGateCheck (main.js) يقراه
+   ويّا فحص التحديث؛ الويب وصفحة الفريق (بلا main.js) نسأل من هنا لمن تنفتح المبارزة
+   أو ندخل غرفة، إذا آخر جواب أقدم من ١٠ دقايق. فشل (نت، مهلة، رد غريب) = نبقى على آخر
+   جواب (بالبداية شغّالة) ونعيد نسأل بالمرة الجاية */
+const duelRxRemote = { on: true, at: 0, busy: false, failAt: 0 };
+const DUEL_RX_REMOTE_RETRY_MS = 60000;   // بعد فشل: نعيد نسأل بعد دقيقة، مو بكل فتحة
+function duelRxSetRemote(v){
+  duelRxRemote.at = Date.now();
+  const on = v !== false;
+  if(on === duelRxRemote.on) return;
+  duelRxRemote.on = on;
+  if(!on) duelRxStop();
+  duelRxPaint();
+  if(state.screen === 'duel-end') duelRenderEnd();   // أزرار «🔇 سكّت» جنب اللاعبين
+}
+function duelRxRemoteCheck(){
+  if(duelRxRemote.busy) return;
+  if(duelRxRemote.at && Date.now() - duelRxRemote.at < DUEL_RX_REMOTE_MS) return;
+  if(duelRxRemote.failAt && Date.now() - duelRxRemote.failAt < DUEL_RX_REMOTE_RETRY_MS) return;
+  if(typeof sb === 'undefined' || !sb || typeof sb.rpc !== 'function') return;
+  duelRxRemote.busy = true;
+  let timer = null;
+  const late = new Promise(r => { timer = setTimeout(()=> r(null), DUEL_RX_REMOTE_WAIT_MS); });
+  Promise.race([Promise.resolve().then(()=> sb.rpc('tajammo_app_gate_get')), late]).then(res=>{
+    if(res && !res.error && res.data && typeof res.data === 'object' && !Array.isArray(res.data)){ duelRxRemote.failAt = 0; duelRxSetRemote(res.data.rx); }
+    else duelRxRemote.failAt = Date.now();
+  }).catch(()=>{ duelRxRemote.failAt = Date.now(); }).then(()=>{ clearTimeout(timer); duelRxRemote.busy = false; });
+}
+
+/* ---- مفتاح «ردود الفعل» بالجهاز (يبدي شغّال) ---- */
+let duelRxOffMem = false;     // التخزين مقفول (متصفح خاص): نتذكره لحد ما تنسد الصفحة
+function duelRxLocalOff(){
+  try{ return localStorage.getItem(DUEL_RX_OFF_KEY) === '1'; }catch(e){ return duelRxOffMem; }
+}
+function duelRxSetLocalOff(off){
+  duelRxOffMem = !!off;
+  try{ if(off) localStorage.setItem(DUEL_RX_OFF_KEY, '1'); else localStorage.removeItem(DUEL_RX_OFF_KEY); }catch(e){}
+  if(off) duelRxClearBubbles();       // اللي طالع هسه يختفي هم
+}
+function duelRxOn(){ return duelRxRemote.on && !duelRxLocalOff(); }
+
+/* ---- وين ---- */
+/* 'lane' = الانتظار بغرفة الكود والنتيجة (سطر ثابت فوك)، 'layer' = العد والسؤال والكشف
+   (فوك المربعات)، '' = ماكو: الكمبيوتر، «لكينالك لاعب!»، طلع/انقطع، أو مو منّا */
+function duelRxMode(){
+  /* endReason: الغرفة خلصت عندي (صاحبها راح، انقطع الاتصال نهائياً...) — ماكو ردود فعل بعد */
+  if(duel.bot || !duel.channel || !duel.role || duel.endReason) return '';
+  if(!duelPlayer(duel.myKey) || duel.gone[duel.myKey]) return '';
+  if(duel.phase === 'waiting')
+    return (state.screen === 'duel-wait' && !duel.random && (duel.role === 'host' || duel.accepted)) ? 'lane' : '';
+  if(duel.phase === 'end') return state.screen === 'duel-end' ? 'lane' : '';
+  if(duel.phase === 'countdown' || duel.phase === 'question' || duel.phase === 'reveal')
+    return state.screen === 'duel-play' ? 'layer' : '';
+  return '';
+}
+
+/* لاعبين بالغرفة موجودين هسه ونسختهم تعرف ردود الفعل (غيري) */
+function duelRxPeers(){
+  return duelOthers().filter(o => o.rx && duelPlayer(o.key) && !duel.gone[o.key]);
+}
+/* لاعبين موجودين نسختهم قديمة — سطر «لاعب ٤ نسخته قديمة...» بالقائمة */
+function duelRxOldPlayers(){
+  return duelOthers().filter(o => !o.rx).map(o => duelPlayer(o.key))
+    .filter(p => p && !duel.gone[p.key] && !duelIsBot(p)).sort((a, b) => a.slot - b.slot);
+}
+
+/* ---- الإرسال ---- */
+/* ساعة الجهاز ممكن ترجع لورا (تصليح وقت): وقت محفوظ «بالمستقبل» نعتبره خلص، مو قفل لساعات */
+function duelRxCoolLeft(){
+  const since = Date.now() - duel.rx.sentAt;
+  return since < 0 ? 0 : Math.max(0, DUEL_RX_GAP_MS - since);
+}
+
+/* وصلت حد العدّاد اللي يحسب هسه؟ ترجع الجملة اللي تطلع بالقائمة، أو '' */
+function duelRxCap(){
+  const x = duel.rx;
+  if(duel.phase === 'waiting') return x.lobby >= DUEL_RX_LOBBY ? 'وصلت حد الانتظار (' + duelNum(DUEL_RX_LOBBY) + ')' : '';
+  if(duel.phase === 'end') return x.end >= DUEL_RX_END ? 'وصلت حد شاشة النتيجة (' + duelNum(DUEL_RX_END) + ')' : '';
+  if(x.perRound >= DUEL_RX_PER_ROUND) return 'وصلت حد هاي الجولة (' + duelNum(DUEL_RX_PER_ROUND) + ')';
+  if((duel.phase === 'question' || duel.phase === 'reveal') && x.perQ >= DUEL_RX_PER_Q)
+    return 'دزّيت ' + duelNum(DUEL_RX_PER_Q) + ' بهذا السؤال — بالسؤال الجاي تكدر';
+  return '';
+}
+
+/* ليش ما نكدر ندز هسه؟ '' = نكدر. كل طرق الإرسال تمر من هنا */
+function duelRxBlocked(){
+  if(!duelRxCanSend()) return 'صفحة الفريق ما تدز ردود فعل';
+  if(!duelRxRemote.on) return 'ردود الفعل موقفة هسه';
+  if(duelRxLocalOff()) return 'ردود الفعل مطفّية بهذا الموبايل — تكدر تشغّلها من تحت';
+  if(!duelRxMode()) return 'ماكو ردود فعل بهاي الشاشة';
+  if(duel.inAd || duel.againWait) return 'لحظة، بعد الإعلان';
+  if(duel.phase === 'question' && duel.myPick === null) return 'جاوب أول';
+  if(!duel.channel || duel.channel.state !== 'joined') return 'ماكو اتصال هسه — لحظة وجرّب';
+  if(!duelRxPeers().length) return 'ماكو أحد ثاني بالغرفة نسخته تشوف ردود الفعل';
+  if(duelRxCoolLeft() > 0) return 'لحظة...';
+  return duelRxCap();
+}
+
+function duelRxSend(r){
+  if(!duelRxValid(r)) return false;
+  if(duelRxBlocked()){ duelRxPaint(); return false; }
+  const x = duel.rx;
+  x.sentAt = Date.now();
+  if(duel.phase === 'waiting') x.lobby++;
+  else if(duel.phase === 'end') x.end++;
+  else { x.perRound++; if(duel.phase !== 'countdown') x.perQ++; }
+  duelSend('rx', { from: duel.myKey, r });        // = {round, from, r} — رقم بس
+  duelRxClose();
+  duelRxShow(duel.myKey, r, true);                 // ردّي يطلعلي هم (بحد ذهبي) — حتى أعرف إنه انرسل
+  duelRxPaint();
+  /* عدّ الزر (٣-٢-١) */
+  for(let s = 1; s <= Math.ceil(DUEL_RX_GAP_MS / 1000); s++) duelRxLater(Math.min(s * 1000, DUEL_RX_GAP_MS) + 20, duelRxPaint);
+  return true;
+}
+
+/* ---- الاستلام ---- */
+/* الحد الحقيقي هنا: أي شي ما يمر من كل الشروط ينرمى بسكوت (ولا نرسم شي من الرسالة
+   غير DUEL_RX[r] من قائمتنا) */
+function duelOnRx(p){
+  if(!duelRxOn()) return;
+  if(Date.now() < duel.rx.pausedTill){
+    if(duel.rx.pausedTill - Date.now() <= DUEL_RX_ROOM_PAUSE_MS) return;
+    duel.rx.pausedTill = 0;                                      // الساعة رجعت لورا
+  }
+  if(!p || typeof p !== 'object' || p.round !== duel.round) return;
+  const r = p.r;
+  if(!duelRxValid(r)) return;
+  const from = p.from;
+  if(typeof from !== 'string' || !DUEL_KEY_RE.test(from) || from === duel.myKey) return;
+  const pl = duelPlayer(from);
+  if(!pl || duel.gone[from] || duel.rx.muted[from] || duelIsBot(pl)) return;
+  if(duel.bot || duel.inAd || duel.endReason) return;
+  if(['waiting', 'countdown', 'question', 'reveal', 'end'].indexOf(duel.phase) === -1) return;
+  if(duel.phase === 'waiting' && duel.random) return;           // «لكينالك لاعب!»
+  if(duel.phase === 'question' && duel.myPick === null) return; // بعدني أفكر: تنرمى، مو تنتظر
+  /* من نفس اللاعب: وحدة كل ثانيتين و٢٠ بالجولة */
+  const now = Date.now();
+  const rec = duel.rx.recv[from] || (duel.rx.recv[from] = { at: 0, n: 0 });
+  const since = now - rec.at;                                    // سالب = الساعة رجعت لورا
+  if((since >= 0 && since < DUEL_RX_RECV_GAP_MS) || rec.n >= DUEL_RX_RECV_PER_ROUND) return;
+  rec.at = now;
+  rec.n++;
+  /* الغرفة كلها: أكثر من max(٦، ٢ × الباقين) خلال ١٠ ثواني = نوقف ٣٠ ثانية ونشيل اللي طالع.
+     «الباقين» من قائمة اللاعبين (بحدها)، مو من الوجود: اللي يعرف الكود يكدر يفتح اتصالات
+     زايدة بالقناة ويكبّر العدد، فيرفع الحد ويدز باسم الباقين بلا ما يوكف */
+  duel.rx.room = duel.rx.room.filter(t => t <= now && now - t < DUEL_RX_ROOM_WIN_MS);
+  duel.rx.room.push(now);
+  const others = duel.players.filter(o => o.key !== duel.myKey && !duel.gone[o.key]).length;
+  if(duel.rx.room.length > Math.max(6, 2 * others)){
+    duel.rx.pausedTill = now + DUEL_RX_ROOM_PAUSE_MS;
+    duel.rx.room = [];
+    duelRxClearBubbles();
+    return;
+  }
+  if(duelOverlayOpen()) return;                                 // نافذة فاتحها — ما نطلّع شي فوكها
+  duelRxShow(from, r, false);
+}
+
+/* ---- 🔇 سكّت ---- */
+function duelRxMute(key, on){
+  if(typeof key !== 'string' || !key) return;
+  if(on === false){ delete duel.rx.muted[key]; return; }
+  duel.rx.muted[key] = true;
+  duel.rx.shown.filter(b => b.key === key).forEach(duelRxDropItem);
+  delete duel.rx.glow[key];
+  duelRxGlowPaint();
+}
+function duelRxToggleMute(key){
+  if(!duelPlayer(key) || key === duel.myKey) return;
+  duelRxMute(key, !duel.rx.muted[key]);
+  if(duel.rx.open) duelRxDrawSheet();
+  if(state.screen === 'duel-end') duelRenderEnd();
+}
+
+/* ---- المؤقتات (منفصلة عن duel.timers) ---- */
+function duelRxLater(ms, fn){
+  const t = setTimeout(()=>{ duel.rx.timers = duel.rx.timers.filter(x => x !== t); fn(); }, ms);
+  duel.rx.timers.push(t);
+}
+
+/* القائمة تنسد والفقاعات والتوهج تختفي (زر الإطفاء، المفتاح، طلعة) */
+function duelRxStop(){
+  duelRxClose();
+  duelRxClearBubbles();
+}
+/* طلعنا من الغرفة: كل شي يبدي من جديد بالغرفة الجاية */
+function duelRxLeave(){
+  duelRxStop();
+  duel.rx.timers.forEach(t => clearTimeout(t));
+  Object.assign(duel.rx, { muted: {}, sentAt: 0, perQ: 0, perRound: 0, lobby: 0, end: 0, recv: {}, room: [],
+                           pausedTill: 0, glow: {}, shown: [], timers: [], open: false });
+  const live = document.getElementById('duel-rx-live');
+  if(live) live.textContent = '';
+}
+
+/* ---- الفقاعات ---- */
+function duelRxBox(id, cls){
+  let n = document.getElementById(id);
+  if(!n){
+    n = document.createElement('div');
+    n.id = id;
+    n.className = cls;
+    n.setAttribute('aria-hidden', 'true');   // قارئ الشاشة يسمع من duel-rx-live (بهدوء، وبس برّا السؤال)
+    document.body.appendChild(n);
+  }
+  return n;
+}
+
+function duelRxShow(key, r, mine){
+  const p = duelPlayer(key);
+  const mode = duelRxMode();
+  if(!p || !mode) return;
+  /* نفس اللاعب يبدّل فقاعته، وبالأكثر ٣ سوا (الأقدم تروح) */
+  duel.rx.shown.filter(b => b.key === key).forEach(duelRxDropItem);
+  while(duel.rx.shown.length >= DUEL_RX_MAX_ON_SCREEN) duelRxDropItem(duel.rx.shown[0]);
+  const b = document.createElement('div');
+  b.className = 'rx-bub' + (mine ? ' mine' : '') + (mode === 'lane' ? ' in-lane' : '');
+  const face = document.createElement('span');
+  face.className = 'rx-face';
+  face.innerHTML = duelPFace(p, 24);                // الوجه من أرقام الأشكال اللي نعرفها بس (مثل الشريط)
+  const who = document.createElement('span');
+  who.className = 'who';
+  who.textContent = duelLabelText(p);               // «لاعب ٢» / «أنت» — رقم بس، ماكو اسم
+  const what = document.createElement('span');
+  what.className = 'what' + (DUEL_RX_EMOJIS.indexOf(r) !== -1 ? ' emo' : '');
+  what.textContent = DUEL_RX[r];                    // من قائمتنا بس
+  const life = document.createElement('span');
+  life.className = 'life';
+  life.appendChild(document.createElement('i'));
+  b.append(face, who, what, life);
+  if(mode === 'layer'){
+    const tail = document.createElement('span');
+    tail.className = 'tail';
+    b.appendChild(tail);
+  }
+  /* تاخذ الضغطة وتختفي بس — ما توصل للي تحتها */
+  const item = { key, el: b, mode, timer: 0, mine: !!mine };
+  const hide = e => { e.preventDefault(); e.stopPropagation(); duelRxDropItem(item); };
+  b.addEventListener('click', hide);
+  b.addEventListener('pointerdown', e => e.stopPropagation());
+  (mode === 'lane' ? duelRxBox('duel-rx-lane', 'rx-lane') : duelRxBox('duel-rx-layer', 'rx-layer')).appendChild(b);
+  item.timer = setTimeout(()=> duelRxDropItem(item), DUEL_RX_SHOW_MS);
+  duel.rx.shown.push(item);
+  if(mode === 'lane') duelRxPlaceLane(); else duelRxPlace(item);
+  /* مربع اللي دزها يلمع وياها */
+  if(!mine){
+    duel.rx.glow[key] = Date.now() + DUEL_RX_SHOW_MS;
+    duelRxGlowPaint();
+    duelRxLater(DUEL_RX_SHOW_MS + 30, ()=> duelRxGlowPaint());
+  }
+  /* قارئ الشاشة: بهدوء، وأبداً وقت السؤال */
+  if(duel.phase !== 'question'){
+    const live = document.getElementById('duel-rx-live') || (()=>{
+      const n = document.createElement('div');
+      n.id = 'duel-rx-live';
+      n.className = 'rx-live';
+      n.setAttribute('aria-live', 'polite');
+      document.body.appendChild(n);
+      return n;
+    })();
+    live.textContent = duelLabelText(p) + ': ' + DUEL_RX[r];
+  }
+}
+
+function duelRxDropItem(item){
+  if(!item) return;
+  clearTimeout(item.timer);
+  if(item.el && item.el.parentNode) item.el.remove();
+  duel.rx.shown = duel.rx.shown.filter(b => b !== item);
+}
+/* فقاعات الباقين والتوهج بس (فقاعتي تبقى لحد ما تخلص) */
+function duelRxQuiet(){
+  duel.rx.shown.filter(b => !b.mine).forEach(duelRxDropItem);
+  duel.rx.glow = {};
+  duelRxGlowPaint();
+}
+function duelRxClearBubbles(){
+  duel.rx.shown.slice().forEach(duelRxDropItem);
+  duel.rx.shown = [];
+  duel.rx.glow = {};
+  duelRxGlowPaint();
+}
+
+/* التوهج: حلقة فاتحة تنبض داخل المربع. ينرسم من الحالة (وكت ما يخلص) بتأخير سالب،
+   فيكمل من نفس النقطة حتى لو الشاشة انرسمت من جديد */
+function duelRxGlowPaint(root){
+  const now = Date.now();
+  (root || document).querySelectorAll('[data-pk]').forEach(n=>{
+    const until = duel.rx.glow[n.getAttribute('data-pk')] || 0;
+    if(until > now){
+      n.style.setProperty('--rx-d', -(DUEL_RX_SHOW_MS - (until - now)) + 'ms');
+      n.classList.add('rx-glow');
+    } else if(n.classList.contains('rx-glow')){
+      n.classList.remove('rx-glow');
+      n.style.removeProperty('--rx-d');
+    }
+  });
+}
+
+/* أثناء اللعب: الفقاعة فوك مربع صاحبها (إحداثيات الصفحة — تمشي وياها). مربعه مخفي (الشريط
+   يتمرر، أو تحت مربعي الثابت) = فوك طرف الشريط من جهته. وما تطلع فوك الشريط العلوي */
+function duelRxPlace(item){
+  if(!item || item.mode !== 'layer' || !item.el.isConnected) return;
+  const strip = document.querySelector('#app .duel-rank');
+  if(!strip){ item.el.style.visibility = 'hidden'; return; }
+  item.el.style.visibility = '';
+  const sr = strip.getBoundingClientRect();
+  let chip = null;
+  strip.querySelectorAll('.duel-chip[data-pk]').forEach(c => { if(c.getAttribute('data-pk') === item.key) chip = c; });
+  let ax = sr.left + sr.width / 2, ay = sr.top;
+  if(chip){
+    const cr = chip.getBoundingClientRect();
+    const cx = cr.left + cr.width / 2;
+    const meChip = strip.querySelector('.duel-chip.me');
+    const mr = (meChip && meChip !== chip) ? meChip.getBoundingClientRect() : null;
+    const hidden = cx < sr.left || cx > sr.right || (mr && cx >= mr.left && cx <= mr.right);
+    if(!hidden){ ax = cx; ay = cr.top; }
+    else ax = cx < sr.left + sr.width / 2 ? sr.left + 22 : sr.right - 22;
+  }
+  const w = item.el.offsetWidth, h = item.el.offsetHeight;
+  const vw = document.documentElement.clientWidth || window.innerWidth;
+  const left = Math.max(6, Math.min(vw - w - 6, ax - w / 2));
+  const tb = document.querySelector('#app .topbar');
+  const floor = (tb && tb.getClientRects().length) ? tb.getBoundingClientRect().bottom + window.scrollY + 4 : 4;
+  item.el.style.left = Math.round(left + window.scrollX) + 'px';
+  item.el.style.top = Math.round(Math.max(floor, ay + window.scrollY - h - 6)) + 'px';
+  const tail = item.el.querySelector('.tail');
+  if(tail) tail.style.left = Math.round(Math.max(16, Math.min(w - 16, ax - left))) + 'px';
+}
+
+/* الانتظار والنتيجة: سطر ثابت بالنص، تحت الشريط العلوي (ويبقى ظاهر حتى لو نزل) */
+function duelRxPlaceLane(){
+  const lane = document.getElementById('duel-rx-lane');
+  if(!lane) return;
+  const tb = document.querySelector('#app .topbar');
+  const b = (tb && tb.getClientRects().length) ? tb.getBoundingClientRect().bottom : 0;
+  lane.style.top = 'max(calc(env(safe-area-inset-top) + 8px), ' + Math.round(b + 6) + 'px)';
+}
+
+/* بعد كل رسمة للمبارزة (المربعات تترتّب بالكشف)، وتمرير الشريط، وتغيير حجم الشاشة */
+let duelRxRaf = 0;
+function duelRxAfterRender(){
+  if(duelRxRaf) return;
+  const go = ()=>{ duelRxRaf = 0; duelRxReanchor(); };
+  duelRxRaf = typeof requestAnimationFrame === 'function' ? requestAnimationFrame(go) : setTimeout(go, 16);
+}
+function duelRxReanchor(){
+  const mode = duelRxMode();
+  /* الشاشة تبدّلت (اللعب ← النتيجة، طلع...): اللي طالع من الشاشة القديمة يروح */
+  duel.rx.shown.slice().forEach(b => { if(b.mode !== mode) duelRxDropItem(b); });
+  if(duel.rx.open){
+    const st = duelRxBtnState();
+    /* نافذة انفتحت (دخول، بلاغ، اسم) أو إعلان أو الزر راح = تنسد */
+    if(!st.show || st.locked || duelOverlayOpen() || !document.querySelector('#app .duel-rx-btn:not([hidden])')) duelRxClose();
+    else duelRxDrawSheet();
+  }
+  duel.rx.shown.forEach(duelRxPlace);
+  if(mode === 'lane') duelRxPlaceLane();
+  const strip = document.querySelector('#app .duel-rank');
+  if(strip && !strip.__rxScroll){
+    strip.__rxScroll = true;
+    strip.addEventListener('scroll', duelRxAfterRender, { passive: true });
+  }
+}
+window.addEventListener('resize', ()=>{ if(duel.rx.shown.length || duel.rx.open) duelRxAfterRender(); });
+window.addEventListener('scroll', ()=>{ if(duel.rx.open) duelRxPlaceSheet(); }, { passive: true });
+document.addEventListener('keydown', e => { if(e.key === 'Escape' && duel.rx.open) duelRxClose(); });
+
+/* ---- الزر ---- */
+/* يطلع بس بالشاشات اللي بيها ردود فعل؛ مخفي (hidden) لحد ما أحد موجود نسخته تعرفه —
+   duelRxPaint تبدّله بلا ما نرسم الشاشة. corner: بزاوية اللوحة (الانتظار والنتيجة) */
+function duelRxBtnHtml(corner){
+  if(!duelRxMode()) return '';
+  return `<button type="button" class="duel-rx-btn${corner ? ' rx-corner' : ''}" aria-label="ردّ فعل" aria-haspopup="dialog" aria-expanded="false" hidden><span>😀</span></button>`;
+}
+/* اللوحة اللي بزاويتها الزر: مكان إله (العنوان ما يندس تحته) — بس إذا الزر ينرسم */
+function duelRxHostCls(){ return duelRxMode() ? ' duel-rx-host' : ''; }
+function duelRxBtnState(){
+  const show = duelRxRemote.on && !!duelRxMode() && duelRxPeers().length > 0;
+  /* againWait: صاحب الغرفة ضغط «جولة ثانية» وينتظر إعلان لاعب ثاني — كلشي مقفول إلا «طلعة» */
+  const locked = (duel.phase === 'question' && duel.myPick === null) || !!duel.inAd || !!duel.againWait;
+  const cool = duelRxCanSend() ? duelRxCoolLeft() : 0;
+  /* يشعل ذهبي بعد ما أجاوب (وكت يصير يشتغل) */
+  const on = !locked && !cool && duel.phase === 'question' && duelRxCanSend() && duelRxOn();
+  return { show, locked, cool, on };
+}
+function duelRxPaint(root){
+  const st = duelRxBtnState();
+  (root || document.getElementById('app') || document).querySelectorAll('.duel-rx-btn').forEach(b=>{
+    const cool = !st.locked && st.cool > 0;
+    b.hidden = !st.show;
+    b.disabled = !st.show || st.locked || cool;     // المخفي مقفول هم (ما ينضغط بأي طريق)
+    b.classList.toggle('locked', st.locked);
+    b.classList.toggle('on', st.on);
+    b.classList.toggle('cool', cool);
+    if(cool) b.style.setProperty('--rx-c', -(DUEL_RX_GAP_MS - st.cool) + 'ms');
+    const span = b.querySelector('span');
+    if(span) span.textContent = cool ? duelNum(Math.ceil(st.cool / 1000)) : '😀';
+    b.setAttribute('aria-label', st.locked ? (duel.inAd || duel.againWait ? 'ردّ فعل — بعد الإعلان' : 'ردّ فعل — بعد ما تجاوب')
+      : cool ? 'ردّ فعل — انتظر' : 'ردّ فعل');
+    b.setAttribute('aria-expanded', duel.rx.open ? 'true' : 'false');
+  });
+  /* القائمة تنسد بأي رسم (حتى لو الشاشة انرسمت من جديد)، وترتسم من جديد بالتلوين العام بس */
+  if(duel.rx.open){
+    if(!st.show || st.locked) duelRxClose();
+    else if(!root) duelRxDrawSheet();
+  }
+}
+/* الشاشة انرسمت: نربط الزر ونلوّنه، والتوهج، وبعد ما تنحط بالصفحة نرتّب الفقاعات */
+function duelRxDecorate(root){
+  if(!root) return root;
+  root.querySelectorAll('.duel-rx-btn').forEach(b => b.addEventListener('click', e=>{
+    e.preventDefault(); e.stopPropagation();
+    if(duel.rx.open) duelRxClose(); else duelRxOpen();
+  }));
+  root.querySelectorAll('[data-rx-mute]').forEach(b => b.addEventListener('click', ()=> duelRxToggleMute(b.getAttribute('data-rx-mute'))));
+  duelRxPaint(root);
+  duelRxGlowPaint(root);
+  duelRxAfterRender();
+  return root;
+}
+
+/* ---- القائمة ---- */
+function duelRxOpen(){
+  const st = duelRxBtnState();
+  if(!st.show || st.locked || (duelRxCanSend() && st.cool > 0) || duelOverlayOpen()) return;
+  duel.rx.open = true;
+  duelRxDrawSheet();
+  duelRxPaint();
+}
+function duelRxClose(){
+  duel.rx.open = false;
+  ['duel-rx-sheet', 'duel-rx-scrim'].forEach(id=>{ const n = document.getElementById(id); if(n) n.remove(); });
+  document.querySelectorAll('.duel-rx-btn').forEach(b => b.setAttribute('aria-expanded', 'false'));
+}
+function duelRxIsOpen(){ return !!duel.rx.open; }
+
+/* «ما اخليك تفوز 😏» ← النص والإيموجي بالآخر (للقائمة بس) */
+function duelRxSplit(t){
+  const m = /^(.*\S)\s+(\S+)$/u.exec(t);
+  return m ? [m[1], m[2]] : [t, ''];
+}
+
+function duelRxDrawSheet(){
+  if(!duel.rx.open) return;
+  if(!document.getElementById('duel-rx-scrim')){
+    const scrim = document.createElement('div');
+    scrim.id = 'duel-rx-scrim';
+    scrim.className = 'rx-scrim';
+    /* ضغطة برّا القائمة تسدها بس — ما توصل لـ«رجوع» أو الشعار */
+    scrim.addEventListener('click', e=>{ e.preventDefault(); e.stopPropagation(); duelRxClose(); });
+    document.body.appendChild(scrim);
+  }
+  const block = duelRxBlocked();
+  const dis = block ? ' disabled' : '';
+  const off = duelRxLocalOff();
+  const emo = DUEL_RX_EMOJIS.filter(duelRxValid).map(i =>
+    `<button type="button" class="rx-e" data-rx="${i}" aria-label="${escapeAttr(DUEL_RX[i])}"${dis}>${escapeHtml(DUEL_RX[i])}</button>`).join('');
+  const phr = DUEL_RX_PHRASES.filter(duelRxValid).map(i=>{
+    const [t, e] = duelRxSplit(DUEL_RX[i]);
+    return `<button type="button" class="rx-p" data-rx="${i}"${dis}><span>${escapeHtml(t)}</span>${e ? `<span class="e">${escapeHtml(e)}</span>` : ''}</button>`;
+  }).join('');
+  /* note: ليش مقفولة (الحد، الاتصال...) — «لحظة» ما نكتبها (الزر يعدّ) */
+  const note = block && block !== 'لحظة...' ? `<div class="rx-note">${escapeHtml(block)}</div>` : '';
+  const mates = duel.players.filter(p => p.key !== duel.myKey && !duelIsBot(p) && !duel.gone[p.key]).sort((a, b) => a.slot - b.slot);
+  const mute = mates.length ? `<div class="rx-mute"><span>🔇 سكّت:</span>${mates.map(p=>{
+    const m = !!duel.rx.muted[p.key];
+    return `<button type="button" class="rx-mchip${m ? ' on' : ''}" data-rx-mute="${escapeAttr(p.key)}" aria-pressed="${m}">${m ? '🔇 ' : ''}${escapeHtml(duelLabelText(p))}</button>`;
+  }).join('')}</div>` : '';
+  const olds = duelRxOldPlayers();
+  const oldLine = olds.length ? `<div class="rx-old">${escapeHtml(olds.map(duelLabelText).join(' و'))} ${olds.length === 1
+    ? 'نسخته قديمة، ما يشوف' : 'نسختهم قديمة، ما يشوفون'} ردود الفعل</div>` : '';
+  const inner = `<span class="arrow" aria-hidden="true"></span>
+    <div class="rx-body">
+    <div class="rx-head"><b>ردّ فعل</b><span class="rx-hint">يطلع لكل اللي بالغرفة</span><button type="button" class="rx-x" id="duel-rx-x" aria-label="سد">✕</button></div>
+    <div class="rx-emojis">${emo}</div>
+    <div class="rx-phrases">${phr}</div>
+    ${note}
+    <div class="rx-sep"></div>
+    ${mute}
+    <div class="rx-off"><span>${off ? '🔕' : '🔔'} ردود الفعل <small>(${off ? 'مطفّية بهذا الموبايل' : 'شغّالة، وتنحفظ بهذا الموبايل'})</small></span>
+      <button type="button" class="switch${off ? '' : ' on'}" id="duel-rx-switch" role="switch" aria-checked="${!off}" aria-label="ردود الفعل"><span class="knob"></span></button></div>
+    ${oldLine}
+    </div>`;
+  /* نفس المحتوى (الوجود يتحدّث هواية، خصوصاً بالنتيجة) = نرتّب المكان بس — لو نبدّلها
+     الضغطة اللي بلّشت على القديمة تضيع، والتركيز (الكيبورد/قارئ الشاشة) يطير */
+  const old = document.getElementById('duel-rx-sheet');
+  if(old && old.__rxSig === inner){ duelRxPlaceSheet(); return; }
+  const oldBody = old && old.querySelector('.rx-body');
+  const scrollTop = oldBody ? oldBody.scrollTop : 0;
+  if(old) old.remove();
+  const sheet = el(`<div class="rx-sheet" id="duel-rx-sheet" role="dialog" aria-label="ردّ فعل">${inner}</div>`);
+  sheet.__rxSig = inner;
+  sheet.addEventListener('click', e => e.stopPropagation());
+  sheet.querySelector('#duel-rx-x').addEventListener('click', duelRxClose);
+  sheet.querySelectorAll('[data-rx]').forEach(b => b.addEventListener('click', ()=> duelRxSend(parseInt(b.getAttribute('data-rx'), 10))));
+  sheet.querySelectorAll('[data-rx-mute]').forEach(b => b.addEventListener('click', ()=> duelRxToggleMute(b.getAttribute('data-rx-mute'))));
+  sheet.querySelector('#duel-rx-switch').addEventListener('click', ()=>{
+    duelRxSetLocalOff(!duelRxLocalOff());
+    duelRxDrawSheet();
+    duelRxPaint();
+  });
+  document.body.appendChild(sheet);
+  duelRxPlaceSheet();
+  sheet.querySelector('.rx-body').scrollTop = scrollTop;
+}
+
+/* تنفتح تحت الزر، وتبقى فوك مكان الإعلان (٩٠ + ١٦)؛ إذا ما كفت تتمرر من داخلها.
+   الزر نازل لتحت والمكان فوكه أكثر = تنفتح فوكه */
+function duelRxPlaceSheet(){
+  const sheet = document.getElementById('duel-rx-sheet');
+  if(!sheet) return;
+  const btn = document.querySelector('#app .duel-rx-btn:not([hidden])');
+  if(!btn){ duelRxClose(); return; }
+  const br = btn.getBoundingClientRect();
+  const vh = window.innerHeight || document.documentElement.clientHeight;
+  const below = vh - br.bottom - 8 - DUEL_RX_AD_PX - DUEL_RX_AD_GAP_PX;
+  const above = br.top - 8 - 8;
+  const up = below < 220 && above > below;
+  const body = sheet.querySelector('.rx-body');
+  sheet.classList.toggle('up', up);
+  /* الطول على اللي يتمرر من داخل (.rx-body) — السهم برّاه وما ينكص */
+  if(up){
+    sheet.style.top = 'auto';
+    sheet.style.bottom = Math.round(vh - br.top + 8) + 'px';
+    if(body) body.style.maxHeight = 'calc(' + Math.round(above - 26) + 'px - env(safe-area-inset-top))';
+  } else {
+    sheet.style.bottom = 'auto';
+    sheet.style.top = Math.round(br.bottom + 8) + 'px';
+    if(body) body.style.maxHeight = 'calc(' + Math.round(Math.max(140, below) - 26) + 'px - env(safe-area-inset-bottom))';
+  }
+  const sr = sheet.getBoundingClientRect();
+  const arrow = sheet.querySelector('.arrow');
+  if(arrow) arrow.style.left = Math.round(Math.max(18, Math.min(sr.width - 18, br.left + br.width / 2 - sr.left))) + 'px';
+}
+
+/* «🔇 سكّت» جنب كل لاعب بالنتيجة (حتى الضيف — بلا حساب): بس إذا نسخته تعرف ردود الفعل
+   وموجود، أو إذا مسكّت أصلاً (حتى يكدر يرجّعه) */
+function duelRxMuteRowHtml(p){
+  if(!duelRxRemote.on || duel.bot || duel.endReason || !p || p.key === duel.myKey || duelIsBot(p)) return '';
+  const muted = !!duel.rx.muted[p.key];
+  if(!muted && !duelRxPeers().some(o => o.key === p.key)) return '';
+  return `<span class="duel-rxmod"><button type="button" class="btn btn-ghost btn-sm btn-mute${muted ? ' on' : ''}" data-rx-mute="${escapeAttr(p.key)}" aria-pressed="${muted}"${duel.againWait ? ' disabled' : ''}>${muted ? '🔇 مسكّت' : '🔇 سكّت'}</button>${muted ? '<span class="mute-note">ما تطلعلك ردوده</span>' : ''}</span>`;
+}
+
 /* مقاعد الغرفة: اللي دخلوا بأشكالهم، والفاضية «؟» لحد العدد */
 function duelLobbyHtml(){
   const seats = [];
   duel.players.slice().sort((a, b) => a.slot - b.slot).forEach(p=>{
-    seats.push(`<div class="duel-seat${p.key === duel.myKey ? ' me' : ''}">
+    seats.push(`<div class="duel-seat${p.key === duel.myKey ? ' me' : ''}" data-pk="${escapeAttr(p.key)}">
       ${duelPFace(p, 48)}
       <span class="duel-name">${duelLabelHtml(p)}</span>
       ${p.slot === 1 ? '<small class="duel-hosttag">صاحب الغرفة</small>' : duelTitleHtml(p.look)}
@@ -3085,6 +3727,7 @@ function duelLobbyHtml(){
 }
 
 function renderDuelWait(){
+  duelRxAfterRender();       // ردود الفعل: «لكينالك لاعب!» و«جاري فتح الغرفة» بلاها — اللي طالع يروح
   /* غرفة عشوائية: ماكو كود ولا «ابدأ هسه» — تبدي لحالها أول ما يوصل الثاني.
      الوقت الحقيقي مال اللعبة (من السيرفر) — إذا غير اللي اختاره (وسّع البحث)
      فهو وقت الثاني، ونكولها حتى ما يتفاجأ */
@@ -3102,7 +3745,8 @@ function renderDuelWait(){
     return w;
   }
   if(duel.role === 'guest'){
-    const w = el(`<div class="panel" style="text-align:center;">
+    const w = el(`<div class="panel${duelRxHostCls()}" style="text-align:center;">
+      ${duelRxBtnHtml(true)}
       <div class="section-title" style="justify-content:center;">${duel.accepted ? 'دخلت الغرفة ✓' : '...جاري الدخول للغرفة'}</div>
       <div class="duel-code" dir="ltr">${escapeAttr(duel.code)}</div>
       ${duel.accepted ? duelLobbyHtml() : ''}
@@ -3112,7 +3756,7 @@ function renderDuelWait(){
       <div class="btn-row" style="justify-content:center;"><button class="btn btn-ghost" id="duel-cancel">إلغاء</button></div>
     </div>`);
     w.querySelector('#duel-cancel').addEventListener('click', duelHome);
-    return w;
+    return duelRxDecorate(w);
   }
   if(duel.phase === 'connecting' || !duel.code){
     const w = el(`<div class="panel" style="text-align:center;">
@@ -3124,7 +3768,8 @@ function renderDuelWait(){
   }
   const share = 'تعال نتبارز بتجمّع ⚔️ افتح «مبارزة» واكتب الكود: ' + duel.code;
   const canStart = duel.players.length >= DUEL_MIN_PLAYERS;
-  const wrap = el(`<div class="panel" style="text-align:center;">
+  const wrap = el(`<div class="panel${duelRxHostCls()}" style="text-align:center;">
+    ${duelRxBtnHtml(true)}
     <div class="section-title" style="justify-content:center;">دزّ الكود لأصدقائك</div>
     <div class="duel-code" dir="ltr">${escapeAttr(duel.code)}</div>
     ${duelLobbyHtml()}
@@ -3139,19 +3784,23 @@ function renderDuelWait(){
   wrap.querySelector('#duel-start').addEventListener('click', duelHostStartNow);
   wrap.querySelector('#duel-copy').addEventListener('click', e => copyTextToClipboard(duel.code, e.currentTarget));
   wrap.querySelector('#duel-cancel').addEventListener('click', duelHome);
-  return wrap;
+  return duelRxDecorate(wrap);
 }
 
 /* شريط الترتيب فوق السؤال: كل لاعب بوجهه ونقاطه، الأعلى أول */
 function duelRankStrip(){
   const out = duelOut();
-  return `<div class="duel-rank" role="list">${duelRanking().map(p => { const pl = duelPlace(p); return `
-    <div class="duel-chip${p.key === duel.myKey ? ' me' : ''}${out[p.key] ? ' gone' : ''}" role="listitem">
+  /* data-pk: مفتاح اللاعب — ردود الفعل تلكه مربعه (الفقاعة والتوهج). مو data-k: ذاك رقم الخيار */
+  const strip = `<div class="duel-rank" role="list">${duelRanking().map(p => { const pl = duelPlace(p); return `
+    <div class="duel-chip${p.key === duel.myKey ? ' me' : ''}${out[p.key] ? ' gone' : ''}" role="listitem" data-pk="${escapeAttr(p.key)}">
       <span class="duel-chip-pos">${pl ? duelNum(pl) : '–'}</span>
       ${duelPFace(p, 30)}
       <span class="duel-chip-txt"><span class="duel-name">${duelLabelHtml(p)}${out[p.key] ? ' · طلع' : ''}</span>
         <b class="display">${duelNum(duel.scores[p.key] || 0)}</b></span>
     </div>`; }).join('')}</div>`;
+  /* زر «😀» بآخر الشريط (يسار) — بس إذا هاي الشاشة بيها ردود فعل */
+  const btn = duelRxBtnHtml(false);
+  return btn ? `<div class="duel-rank-row">${strip}${btn}</div>` : strip;
 }
 
 /* بالكشف: نقاط ووقت كل لاعب بهذا السؤال — اللي جاوب صح أول (الأسرع قبل)، بعدها
@@ -3197,15 +3846,16 @@ function duelRankListHtml(withFr){
   const medals = ['🥇', '🥈', '🥉'];
   const out = duelOut();
   return `<div class="duel-ranklist">${duelRanking().map(p => { const pl = duelPlace(p); return `
-    <div class="duel-rankrow${p.key === duel.myKey ? ' me' : ''}${out[p.key] ? ' gone' : ''}">
+    <div class="duel-rankrow${p.key === duel.myKey ? ' me' : ''}${out[p.key] ? ' gone' : ''}" data-pk="${escapeAttr(p.key)}">
       <span class="duel-rankpos">${pl ? (medals[pl - 1] || duelNum(pl)) : '–'}</span>
       <span class="duel-face">${duelPFace(p, 40)}${pl === 1 ? '<i class="duel-crown" aria-hidden="true">👑</i>' : ''}</span>
-      <span class="duel-rankname"><span>${duelLabelHtml(p)}${out[p.key] ? ' · طلع' : ''}</span>${duelTitleHtml(p.look)}${withFr ? duelFrHtml(p) + duelReportHtml(p) : ''}</span>
+      <span class="duel-rankname"><span>${duelLabelHtml(p)}${out[p.key] ? ' · طلع' : ''}</span>${duelTitleHtml(p.look)}${withFr ? duelFrHtml(p) + duelReportHtml(p) + duelRxMuteRowHtml(p) : ''}</span>
       <b class="display">${duelNum(duel.scores[p.key] || 0)}</b>
     </div>`; }).join('')}</div>`;
 }
 
 function renderDuelPlay(){
+  duelRxAfterRender();       // ردود الفعل: الفقاعات تلحك مربعاتها (أو تروح إذا الشاشة ما بيها)
   if(duel.phase === 'left'){
     const wrap = el(`<div class="panel" style="text-align:center;">
       <div class="section-title" style="justify-content:center;">${escapeAttr(duel.endReason || 'انتهت المبارزة')}</div>
@@ -3224,18 +3874,18 @@ function renderDuelPlay(){
   }
 
   if(duel.phase === 'countdown'){
-    return el(`<div>
+    return duelRxDecorate(el(`<div>
       ${duelRankStrip()}
       <div class="panel" style="text-align:center;">
         <div class="section-sub">${duelNum(DUEL_Q_COUNT)} أسئلة · ${duelSecsText(duelClampSeconds(duel.qSeconds))} لكل سؤال · ${duel.bot ? 'ضد الكمبيوتر 🤖' : duelNum(duel.players.length) + ' لاعبين'}</div>
         <div class="duel-count display" id="duel-count">${duel.countdownLeft > 0 ? duelNum(duel.countdownLeft) : 'يلا!'}</div>
         <div class="section-sub">جهّز نفسك...</div>
       </div>
-    </div>`);
+    </div>`));
   }
 
   const q = duel.qs[duel.i];
-  if(!q || q.missing) return el(`<div>${duelRankStrip()}<div class="panel"><div class="section-sub">...لحظة</div></div></div>`);
+  if(!q || q.missing) return duelRxDecorate(el(`<div>${duelRankStrip()}<div class="panel"><div class="section-sub">...لحظة</div></div></div>`));
   const revealing = duel.phase === 'reveal' && duel.last && duel.last.i === duel.i;
   const picks = revealing ? duel.last.picks : {};
   const myPick = revealing ? (picks[duel.myKey] ? picks[duel.myKey].pick : duel.myPick) : duel.myPick;
@@ -3285,7 +3935,7 @@ function renderDuelPlay(){
     </div>
   </div>`);
   wrap.querySelectorAll('.duel-opt').forEach(b => b.addEventListener('click', ()=> duelPick(parseInt(b.getAttribute('data-k'), 10))));
-  return wrap;
+  return duelRxDecorate(wrap);
 }
 
 function renderDuelEnd(){
@@ -3329,7 +3979,8 @@ function renderDuelEnd(){
      عشوائي: «🎲 لاعب جديد» (يطلع من الغرفة ويدوّر من جديد) */
   const nextHtml = duel.bot ? '<button class="btn btn-ghost" id="duel-bot-search">🎲 دوّر على لاعب</button>'
     : duel.random ? '<button class="btn btn-ghost" id="duel-next">🎲 لاعب جديد</button>' : '';
-  const wrap = el(`<div class="panel" style="text-align:center;">
+  const wrap = el(`<div class="panel${duelRxHostCls()}" style="text-align:center;">
+    ${duelRxBtnHtml(true)}
     <div class="section-title" style="justify-content:center; font-size:24px;">${title}</div>
     ${duelRankListHtml(!duel.bot)}
     ${duel.bot ? '<div class="reward-line muted duel-bot-note">لعبت ضد الكمبيوتر — النتيجة ما تنحسب بإحصائياتك</div>' : duelRecHtml()}
@@ -3379,5 +4030,6 @@ function renderDuelEnd(){
     const res = duel.rec && duel.rec.retry;
     if(res && res.gid === duel.gid) duelSaveResult(res);
   });
-  return wrap;
+  /* زر «😀» (مقفول وقت الإعلان — duelRxBtnState) و«🔇 سكّت» */
+  return duelRxDecorate(wrap);
 }
