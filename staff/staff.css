@@ -69,3 +69,10 @@ body.staff-game #staff{ display:none; }
 .staff-note.err{ background:rgba(198,80,80,.14); color:#ffb2b2; border:1px solid rgba(198,80,80,.4); }
 
 .staff-rules, .staff-tip{ color:var(--muted); font-size:12.5px; line-height:1.8; margin-top:10px; }
+
+/* بطاقة «🔔 الإشعارات» (الخطوة ٢) */
+.staff-push-state{ font-family:'Changa', sans-serif; font-weight:700; font-size:15.5px; margin-bottom:8px; }
+.staff-push-guide{ padding:9px 12px; border-radius:10px; font-size:14px; line-height:1.9;
+  background:rgba(0,0,0,.2); border:1px solid var(--line); color:var(--ivory); margin-bottom:6px; }
+.staff-push-mute{ display:flex; align-items:center; flex-wrap:wrap; gap:8px; margin-top:10px; font-size:14px; color:var(--muted); }
+#staff-push .staff-note{ margin:10px 0 0; }
