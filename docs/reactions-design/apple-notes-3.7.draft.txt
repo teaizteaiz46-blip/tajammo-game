@@ -1,0 +1,19 @@
+NEW IN 3.7: duel reactions. After answering, «😀» sends one preset reaction to the room: an emoji or one of 3 phrases we wrote (e.g. «ما اخليك تفوز 😏»). No typing, nothing stored, rate-limited. «🔇» mutes a player («🚫 احظر» too). Computer and team never react.
+
+«متفاهمين؟» (2nd card): one device: «جرّب: تحدي تجريبي من فريق تجمّع» or «عندي كود» > 777777. Preset options only: no names, free text, chat or bots. Update check off. Full guides in the attachment.
+
+Playing never requires an account. All seven games open from the home screen. Demo account A is in Sign-In Information; demo account B: <B_EMAIL> / <B_PASSWORD>.
+
+DUEL («مبارزة», first card, needs internet). Room: device 1 taps «مبارزة», sets players to 2 with «−» (twice), «افتح غرفة» shows a 4-digit code; device 2 types it under «عندك كود؟» and taps «ادخل». During play players appear only as «أنت»/«لاعب ١/٢…» with a preset avatar (no free text; preset reactions only). On the end screen only, signed-in players may see each other's moderator-approved friend name, with «🚩 بلّغ» (report) and «🚫 احظر» (block) next to every signed-in player (guests cannot enter any text); blocked accounts are never randomly matched again. New names stay hidden from strangers until a moderator approves them; names and reports are reviewed daily and acted on within 24 hours; offending names are locked and repeat offenders' accounts deleted. Demo accounts A and B have approved names. Scores are saved only for signed-in players (stats only, no prizes). Full-screen ads: before a room or random search, after every 3rd finished game, and around non-demo «متفاهمين؟» challenges; max one per 3 minutes, never during play.
+
+RANDOM MATCH (no account needed): «🎲 العب ويّا لاعب عشوائي» on the Duel screen; «⏱️ وقت كل سؤال» picks 5/10/15/20 s. One device: wait ~20 s, tap «🔍 وسّع البحث لكل الأوقات», wait 10 s, then «🤖 العب ضد الكمبيوتر». The computer is always labelled «كمبيوتر 🤖», runs only on the device and is never saved or counted. Search tickets are random; a signed-in player's holds the account ID only until matched (to skip blocked players). Random duels: if nobody is found within a few seconds, a real team member may join from a private staff page, as a guest under the same rules (no extra powers, no prizes). The computer option then does not appear.
+
+FRIENDS (Guideline 1.2): after a duel, signed-in players can tap «➕ صداقة». The first time, the app asks to accept the Terms («أوافق وكمّل») and choose a friend name («احفظ الاسم»); a new account shows both steps. The friend name is the only name others see; the server rejects offensive words (Arabic incl. Iraqi dialect, English, letter/number tricks), phone numbers, links and social handles. Friends screen: «👥» next to your name. Each request/friend has «قبول»/«رفض», «إزالة», «حظر» (block) and «بلاغ» (report: «اسم مسيء»/«إساءة»/«غير ذلك» + note, optional block). Blocked users: «إلغاء الحظر». Account A already has a friend, so report/block can be tested on one device. Requests only between players of the same duel within 24 h; no search by name; no free-text chat anywhere (only the preset duel reactions above).
+
+App Tracking Transparency: prompt ~1 s after launch, before the Google Mobile Ads SDK starts.
+
+Account deletion (5.1.1(v)): your name > «حذف الحساب» > type حذف > «احذف حسابي» deletes the account and all its data. Please test with a new account.
+
+Custom categories and team names (1.2): «⚑ بلّغ» and block on every imported category («لعبة الفئات» > «تجهيز اللعبة» > «وصلك كود فئة؟», then «⭐ فئاتك»), question and team name («🏆 الترتيب»); all text is filtered and items reported several times are hidden; unblock from the account screen or the leaderboard.
+
+Photos (5.2): free-licensed Wikimedia Commons, credited under each; no logos. Coins: never sold, no money value.
