@@ -8703,16 +8703,30 @@ const CANNED_BANK = (() => {
       locked: __t.btn().classList.contains('locked'), dis: __t.btn().disabled, hidden: __t.btn().hidden }))));
     q.forEach((s, n) => { if (s.sheet || s.open || s.perQ !== 0 || !s.locked || !s.dis || s.hidden)
       throw new Error((n ? 'الضيف' : 'صاحب الغرفة') + ' بأول السؤال: ' + JSON.stringify(s)); });
-    /* صاحب الغرفة يجاوب: الزر يشعل ذهبي، ويدز — والضيف بعده يفكر: تنرمى (ولا تنحسب) */
+    /* صاحب الغرفة يجاوب: الزر يشعل ذهبي، ويدز — والضيف بعده يفكر: **تطلعله هسه** (قرار صاحب
+       التطبيق 2026-12-19 — بين اثنين الكشف يبدي أول ما الثاني يجاوب، فلو تنرمى ما توصل أبداً)،
+       بس زره هو يبقى مقفول لحد ما يجاوب، والفقاعة ما تغطي الخيارات */
     await host.evaluate(() => duelPick(duel.qs[duel.i].c));
     const on = await host.evaluate(() => ({ on: __t.btn().classList.contains('on'), dis: __t.btn().disabled }));
     if (!on.on || on.dis) throw new Error('بعد الجواب الزر لازم يشعل: ' + JSON.stringify(on));
     const room0 = await guest.evaluate(() => duel.rx.room.length);   // نافذة الـ١٠ ثواني (بيها اللي وصل بالانتظار)
     await host.click('#app .duel-rx-btn');
     await host.click('#duel-rx-sheet .rx-e[data-rx="0"]');
-    await guest.waitForTimeout(500);
-    const thinking = await guest.evaluate(() => ({ bubs: __t.bubs().length, recv: Object.keys(duel.rx.recv).length, room: duel.rx.room.length }));
-    if (thinking.bubs || thinking.recv || thinking.room > room0) throw new Error('وصل رد وانا بعدني أفكر: ' + JSON.stringify(thinking));
+    await guest.waitForFunction(() => __t.bubs().length === 1, null, { timeout: 2000 });
+    await guest.evaluate(() => __t.frames());
+    const thinking = await guest.evaluate(() => {
+      const b = document.querySelector('#duel-rx-layer .rx-bub');
+      const opts = document.querySelector('.duel-opts');
+      return { bub: __t.bubs()[0], recv: Object.keys(duel.rx.recv).length, room: duel.rx.room.length, myPick: duel.myPick,
+               locked: __t.btn().classList.contains('locked'), dis: __t.btn().disabled, blocked: duelRxBlocked(),
+               bBottom: b ? b.getBoundingClientRect().bottom : null, optsTop: opts ? opts.getBoundingClientRect().top : null };
+    });
+    if (thinking.myPick !== null || !thinking.bub || thinking.bub.who !== 'لاعب ١' || thinking.bub.what !== '😂' || !thinking.bub.layer
+        || thinking.recv !== 1 || thinking.room !== room0 + 1) throw new Error('رد السريع لازم يطلع للي بعده يفكر: ' + JSON.stringify(thinking));
+    if (!thinking.locked || !thinking.dis || thinking.blocked !== 'جاوب أول') throw new Error('اللي بعده يفكر زره يبقى مقفول: ' + JSON.stringify(thinking));
+    if (thinking.bBottom === null || thinking.optsTop === null || thinking.bBottom > thinking.optsTop) throw new Error('الفقاعة غطّت الخيارات: ' + JSON.stringify(thinking));
+    /* رد الكشف (تحت) من نفس اللاعب ممكن يجي بأقل من ثانيتين من هذا — نصفّر مهلة المستلم بس (مو الحد) */
+    await guest.evaluate(() => { Object.values(duel.rx.recv).forEach(r => { r.at = 0; }); });
     /* صاحب الغرفة فاتح القائمة، والضيف يجاوب ← الكشف يسدها */
     await host.evaluate(() => { duel.rx.sentAt = 0; duelRxPaint(); });
     await host.click('#app .duel-rx-btn');
