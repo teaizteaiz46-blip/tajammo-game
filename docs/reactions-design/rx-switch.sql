@@ -22,7 +22,9 @@
 -- الصلاحيات نفس live-gate-functions.sql: get ← anon, authenticated, service_role؛
 -- set_rx ← authenticated, service_role (anon وpublic ممنوعين).
 --
--- للتراجع (إذا احتجنا) — بهذا الترتيب، لأن get يقرا الجدول:
+-- بعده انطبق rx-switch-fk.sql (2026-12-19): updated_by ← auth.users(id) on delete set null.
+--
+-- للتراجع (إذا احتجنا) — بهذا الترتيب، لأن get يقرا الجدول (drop table يشيل الربط ويّاه):
 --   ١) رجّع tajammo_app_gate_get من live-gate-functions.sql (CREATE OR REPLACE)
 --   ٢) drop function if exists public.tajammo_app_gate_set_rx(boolean);
 --   ٣) drop table if exists public.tajammo_rx_switch;
