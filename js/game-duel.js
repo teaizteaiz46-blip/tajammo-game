@@ -3144,11 +3144,12 @@ function renderDuelSearch(){
  * - النسخ القديمة (3.3–3.6) ما رابطة rx، فما يوصلها شي ولا يخرب عندها شي. وجودي يعلن
  *   look.rx = 1، والزر يطلع بس إذا لاعب ثاني موجود يعلنه (وإلا ما ندز شي).
  *   DUEL_PROTO_VER ما يتغير (البحث العشوائي ما ينقسم بين 3.6 و3.7).
- * - قبل ما أجاوب: الزر باهت ومقفول — ضغطة غلط ما تضيّع نقاط السرعة. بس ردود الباقين
- *   **تطلعلي حتى وانا بعدني أفكر** (قرار صاحب التطبيق 2026-12-19): بالمبارزة بين اثنين
- *   الكشف يبدي أول ما الثاني يجاوب، فلو نرميها چانت ردود السريع ما توصل أبداً، وكل
- *   ردود الفعل تنحصر بالكشف (٢٫٦ ثانية). الفقاعة فوك مربع صاحبها بالشريط — ما تغطي
- *   الخيارات — واللي تشتته يسكّته بـ«🔇». الرد رقم من قائمتنا، فما يحمل الجواب.
+ * - **مفتوحة طول اللعبة، حتى قبل ما أجاوب** (قرارين من صاحب التطبيق 2026-12-19 بعد التجربة
+ *   على جهاز): چانت قبل الجواب الزر مقفول وردود الباقين تنرمى، بس بين اثنين الكشف يبدي أول
+ *   ما الثاني يجاوب، فكل ردود الفعل چانت تنحصر بالكشف (٢٫٦ ثانية). هسه «اللي يريد يدز
+ *   يدز» — والوقت يمشي عليه (نقاط السرعة). الفقاعة فوك مربع صاحبها بالشريط — ما تغطي
+ *   الخيارات — واللي تشتته يسكّته بـ«🔇». الرد رقم من قائمتنا، فما يحمل الجواب. الزر يشعل
+ *   ذهبي بعد ما أجاوب بس (تلميح، مو قفل).
  * - الحدود: بالمرسل (الزر يعدّ ٣-٢-١) وبالمستلم (الحد الحقيقي — المرسل ممكن معدّل)،
  *   وحد للغرفة كلها: from ممكن ينزوّر باسم لاعب ثاني ويتجاوز 🔇، بس يوكف بهذا.
  * - «🔇 سكّت» لكل لاعب لحد ما أطلع من الغرفة («🚫 احظر» يسكّته هم)، ومفتاح «ردود
@@ -3258,7 +3259,6 @@ function duelRxBlocked(){
   if(duelRxLocalOff()) return 'ردود الفعل مطفّية بهذا الموبايل — تكدر تشغّلها من تحت';
   if(!duelRxMode()) return 'ماكو ردود فعل بهاي الشاشة';
   if(duel.inAd || duel.againWait) return 'لحظة، بعد الإعلان';
-  if(duel.phase === 'question' && duel.myPick === null) return 'جاوب أول';
   if(!duel.channel || duel.channel.state !== 'joined') return 'ماكو اتصال هسه — لحظة وجرّب';
   if(!duelRxPeers().length) return 'ماكو أحد ثاني بالغرفة نسخته تشوف ردود الفعل';
   if(duelRxCoolLeft() > 0) return 'لحظة...';
@@ -3546,11 +3546,12 @@ function duelRxBtnHtml(corner){
 function duelRxHostCls(){ return duelRxMode() ? ' duel-rx-host' : ''; }
 function duelRxBtnState(){
   const show = duelRxRemote.on && !!duelRxMode() && duelRxPeers().length > 0;
-  /* againWait: صاحب الغرفة ضغط «جولة ثانية» وينتظر إعلان لاعب ثاني — كلشي مقفول إلا «طلعة» */
-  const locked = (duel.phase === 'question' && duel.myPick === null) || !!duel.inAd || !!duel.againWait;
+  /* مقفول بس وقت الإعلان. againWait: صاحب الغرفة ضغط «جولة ثانية» وينتظر إعلان لاعب ثاني —
+     كلشي مقفول إلا «طلعة». (قبل الجواب مو مقفول — شوف راس القسم) */
+  const locked = !!duel.inAd || !!duel.againWait;
   const cool = duelRxCanSend() ? duelRxCoolLeft() : 0;
-  /* يشعل ذهبي بعد ما أجاوب (وكت يصير يشتغل) */
-  const on = !locked && !cool && duel.phase === 'question' && duelRxCanSend() && duelRxOn();
+  /* يشعل ذهبي بعد ما أجاوب (تلميح: هسه وكته) */
+  const on = !locked && !cool && duel.phase === 'question' && duel.myPick !== null && duelRxCanSend() && duelRxOn();
   return { show, locked, cool, on };
 }
 function duelRxPaint(root){
@@ -3565,7 +3566,7 @@ function duelRxPaint(root){
     if(cool) b.style.setProperty('--rx-c', -(DUEL_RX_GAP_MS - st.cool) + 'ms');
     const span = b.querySelector('span');
     if(span) span.textContent = cool ? duelNum(Math.ceil(st.cool / 1000)) : '😀';
-    b.setAttribute('aria-label', st.locked ? (duel.inAd || duel.againWait ? 'ردّ فعل — بعد الإعلان' : 'ردّ فعل — بعد ما تجاوب')
+    b.setAttribute('aria-label', st.locked ? 'ردّ فعل — بعد الإعلان'
       : cool ? 'ردّ فعل — انتظر' : 'ردّ فعل');
     b.setAttribute('aria-expanded', duel.rx.open ? 'true' : 'false');
   });

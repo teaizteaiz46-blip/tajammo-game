@@ -8686,7 +8686,7 @@ const CANNED_BANK = (() => {
     await guest.waitForFunction(() => !document.querySelector('.rx-bub') && !document.querySelector('.rx-glow'), null, { timeout: 4000 });
   });
 
-  await step('ردود الفعل باللعب (صاحب الغرفة والضيف): القائمة تنسد بالسؤال وبالكشف، مقفول قبل الجواب ويشعل بعده، واللي يوصل وانت تفكر ينرمى، والفقاعة فوك مربع صاحبها', async () => {
+  await step('ردود الفعل باللعب (صاحب الغرفة والضيف): القائمة تنسد بالسؤال وبالكشف، مفتوح حتى قبل الجواب (يشعل بعده)، واللي يوصل وانت تفكر يطلع، والفقاعة فوك مربع صاحبها', async () => {
     const { host, guest } = rxLive;
     for (const p of [host, guest]) await p.evaluate(() => { duel.rx.sentAt = 0; });   // مهلة الـ٣ ثواني من الانتظار
     await host.evaluate(() => duelHostStartNow());
@@ -8700,12 +8700,14 @@ const CANNED_BANK = (() => {
     await host.evaluate(() => { duel.rx.perQ = 2; });    // سؤال جديد يصفّره (صاحب الغرفة: duelHostAsk ← duelShowQuestion)
     for (const p of [host, guest]) await p.waitForFunction(() => duel.phase === 'question', null, { timeout: 6000 });
     const q = await Promise.all([host, guest].map(p => p.evaluate(() => ({ sheet: !!__t.sheet(), open: duel.rx.open, perQ: duel.rx.perQ,
-      locked: __t.btn().classList.contains('locked'), dis: __t.btn().disabled, hidden: __t.btn().hidden }))));
-    q.forEach((s, n) => { if (s.sheet || s.open || s.perQ !== 0 || !s.locked || !s.dis || s.hidden)
+      locked: __t.btn().classList.contains('locked'), dis: __t.btn().disabled, hidden: __t.btn().hidden, on: __t.btn().classList.contains('on'),
+      blocked: duelRxBlocked() }))));
+    /* مفتوح حتى قبل الجواب (قرار صاحب التطبيق 2026-12-19: «اللي يريد يدز يدز») — بس ما يشعل ذهبي لحد ما يجاوب */
+    q.forEach((s, n) => { if (s.sheet || s.open || s.perQ !== 0 || s.locked || s.dis || s.hidden || s.on || s.blocked !== '')
       throw new Error((n ? 'الضيف' : 'صاحب الغرفة') + ' بأول السؤال: ' + JSON.stringify(s)); });
     /* صاحب الغرفة يجاوب: الزر يشعل ذهبي، ويدز — والضيف بعده يفكر: **تطلعله هسه** (قرار صاحب
        التطبيق 2026-12-19 — بين اثنين الكشف يبدي أول ما الثاني يجاوب، فلو تنرمى ما توصل أبداً)،
-       بس زره هو يبقى مقفول لحد ما يجاوب، والفقاعة ما تغطي الخيارات */
+       والفقاعة ما تغطي الخيارات؛ وهو هم يكدر يدز قبل ما يجاوب (والإرسال مو جواب) */
     await host.evaluate(() => duelPick(duel.qs[duel.i].c));
     const on = await host.evaluate(() => ({ on: __t.btn().classList.contains('on'), dis: __t.btn().disabled }));
     if (!on.on || on.dis) throw new Error('بعد الجواب الزر لازم يشعل: ' + JSON.stringify(on));
@@ -8723,8 +8725,15 @@ const CANNED_BANK = (() => {
     });
     if (thinking.myPick !== null || !thinking.bub || thinking.bub.who !== 'لاعب ١' || thinking.bub.what !== '😂' || !thinking.bub.layer
         || thinking.recv !== 1 || thinking.room !== room0 + 1) throw new Error('رد السريع لازم يطلع للي بعده يفكر: ' + JSON.stringify(thinking));
-    if (!thinking.locked || !thinking.dis || thinking.blocked !== 'جاوب أول') throw new Error('اللي بعده يفكر زره يبقى مقفول: ' + JSON.stringify(thinking));
+    if (thinking.locked || thinking.dis || thinking.blocked !== '') throw new Error('اللي بعده يفكر زره لازم مفتوح: ' + JSON.stringify(thinking));
     if (thinking.bBottom === null || thinking.optsTop === null || thinking.bBottom > thinking.optsTop) throw new Error('الفقاعة غطّت الخيارات: ' + JSON.stringify(thinking));
+    /* الضيف يدز قبل ما يجاوب (👏) ← توصل لصاحب الغرفة، وجوابه بعده null والسؤال ما انتهى */
+    await guest.click('#app .duel-rx-btn');
+    await guest.click('#duel-rx-sheet .rx-e[data-rx="2"]');
+    await host.waitForFunction(() => __t.bubs().some(b => !b.mine && b.who === 'لاعب ٢' && b.what === '👏'), null, { timeout: 2000 });
+    const pre = await guest.evaluate(() => ({ myPick: duel.myPick, phase: duel.phase, perQ: duel.rx.perQ, sheet: !!__t.sheet(), mine: __t.bubs().filter(b => b.mine).length }));
+    if (pre.myPick !== null || pre.phase !== 'question' || pre.perQ !== 1 || pre.sheet || pre.mine !== 1) throw new Error('الإرسال قبل الجواب: ' + JSON.stringify(pre));
+    await host.evaluate(() => { Object.values(duel.rx.recv).forEach(r => { r.at = 0; }); });
     /* رد الكشف (تحت) من نفس اللاعب ممكن يجي بأقل من ثانيتين من هذا — نصفّر مهلة المستلم بس (مو الحد) */
     await guest.evaluate(() => { Object.values(duel.rx.recv).forEach(r => { r.at = 0; }); });
     /* صاحب الغرفة فاتح القائمة، والضيف يجاوب ← الكشف يسدها */
@@ -8737,15 +8746,16 @@ const CANNED_BANK = (() => {
     if (await host.evaluate(() => !!__t.sheet() || duel.rx.open)) throw new Error('القائمة ما انسدت بالكشف');
     /* هاي آخر جولة (سؤال واحد)، والكشف يدز فقاعة توصل (الضيف جاوب) */
     await host.evaluate(() => { duel.qs = duel.qs.slice(0, 1); duel.rx.sentAt = 0; duelRxSend(5); });
-    await guest.waitForFunction(() => document.querySelector('#duel-rx-layer .rx-bub'), null, { timeout: 2000 });
+    /* فقاعة الضيف نفسه (👏 قبل الجواب) ممكن بعدها طالعة — ناخذ فقاعة صاحب الغرفة */
+    await guest.waitForFunction(() => document.querySelector('#duel-rx-layer .rx-bub:not(.mine)'), null, { timeout: 2000 });
     await guest.evaluate(() => __t.frames());
     const pos = await guest.evaluate(hk => {
-      const b = document.querySelector('#duel-rx-layer .rx-bub').getBoundingClientRect();
+      const b = document.querySelector('#duel-rx-layer .rx-bub:not(.mine)').getBoundingClientRect();
       const chip = Array.from(document.querySelectorAll('.duel-chip')).find(c => c.getAttribute('data-pk') === hk).getBoundingClientRect();
-      const tail = document.querySelector('#duel-rx-layer .rx-bub .tail').getBoundingClientRect();
+      const tail = document.querySelector('#duel-rx-layer .rx-bub:not(.mine) .tail').getBoundingClientRect();
       const opts = document.querySelector('.duel-opts').getBoundingClientRect();
       const top = document.querySelector('#app .topbar').getBoundingClientRect();
-      return { bub: __t.bubs()[0], tailX: tail.left + tail.width / 2, chipX: chip.left + chip.width / 2,
+      return { bub: __t.bubs().filter(x => !x.mine)[0], tailX: tail.left + tail.width / 2, chipX: chip.left + chip.width / 2,
                bBottom: b.bottom, bTop: b.top, opts: opts.top, topbar: top.bottom, chipBottom: chip.bottom, chipGlow: Array.from(document.querySelectorAll('.duel-chip.rx-glow')).length };
     }, await host.evaluate(() => duel.myKey));
     if (pos.bub.who !== 'لاعب ١' || pos.bub.what !== '😎' || !pos.bub.layer) throw new Error('فقاعة الكشف: ' + JSON.stringify(pos.bub));
