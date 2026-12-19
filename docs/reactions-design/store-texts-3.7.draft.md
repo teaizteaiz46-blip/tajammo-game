@@ -101,6 +101,8 @@
 
 ## ٤. آبل (App Store Connect)
 
+> ✅ **انرسل 2026-12-19** بهالنصوص. قبل الإرسال، فحص ضد الكود (main) صلّح ٦ تفاصيل بالمرفق (الحدود: ١٥ لكل جولة أسئلة + ١٠ باللوبي + ٥ بالنهاية؛ وين تطلع الفقاعة؛ شنو ينرسل بالشبكة؛ السكتة لحد ما تطلع من الغرفة؛ «😀» يطلع بس إذا لاعب ثاني عنده 3.7؛ «above» بدل «below»)، وانضافت جملة لأول سطر بالـNotes («The «😀» button shows only when another player in the room has 3.7.»)، ونص App access حساب A صار أوضح («opens a list…»، «🔇 سكّت»).
+
 **(أ) Age Rating (قرار ١):** **Messaging and Chat: No ← Yes.** الباقي مثل 3.6 (User-Generated Content Yes، Advertising Yes، الباقي No). المتوقع يبقى 13+؛ إذا تغيّر لا تحفظ، وارجعلي.
 
 **(ب) App Privacy:** **ولا تغيير.** ردود الفعل تمر لحظياً بين أجهزة الغرفة وما تنحفظ، وتعريف آبل لـ«Collect» (نقل يخلّيها توصلنا أطول من اللازم لخدمة الطلب لحظتها) ما يشملها.
@@ -122,30 +124,36 @@ DUEL REACTIONS (NEW IN 3.7, Guideline 1.2)
   opens a fixed list: 6 emoji (😂 🔥 👏 😮 😅 😎) and 3 short
   Arabic phrases written by our team: «ما اخليك تفوز 😏» ("I won't let you win",
   playful), «عاشت ايدك 👏» ("well done") and «هاي جانت صعبة 😅» ("that one was
-  hard"). One tap sends it; it appears above the sender's number («لاعب ٢») for
-  2.5 seconds on every device in the room.
+  hard"). One tap sends it; for 2.5 seconds every device in the room shows it
+  with the sender's number («لاعب ٢»): above that player's tile during play, and
+  in a line under the top bar in the lobby and on the end screen.
 - There is no keyboard and no free text. Only the item's number travels over the
-  network; each device shows the text from its own built-in list and ignores
-  anything else, so even a modified client cannot show other text. Reactions are
-  not stored anywhere and are not linked to accounts.
-- Reactions appear above the sender's number in the player strip, never over the
-  answer options; sending one before answering only costs the sender time (speed
-  points). Anyone who finds them distracting mutes them (below).
-- Limits: one every 3 seconds, 2 per question, 15 per game; receiving devices
-  also drop floods and pause reactions for the room.
-- «🔇 سكّت» next to every player (guests included) hides that player's
-  reactions for the rest of the room; the «ردود الفعل» switch in the same list
-  turns all reactions off on the device. «🚫 احظر» (block) also mutes, and
-  signed-in players can be reported with «🚩 بلّغ» on the end screen.
+  network (with the round number and the sender's random in-room key; no text,
+  no account ID); each device shows the text from its own built-in list and
+  ignores anything else, so even a modified client cannot show other text.
+  Reactions are not stored anywhere and are not linked to accounts.
+- During play, reactions appear above the sender's tile in the player strip,
+  never over the answer options; sending one before answering only costs the
+  sender time (speed points). Anyone who finds them distracting mutes them (below).
+- Limits per player: one every 3 seconds, 2 per question and 15 per round of
+  questions (plus 10 in the lobby and 5 on the end screen). Receiving devices
+  enforce their own limits (at most one every 2 seconds from each player) and,
+  if the whole room floods, stop showing reactions on that device for 30 seconds.
+- «🔇 سكّت» (in the «😀» list: tap a player; and next to every player on the end
+  screen, guests included) hides that player's reactions while you are both in
+  the room; the «ردود الفعل» switch in the same list turns all reactions off on
+  the device. «🚫 احظر» (block) also mutes, and signed-in players can be reported
+  with «🚩 بلّغ» on the end screen.
 - The computer opponent and team members never send reactions. We can turn
   reactions off for everyone from our server without an app update.
-- To see it: play a duel between demo accounts A and B (or any two devices),
-  tap «😀» on one device (lobby or during a question) and pick an item; it
-  appears on the other device.
+- To see it: play a duel between demo accounts A and B (or any two devices
+  running 3.7), tap «😀» on one device (lobby or during a question) and pick an
+  item; it appears on the other device. The «😀» button appears only when another
+  player in the room has 3.7.
 ```
 2. ابحث عن: `«متفاهمين؟» (NEW IN 3.6 - second card` ← بدّله بـ: `«متفاهمين؟» (since 3.6 - second card`
 3. ابحث عن: `next to every signed-in player, and «🔁 جولة ثانية» for every player)` ← بدّله بـ: `next to every signed-in player, and «🔁 جولة ثانية» for every player; new in 3.7: preset reactions, see DUEL REACTIONS)`
-4. ابحث عن (L39-40): `There are no names during play, no chat and no free text (see NAMES IN` + `DUEL below).` ← بدّله بـ: `There are no names during play and no free text; players can only send the preset reactions written by us (see NAMES IN DUEL and DUEL REACTIONS below).`
+4. ابحث عن (L39-40): `There are no names during play, no chat and no free text (see NAMES IN` + `DUEL below).` ← بدّله بـ: `There are no names during play and no free text; players can only send the preset reactions written by us (see DUEL REACTIONS above and NAMES IN DUEL below).`
 5. ابحث عن (L53): `no names during play, no chat and no free text between strangers.` ← بدّله بـ: `no names during play and no free text between strangers (only the preset reactions in DUEL REACTIONS).`
 6. ابحث عن (L145-146): `and no chat or messaging anywhere in the app.` ← بدّله بـ: `and no free-text chat anywhere in the app; the only player-to-player messages are the preset duel reactions (see DUEL REACTIONS).`
 7. ابحث عن (L153): `There is no chat and no free text.` ← بدّله بـ: `There is no free text; the only thing players can send is a preset reaction (see DUEL REACTIONS).`
@@ -168,7 +176,7 @@ DUEL REACTIONS (NEW IN 3.7, Guideline 1.2)
 
 **(ج) App access، حساب A** — **٤٨٢ / ٥٠٠** (حساب B ما يتغير):
 - قبل (٤٧٦): `Playing needs no account. Duel («مبارزة», first card, internet): device 1 sets players to 2 with «−», taps «افتح غرفة»; device 2 types the code, taps «ادخل». During play: no names, no chat, no free text. End screen only: signed-in players see each other's moderator-approved friend name, with «🚩 بلّغ» (report) and «🚫 احظر» (block). A and B have approved names; A already has a friend («👥» next to your name). New names and reports are reviewed daily, acted on within 24 h.`
-- بعد (٤٨٢): `Playing needs no account. Duel («مبارزة», first card): device 1 sets players to 2 with «−», taps «افتح غرفة»; device 2 types the code, taps «ادخل». In play: no names, no free text; «😀» sends a preset emoji or phrase we wrote, «🔇» mutes. End screen only: signed-in players see moderator-approved friend names, with «🚩 بلّغ» (report) and «🚫 احظر» (block). A and B have approved names; A has a friend («👥» by your name). Names and reports are reviewed daily, acted on within 24 h.`
+- بعد (**٤٩٧** — هذا اللي انرسل): `Playing needs no account. Duel («مبارزة», first card): device 1 sets players to 2 with «−», taps «افتح غرفة»; device 2 types the code, taps «ادخل». In play: no names, no free text; «😀» opens a list of preset emoji and phrases we wrote, «🔇 سكّت» mutes. End screen only: signed-in players see moderator-approved friend names, with «🚩 بلّغ» (report) and «🚫 احظر» (block). A and B have approved names; A has a friend («👥» by your name). Names and reports are reviewed daily, acted on within 24 h.`
 
 **(د) What's New** (`<ar>`)، **١٣٥** حرف، ينضاف لسطور 3.7 الباقية:
 ```

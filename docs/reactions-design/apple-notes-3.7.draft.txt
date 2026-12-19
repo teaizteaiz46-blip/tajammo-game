@@ -1,4 +1,4 @@
-NEW IN 3.7: duel reactions. During a duel, «😀» sends one preset reaction to the room: an emoji or one of 3 phrases we wrote (e.g. «ما اخليك تفوز 😏»). No typing, nothing stored, rate-limited. «🔇» mutes a player («🚫 احظر» too). Computer and team never react.
+NEW IN 3.7: duel reactions. During a duel, «😀» sends one preset reaction to the room: an emoji or one of 3 phrases we wrote (e.g. «ما اخليك تفوز 😏»). No typing, nothing stored, rate-limited. «🔇» mutes a player («🚫 احظر» too). Computer and team never react. The «😀» button shows only when another player in the room has 3.7.
 
 «متفاهمين؟» (2nd card): one device: «جرّب: تحدي تجريبي من فريق تجمّع» or «عندي كود» > 777777. Preset options only: no names, free text, chat or bots. Update check off. Full guides in the attachment.
 
