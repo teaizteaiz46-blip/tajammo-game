@@ -8,6 +8,7 @@
     "sync": "npm run build && npx cap sync",
     "sync:android": "npm run build && npx cap sync android",
     "test": "node build.js && node test/e2e.js",
+    "test:bot": "node docs/duel-bot-design/test/bot.test.mjs",
     "stamp-staff": "node staff/stamp.js"
   },
   "repository": {

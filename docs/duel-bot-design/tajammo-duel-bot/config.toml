@@ -1,0 +1,4 @@
+# إعدادات رفع الدالة (supabase/config.toml — قسم الدالة بس).
+# ⚠️ verify_jwt لازم false: pg_net ينادي الدالة بلا JWT. الحماية بـ{id, token} لمرة وحدة من القاعدة.
+[functions.tajammo-duel-bot]
+verify_jwt = false

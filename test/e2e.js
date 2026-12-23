@@ -7077,7 +7077,7 @@ const CANNED_BANK = (() => {
       if (r.kept.rs !== 10 || r.kept.on !== '10' || r.kept.note.indexOf('١٠ ثواني') === -1) throw new Error('وقت العشوائي ما بقى بالجلسة: ' + JSON.stringify(r.kept));
       if (r.search.text.indexOf('...ندوّرلك على لاعب') === -1 || !r.search.secs || r.search.cancel !== 'إلغاء' || r.search.code) throw new Error('شاشة البحث: ' + JSON.stringify(r.search));
       if (r.tickets.length !== 1 || !/^[0-9a-f]{32}$/.test(r.tickets[0])) throw new Error('التذكرة: ' + JSON.stringify(r.tickets));
-      if (JSON.stringify(r.vers) !== '[1]' || r.keys !== 'p_ticket,p_ver,p_secs,p_flex') throw new Error('قيم tajammo_duel_match: ' + r.keys + ' / ' + JSON.stringify(r.vers));
+      if (JSON.stringify(r.vers) !== '[1]' || r.keys !== 'p_ticket,p_ver,p_secs,p_flex,p_bot') throw new Error('قيم tajammo_duel_match: ' + r.keys + ' / ' + JSON.stringify(r.vers));
       if (r.maxInflight !== 1) throw new Error('أكثر من طلب بالمرة: ' + r.maxInflight);
       if (r.afterCancel.screen !== 'duel-home' || r.afterCancel.search) throw new Error('بعد الإلغاء: ' + JSON.stringify(r.afterCancel));
       if (r.unmatch1.length < 1 || r.unmatch1.length > 2 || r.unmatch1.some(c => c.p_ticket !== r.tickets[0] || Object.keys(c).join() !== 'p_ticket'))
@@ -7351,6 +7351,187 @@ const CANNED_BANK = (() => {
       }
       if (r.after.wideAt || r.after.info.indexOf('١٥ ثانية لكل سؤال') === -1) throw new Error('شاشة البحث بعد «🎲 لاعب جديد»: ' + JSON.stringify(r.after));
     } finally { await p.close(); }
+  });
+
+  /* ============ «بوت تجمّع 🤖» — بوت السيرفر (docs/duel-bot-design، قرار صاحب التطبيق 2026-12-23) ============
+     التطبيق الحقيقي صاحب الغرفة، والبوت الحقيقي (proto.js + brain.js — نفس الملفات اللي
+     تشتغل بدالة tajammo-duel-bot) يلعب من صفحة ثانية على نفس الـRealtime المحاكى.
+     الطابور مزيّف: «انطابقت» ويّا opp: 'bot' مثل ما يرجّعها السيرفر بعد ١٠ ثواني بلا إنسان */
+  const BOT_DIR = path.join(__dirname, '..', 'docs', 'duel-bot-design', 'tajammo-duel-bot');
+  const BOT_LIB = '(function(){\n' +
+    ['brain.js', 'proto.js'].map(f => fs.readFileSync(path.join(BOT_DIR, f), 'utf8')
+      .replace(/^import [^\n]*\n/gm, '').replace(/^export /gm, '')).join('\n') +
+    '\nwindow.__tajBot = { createBot, KEY_RE };\n})();';
+  const R_ROOM7 = '77777777777777777777777777777777';
+  /* نشغّل البوت بصفحة: مثل play() بـindex.ts بالضبط، بس القناة من الـsb المزيّف */
+  const startServerBot = (p, room, rematchMax) => p.evaluate(([room, rematchMax]) => {
+    let ch = null;
+    window.__botSent = []; window.__botDone = null;
+    const bot = window.__tajBot.createBot({
+      channel: {
+        send: (event, payload) => { window.__botSent.push({ event, payload: JSON.parse(JSON.stringify(payload)) }); return ch.send({ type: 'broadcast', event, payload }); },
+        track: m => ch.track(m), untrack: () => ch.untrack(), presence: () => ch.presenceState()
+      },
+      secs: 5, rematchMax, rand: Math.random, now: Date.now,
+      setTimer: (f, ms) => setTimeout(f, ms), clearTimer: id => clearTimeout(id),
+      onDone: r => { window.__botDone = r; setTimeout(() => sb.removeChannel(ch), 300); }
+    });
+    ch = sb.channel('tajammo-duel-r-' + room, { config: { broadcast: { self: false }, presence: { key: bot.key } } });
+    ['roster', 'start', 'q', 'ans', 'reveal', 'end', 'full', 'bye', 'fr', 'rx'].forEach(ev => ch.on('broadcast', { event: ev }, m => bot.onBroadcast(ev, m && m.payload)));
+    ch.on('presence', { event: 'sync' }, () => bot.onPresence());
+    ch.subscribe(st => { if (st === 'SUBSCRIBED') bot.start(); });
+    window.__bot = bot;
+    return bot.key;
+  }, [room, rematchMax]);
+
+  await step('«بوت تجمّع 🤖»: البحث يكول من قبل إن ممكن يلعب بوت، p_bot: true، السيرفر يرجّع opp: \'bot\' = الغرفة كلها «بوت تجمّع 🤖» (الانتظار، العدّ، اللعب، الكشف، النهاية) ويّا البوت الحقيقي، بلا حفظ ولا «سجّل حسابك» ولا صداقة ولا احتفال، جولة ثانية مرة وحدة وبعدها «البوت طلع»', async () => {
+    const h = await mkDuelPage(), b = await mkDuelPage();
+    try {
+      await b.addScriptTag({ content: BOT_LIB });
+      const r1 = await h.evaluate(async room => {
+        const { until, ok, calls, txt } = __t;
+        state.user = { uid: 'u-vsbot', name: 'اسم سري للبوت', coins: 0, gamesPlayed: 3, totalPoints: 50, duelGames: 2, duelWins: 1, duelBest: 400 };
+        window.__duelPollMs = 60;
+        window.__rpcCalls = [];
+        let n = 0;
+        window.__rpcMock = {
+          tajammo_duel_match: () => (++n < 4 ? ok({ status: 'waiting' }) : ok({ status: 'matched', room, role: 'host', secs: 5, opp: 'bot' })),
+          tajammo_duel_unmatch: () => ok({ status: 'cancelled' }),
+          tajammo_record_duel: () => ok({ ok: true, dup: false }), tajammo_duel_members: () => ok([])
+        };
+        const out = {};
+        openDuel(); render();
+        document.querySelector('#duel-random-times .setup-chip[data-s="5"]').click();
+        document.querySelector('#duel-random').click();
+        await until(() => state.screen === 'duel-search' && document.querySelector('.duel-bot-hint'), 3000, 'شاشة البحث');
+        out.searchHint = txt(document.querySelector('.duel-bot-hint'));
+        await until(() => state.screen === 'duel-wait', 4000, 'انطابقنا ويّا البوت');
+        out.keys = [...new Set(calls('tajammo_duel_match').map(c => Object.keys(c).join()))];
+        out.pbot = [...new Set(calls('tajammo_duel_match').map(c => c.p_bot))];
+        out.lobby = { title: txt(document.querySelector('#app .section-title')), hint: txt(document.querySelector('#app .duel-bot-hint')),
+                      vsBot: duel.vsBot, bot: duel.bot, role: duel.role, random: duel.random, secs: txt(document.querySelector('#duel-random-secs')),
+                      human: txt(document.querySelector('#app')).indexOf('لكينالك لاعب') !== -1 };
+        return out;
+      }, R_ROOM7);
+      if (r1.searchHint !== 'إذا ما لكينا أحد خلال ثواني، ممكن يلعب ويّاك «بوت تجمّع 🤖» — برنامج، مو إنسان') throw new Error('سطر البوت بالبحث: ' + r1.searchHint);
+      if (JSON.stringify(r1.keys) !== '["p_ticket,p_ver,p_secs,p_flex,p_bot"]' || JSON.stringify(r1.pbot) !== '[true]') throw new Error('p_bot: ' + JSON.stringify(r1));
+      const lb = r1.lobby;
+      if (lb.title !== 'لكينالك خصم: بوت تجمّع 🤖' || lb.hint.indexOf('مو إنسان') === -1 || !lb.vsBot || lb.bot || lb.role !== 'host' || !lb.random || lb.human || lb.secs.indexOf('٥ ثواني') === -1 || lb.secs.indexOf('اللاعب الثاني') !== -1)
+        throw new Error('شاشة «لكينالك خصم»: ' + JSON.stringify(lb));
+
+      const botKey = await startServerBot(b, R_ROOM7, 1);
+      const r2 = await h.evaluate(async botKey => {
+        const { until, calls, txt } = __t;
+        const out = {};
+        window.__autoH = setInterval(() => { if (duel.phase === 'question' && duel.myPick === null && duel.qs[duel.i]) duelPick(duel.qs[duel.i].c); }, 80);
+        await until(() => duel.phase === 'countdown' || duel.phase === 'question', 8000, 'المبارزة بدت ويّا البوت');
+        out.players = duel.players.map(p => p.key + ':' + p.slot).join();
+        out.count = txt(document.querySelector('#app .panel'));
+        await until(() => duel.phase === 'question', 6000, 'أول سؤال');
+        duel.qs = duel.qs.slice(0, 3);                    // جولة قصيرة بالاختبار
+        out.q = { strip: txt(document.querySelector('.duel-rank')), botFace: !!document.querySelector('.duel-rank .duel-bot-face'),
+                  rx: !!document.querySelector('.duel-rx-btn, #duel-rx') };
+        await until(() => duel.phase === 'reveal', 8000, 'الكشف');
+        out.reveal = { pickers: [...document.querySelectorAll('.duel-picker')].map(x => x.getAttribute('title')),
+                       rv: [...document.querySelectorAll('.duel-rv-item')].map(x => txt(x)) };
+        await until(() => state.screen === 'duel-end', 30000, 'نهاية الجولة');
+        const rows = () => [...document.querySelectorAll('.duel-ranklist .duel-rankrow')].map(rw => txt(rw.querySelector('.duel-rankname > span')));
+        out.end = { rows: rows(), botFace: !!document.querySelector('.duel-ranklist .duel-bot-face'),
+                    note: txt(document.querySelector('.duel-bot-note')), rec: !!document.querySelector('.duel-rec'),
+                    signin: !!document.querySelector('#duel-signin'), fr: document.querySelectorAll('.duel-fr, [data-fr-add]').length,
+                    again: txt(document.querySelector('#duel-again')), next: txt(document.querySelector('#duel-next')),
+                    recCalls: calls('tajammo_record_duel').length, fx: duel.fxDue, recState: duel.rec, pending: duel.pending,
+                    botScore: duel.scores[botKey], games: state.user.duelGames,
+                    leaksName: txt(document.querySelector('.duel-ranklist').closest('.panel')).indexOf('اسم سري') !== -1,
+                    human: /لاعب ٢|كمبيوتر/.test(txt(document.querySelector('.duel-ranklist').closest('.panel'))) };
+        /* «🔁 جولة ثانية»: البوت يصوّت بعد ما نضغط (مو قبل) */
+        const round1 = duel.round;
+        document.querySelector('#duel-again').click();
+        await until(() => duel.round === round1 + 1 && duel.phase === 'question', 15000, 'الجولة الثانية ويّا البوت');
+        duel.qs = duel.qs.slice(0, 2);
+        await until(() => state.screen === 'duel-end' && duel.round === round1 + 1, 25000, 'نهاية الجولة الثانية');
+        out.re = { rows: rows(), recCalls: calls('tajammo_record_duel').length, note: txt(document.querySelector('.duel-bot-note')) };
+        /* مرة ثانية: البوت خلّص جولاته — يكول bye ويطلع، والزر «البوت طلع» */
+        document.querySelector('#duel-again').click();
+        await until(() => duel.gone[botKey], 8000, 'البوت يطلع بعد جولتين');
+        await until(() => txt(document.querySelector('#duel-again')) === 'البوت طلع', 3000, 'زر «البوت طلع»');
+        out.after = { again: txt(document.querySelector('#duel-again')), disabled: document.querySelector('#duel-again').disabled, round: duel.round - round1 };
+        clearInterval(window.__autoH);
+        duelHome();
+        out.home = { vsBot: duel.vsBot, random: duel.random };
+        return out;
+      }, botKey);
+      const bt = await b.evaluate(() => ({ done: window.__botDone, sent: window.__botSent.map(m => m.event),
+                                           ans: window.__botSent.filter(m => m.event === 'ans').map(m => m.payload) }));
+      if (!/^host-[a-z0-9]+:1,/.test(r2.players) || r2.players.split(',')[1] !== botKey + ':2' || r2.players.split(',').length !== 2)
+        throw new Error('اللاعبين: ' + r2.players);
+      if (r2.count.indexOf('ضد بوت تجمّع 🤖') === -1 || r2.count.indexOf('لاعبين') !== -1) throw new Error('العدّ: ' + r2.count);
+      if (r2.q.strip.indexOf('بوت تجمّع 🤖') === -1 || r2.q.strip.indexOf('لاعب ٢') !== -1 || !r2.q.botFace) throw new Error('شريط الترتيب: ' + JSON.stringify(r2.q));
+      if (!r2.reveal.pickers.includes('بوت تجمّع 🤖') || r2.reveal.pickers.some(t => /لاعب|كمبيوتر/.test(t))) throw new Error('الكشف: ' + JSON.stringify(r2.reveal));
+      const e = r2.end;
+      if (JSON.stringify(e.rows.slice().sort()) !== JSON.stringify(['أنت', 'بوت تجمّع 🤖'].sort()) || !e.botFace) throw new Error('الترتيب النهائي: ' + JSON.stringify(e.rows));
+      if (e.note !== 'لعبت ضد بوت تجمّع — النتيجة ما تنحسب بإحصائياتك' || e.rec || e.signin || e.fr || e.recCalls || e.fx || e.recState || e.pending || e.games !== 2 || e.leaksName || e.human)
+        throw new Error('نهاية البوت (لازم بلا حفظ/صداقة/احتفال): ' + JSON.stringify(e));
+      if (e.again.indexOf('جولة ثانية') === -1 || e.next.indexOf('لاعب جديد') === -1) throw new Error('أزرار النهاية: ' + JSON.stringify(e));
+      if (!(e.botScore >= 0 && e.botScore <= 3 * 200)) throw new Error('سكور البوت: ' + e.botScore);
+      if (r2.re.recCalls || JSON.stringify(r2.re.rows.slice().sort()) !== JSON.stringify(['أنت', 'بوت تجمّع 🤖'].sort()) || r2.re.note.indexOf('بوت تجمّع') === -1)
+        throw new Error('الجولة الثانية: ' + JSON.stringify(r2.re));
+      if (r2.after.again !== 'البوت طلع' || r2.after.round !== 1) throw new Error('بعد ما طلع البوت: ' + JSON.stringify(r2.after));
+      if (r2.home.vsBot || r2.home.random) throw new Error('العلامة ما تصفّرت: ' + JSON.stringify(r2.home));
+      /* البوت: جاوب كل سؤال بالجولتين (٣ + ٢)، مرة وحدة لكل سؤال، وطلع بـbye */
+      if (bt.ans.length !== 5 || bt.ans.some(a => a.from !== botKey || !(a.pick >= 0 && a.pick <= 2)) || !bt.sent.includes('bye'))
+        throw new Error('البوت: ' + JSON.stringify(bt));
+      if (!bt.done || bt.done.rounds !== 2 || bt.done.outcome === 'error' || bt.done.outcome === 'no_host') throw new Error('نتيجة البوت: ' + JSON.stringify(bt.done));
+    } finally {
+      await h.evaluate(() => { clearInterval(window.__autoH); }).catch(() => {});
+      await h.close(); await b.close();
+    }
+  });
+
+  await step('«بوت تجمّع 🤖»: opp لازم \'bot\' بالضبط (غيرها = لاعب عادي)، والسيرفر اللي ما يعرف p_bot («الدالة مو موجودة») = نعيد بلاه وننساه بالجلسة وسطر البوت يختفي — البحث ما ينكسر', async () => {
+    const p = await mkDuelPage();
+    try {
+      const r = await p.evaluate(async () => {
+        const { until, ok, err, calls, txt } = __t;
+        const room = 'abcdefabcdefabcdefabcdefabcdef12';
+        const out = {};
+        out.of = [duelMatchOf({ status: 'matched', room, role: 'host', opp: 'bot' }), duelMatchOf({ status: 'matched', room, role: 'host' }),
+                  duelMatchOf({ status: 'matched', room, role: 'host', opp: 'Bot' }), duelMatchOf({ status: 'matched', room, role: 'guest', opp: true })].map(m => m && m.bot);
+        /* علامة محلية: خصم مو بوت يبقى «لاعب ٢» */
+        duel.myKey = 'host-me'; duel.vsBot = false;
+        out.plain = duelLabelText({ key: 'guest-x', slot: 2 });
+        duel.vsBot = true;
+        out.bot = [duelLabelText({ key: 'guest-x', slot: 2 }), duelLabelText({ key: 'host-me', slot: 1 }), duelPFace({ key: 'guest-x', slot: 2, look: null }, 30).indexOf('🤖') !== -1];
+        duel.vsBot = false; duel.myKey = '';
+        window.__duelPollMs = 60; window.__duelSearchMs = 30000;
+        window.__rpcCalls = [];
+        window.__rpcMock = {
+          tajammo_duel_match: q => (Object.prototype.hasOwnProperty.call(q, 'p_bot')
+            ? err('Could not find the function public.tajammo_duel_match(p_bot, p_flex, p_secs, p_ticket, p_ver) in the schema cache')
+            : ok({ status: 'waiting' })),
+          tajammo_duel_unmatch: () => ok({ status: 'cancelled' })
+        };
+        openDuel(); render();
+        document.querySelector('#duel-random').click();
+        await until(() => state.screen === 'duel-search' && calls('tajammo_duel_match').length >= 4, 4000, 'البحث يكمل بلا p_bot');
+        out.keys = calls('tajammo_duel_match').map(c => Object.keys(c).join());
+        out.searching = duel.search && duel.search.phase;
+        duelHome(); openDuel(); render();
+        document.querySelector('#duel-random').click();
+        await until(() => state.screen === 'duel-search' && calls('tajammo_duel_match').length >= 6, 4000, 'بحث ثاني');
+        out.hint = !!document.querySelector('.duel-bot-hint');
+        out.keys2 = calls('tajammo_duel_match').slice(4).map(c => Object.keys(c).join());
+        duelHome();
+        return out;
+      });
+      if (JSON.stringify(r.of) !== '[true,false,false,false]') throw new Error('duelMatchOf.bot: ' + JSON.stringify(r.of));
+      if (r.plain !== 'لاعب ٢' || JSON.stringify(r.bot) !== '["بوت تجمّع 🤖","أنت",true]') throw new Error('الأسماء: ' + JSON.stringify(r));
+      const K4 = 'p_ticket,p_ver,p_secs,p_flex';
+      if (r.keys[0] !== K4 + ',p_bot' || r.keys.slice(1).some(k => k !== K4) || r.searching !== 'searching') throw new Error('الرجوع بلا p_bot: ' + JSON.stringify(r));
+      if (r.hint || r.keys2.some(k => k !== K4)) throw new Error('بعد ما نسينا p_bot: ' + JSON.stringify(r));
+    } finally {
+      await p.close();
+    }
   });
 
   await step('ضد الكمبيوتر: إعلان قبل البحث بس، لعبة كاملة بالجهاز بلا نت ولا قناة بالوقت اللي اختاره، «كمبيوتر 🤖» بكل مكان، بلا حفظ ولا صداقة ولا «سجّل حسابك»، جولة ثانية بلا إعلان وبنفس الوقت، «🎲 دوّر على لاعب»، وشطارته (٦٥٪–٨٥٪) وسرعته (١٥٪–٦٠٪ من الوقت، ٠٫٨ ثانية لحد الوقت − ٠٫٣)', async () => {

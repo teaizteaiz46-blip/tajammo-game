@@ -129,6 +129,19 @@
  * حسابك»، ولا إعلان قبله (بس لعباته تنحسب بإعلان «كل ٣ لعبات» — شوف
  * «إعلان بين اللعبات»).
  *
+ * «بوت تجمّع 🤖» (بوت السيرفر — docs/duel-bot-design): غير الكمبيوتر. إذا ماكو إنسان (لاعب أو
+ * فريق) خلال ~١٠ ثواني من البحث، السيرفر نفسه ياخذ تذكرتنا ويطابقنا ويّا برنامج يلعب من خادمنا
+ * (دالة tajammo-duel-bot)، بغرفة عشوائية عادية: إحنا صاحب الغرفة وهو ضيف. نكول للسيرفر «أكدر
+ * أعرض البوت» بـp_bot: true (النسخ القديمة ما تكولها، فالسيرفر أبداً ما يطابقها ويّا البوت —
+ * ما تعرف تكتب عليه إنه بوت). والسيرفر يرجّع opp: 'bot' ويّا «انطابقت» (من match أو unmatch) —
+ * العلامة duel.vsBot من هالجواب بس، مو من القناة (أي أحد يكدر يدز على القناة). بالغرفة كلها
+ * الخصم «بوت تجمّع 🤖» بوجه روبوت (الانتظار، اللعب، الكشف، الترتيب، النهاية) — ما يبين إنسان
+ * أبداً. وشاشة البحث تكول من قبل إن ممكن يلعب ويّانا بوت. النتيجة ما تنحسب (لا record_duel، لا
+ * «سجّل حسابك»، لا صداقة/بلاغ/حظر، لا احتفال فوز)، ولعبته تنحسب بإعلان «كل ٣ لعبات» مثل
+ * الكمبيوتر. «🔁 جولة ثانية» نفس التصويت العادي — البوت يصوّت بس بعد ما نضغط، ومرة وحدة.
+ * إذا السيرفر ما يعرف p_bot بعد (bot.sql ما انطبق: «الدالة مو موجودة») نعيد بلاه وننسى
+ * العلامة لهاي الجلسة — البحث ما ينكسر.
+ *
  * الخطر اللي قبلناه ويّا العشوائي (زايد على اللي فوق):
  *  - الغريب اللي ينطابق ويّاك يدز على قناتكم، فيكدر يخربط لعبتكم أنتم
  *    الاثنين بس (رسائل مزيّفة، مثل «اللي يدز على القناة» فوق) — ونتيجته
@@ -372,6 +385,7 @@ const duel = {
   room: '',            // رقم الغرفة العشوائية (٣٢ hex)
   bot: false,          // نلعب ضد الكمبيوتر — بالجهاز بس
   botP: 0,             // احتمال الكمبيوتر يجاوب صح بهاي الجولة
+  vsBot: false,        // الغرفة العشوائية ويّا «بوت تجمّع 🤖» (السيرفر رجّع opp: 'bot') — شوف فوق
   search: null,        // البحث: {ticket, secs, startedAt, lost, phase: ad|searching|ending|none|error, stage: strict|offer|wide, wideAt, ...}
   searchNote: '',      // سطر صغير فوق البحث (مثلاً «اللاعب الثاني ما وصل»)
   randomBudget: null,  // الغرفة العشوائية قبل ما تبدي: {since, lost, wideAt} من البحث — إذا ما زبطت نكمل بنفس الوقت والمرحلة
@@ -514,8 +528,17 @@ function duelFace(look, size, slot){
 }
 
 /* الكمبيوتر: بس إذا هاي لعبة كمبيوتر (علامة محلية) — مفتاح 'bot-1' من
-   قناة حقيقية يبقى لاعب عادي */
-function duelIsBot(p){ return !!(duel.bot && p && p.key === DUEL_BOT_KEY); }
+   قناة حقيقية يبقى لاعب عادي. «بوت تجمّع 🤖»: بغرفة السيرفر كال عنها opp: 'bot'
+   (duel.vsBot)، كل واحد غيري هو البوت (الغرفة ٢، ورقمها يعرفه السيرفر وإحنا بس) */
+function duelIsBot(p){
+  if(!p) return false;
+  if(duel.bot) return p.key === DUEL_BOT_KEY;
+  return !!(duel.vsBot && p.key !== duel.myKey);
+}
+/* اسم الخصم البرنامج: الكمبيوتر بالجهاز، أو بوت السيرفر */
+function duelBotName(){ return duel.vsBot ? 'بوت تجمّع 🤖' : 'كمبيوتر 🤖'; }
+/* لعبة ما تنحسب: ضد الكمبيوتر أو ضد البوت */
+function duelVsProgram(){ return !!(duel.bot || duel.vsBot); }
 
 /* وجه اللاعب بالقوائم: الكمبيوتر دايماً روبوت، والباقين مثل duelFace */
 function duelPFace(p, size){
@@ -587,7 +610,7 @@ function duelPlayer(key){ return duel.players.find(p => p.key === key) || null; 
 function duelActivePlayers(){ return duel.players.filter(p => !duel.gone[p.key]); }
 /* اسم اللاعب كنص سادة — أبداً بلا «اسم الأصدقاء» («أنت» / «كمبيوتر 🤖» / «لاعب N»):
    للـtitle (بعد escapeAttr)، وتأكيد الحظر، ونافذة البلاغ */
-function duelLabelText(p){ return p.key === duel.myKey ? 'أنت' : duelIsBot(p) ? 'كمبيوتر 🤖' : 'لاعب ' + duelNum(p.slot); }
+function duelLabelText(p){ return p.key === duel.myKey ? 'أنت' : duelIsBot(p) ? duelBotName() : 'لاعب ' + duelNum(p.slot); }
 /* الاسم القديم — نفس duelLabelText (صفحة الفريق والاختبارات تناديه) */
 function duelLabel(p){ return duelLabelText(p); }
 
@@ -597,7 +620,7 @@ function duelLabel(p){ return duelLabelText(p); }
    مكان جديد يستعملها ما يطلّع اسم أثناء اللعب. الاسم من السيرفر — يتهرّب */
 function duelLabelHtml(p){
   if(p.key === duel.myKey) return 'أنت';
-  if(duelIsBot(p)) return 'كمبيوتر 🤖';
+  if(duelIsBot(p)) return duelBotName();
   const name = duelShownName(p);
   if(name) return `<bdi class="duel-name">${escapeHtml(name)}</bdi> <span class="duel-slot-chip">${duelNum(p.slot)}</span>`;
   return 'لاعب ' + duelNum(p.slot);
@@ -1220,6 +1243,7 @@ function leaveDuel(){
   duel.randomBudget = null;  // duelRandomLost تقراه قبل ما تنادي هاي
   duel.bot = false;
   duel.botP = 0;
+  duel.vsBot = false;
   duel.busyRandom = false;
   duelRestoreHomePick();
   /* ردود الفعل: القائمة والفقاعات والعدّادات والتسكيت إلها هاي الغرفة بس */
@@ -1514,7 +1538,7 @@ function duelHostAfterChange(){
     /* 🔥 الباقين طلعوا بنص الجولة والفوز إله (ما يوصل duelShowEnd): لعب وخلّصها — ينحسب
        لعب اليوم. قبل أول سؤال (الانتظار أو العد التنازلي) ما ينحسب */
     if((duel.phase === 'question' || duel.phase === 'reveal') && typeof streakBump === 'function') streakBump();
-    duelEndForMe('كل اللاعبين طلعوا — الفوز إلك 🏆');
+    duelEndForMe(duel.vsBot ? 'بوت تجمّع طلع — انتهت المبارزة' : 'كل اللاعبين طلعوا — الفوز إلك 🏆');
     /* نسد الاتصال: اللي يرجع بعدين يعرف إن اللعبة انتهت بدل ما يبقى ينتظر */
     duelDropChannel();
     return;
@@ -1976,7 +2000,7 @@ function duelShowEnd(){
   duel.againWait = false;
   duel.endGone = Object.assign({}, duel.gone);
   duelResetRoundEnd();
-  if(!duel.bot) duelStartRecord();             // ضد الكمبيوتر ما ينحسب بالإحصائيات
+  if(!duelVsProgram()) duelStartRecord();      // ضد الكمبيوتر أو البوت ما ينحسب بالإحصائيات
   /* كل ٣ لعبات إعلان (شوف «إعلان بين اللعبات») — القرار قبل الرسم، حتى البطاقة
      تنرسم مقفولة إذا أكو إعلان */
   const ad = duelEndAd();
@@ -1984,7 +2008,7 @@ function duelShowEnd(){
   if(typeof streakBump === 'function') streakBump();
   const first = duelPlace(duelPlayer(duel.myKey)) === 1;
   /* احتفال الفوز: بس ضد ناس حقيقيين (التعادل على الأول ينحسب فوز — مثل السيرفر) */
-  duel.fxDue = first && !duel.bot;
+  duel.fxDue = first && !duelVsProgram();
   duel.voteSig = '';
   duelScreen('duel-end');
   if(first) playTick(1180);
@@ -2073,7 +2097,7 @@ function duelMyResult(){
 }
 
 function duelStartRecord(){
-  if(duel.bot) return;                         // احتياط: الكمبيوتر ما ينحفظ أبداً
+  if(duelVsProgram()) return;                  // احتياط: الكمبيوتر والبوت ما ينحفظون أبداً
   const res = duelMyResult();
   if(!res) return;
   if(!res.proof){
@@ -2537,7 +2561,7 @@ function duelRecHtml(){
   if(!r || r.gid !== duel.gid) return '';
   if(r.status === 'signin'){
     /* فاز وهو بلا حساب: سطر قصير يوضّح شنو يضيع (بلا ضغط زايد) */
-    const won = !duel.bot && duelPlace(duelPlayer(duel.myKey)) === 1;
+    const won = !duelVsProgram() && duelPlace(duelPlayer(duel.myKey)) === 1;
     return `<div class="reward-line muted duel-rec">
       ${won ? '<div class="duel-prog-win">🏆 سجّل حسابك حتى ينحسب فوزك</div>' : ''}
       إذا تريد تسجّل سكورك وتضيف اللاعبين لقائمة أصدقائك، سجّل حسابك
@@ -2711,12 +2735,29 @@ function duelSearchClear(s){
 }
 
 /* رد السيرفر «انطابقت»: رقم غرفة بالشكل الصحيح ودور معروف — أي شي ثاني = null.
-   secs: وقت السؤال اللي قرره السيرفر إذا من الخيارات، وإلا ٠ (ناخذ اختياري) */
+   secs: وقت السؤال اللي قرره السيرفر إذا من الخيارات، وإلا ٠ (ناخذ اختياري).
+   bot: الخصم «بوت تجمّع 🤖» (opp: 'bot' بالضبط) — من هنا بس، مو من القناة */
 function duelMatchOf(data){
   if(!data || typeof data !== 'object' || data.status !== 'matched') return null;
   if(typeof data.room !== 'string' || !DUEL_ROOM_RE.test(data.room)) return null;
   if(data.role !== 'host' && data.role !== 'guest') return null;
-  return { room: data.room, role: data.role, secs: duelValidSeconds(data.secs) };
+  return { room: data.room, role: data.role, secs: duelValidSeconds(data.secs), bot: data.opp === 'bot' };
+}
+
+/* «أكدر أعرض البوت» (p_bot) — إلا إذا السيرفر كال «الدالة مو موجودة» (bot.sql بعده ما انطبق):
+   وقتها ننساها لهاي الجلسة ونسأل بالمعاملات القديمة. مرة وحدة، ما نرجع نجرّب */
+let duelBotParam = true;
+function duelNoSuchFn(e){ return /PGRST202|could not find the function/i.test(String((e && e.message) || '')); }
+async function duelMatchRpc(s){
+  const args = { p_ticket: s.ticket, p_ver: DUEL_PROTO_VER, p_secs: s.secs, p_flex: s.stage === 'wide' };
+  if(duelBotParam){
+    try{ return await tajammoRpc('tajammo_duel_match', Object.assign({}, args, { p_bot: true })); }
+    catch(e){
+      if(!duelNoSuchFn(e)) throw e;
+      duelBotParam = false;
+    }
+  }
+  return tajammoRpc('tajammo_duel_match', args);
 }
 
 /* نطلع من الطابور — أفضل محاولة: الخطأ يرجع null */
@@ -2738,7 +2779,7 @@ function duelSearchTake(s, data){
   /* وقت السؤال: اللي قرره السيرفر (يمكن غير اللي اخترته إذا واحد منّا وسّع)،
      وإلا اللي اخترته */
   const secs = m.secs || s.secs;
-  if(m.role === 'host') duelRandomHost(m.room, budget, secs); else duelRandomJoin(m.room, budget, secs);
+  if(m.role === 'host') duelRandomHost(m.room, budget, secs, m.bot); else duelRandomJoin(m.room, budget, secs, m.bot);
   return true;
 }
 
@@ -2750,7 +2791,7 @@ async function duelSearchPoll(s){
   s.inflight = true;
   s.kick = false;
   let data = null, failed = false;
-  try{ data = await tajammoRpc('tajammo_duel_match', { p_ticket: s.ticket, p_ver: DUEL_PROTO_VER, p_secs: s.secs, p_flex: s.stage === 'wide' }); }
+  try{ data = await duelMatchRpc(s); }
   catch(e){ failed = true; }
   s.inflight = false;
   if(duelSearchTake(s, data)) return;
@@ -2831,9 +2872,10 @@ function duelSearchCancel(){
 /* الغرفة اللي انطابقنا بيها: ٢ لاعبين، أسئلة عامة، ووقت اللعبة (secs — من
    السيرفر أو اختياري). صاحب الغرفة يدزه برسالة البداية؛ الضيف ياخذه منها بعدين
    (مثل غرف الكود) */
-function duelRandomRoom(room, budget, secs){
+function duelRandomRoom(room, budget, secs, bot){
   duel.random = true;
   duel.room = room;
+  duel.vsBot = !!bot;          // من جواب السيرفر (duelMatchOf) — leaveDuel يصفّره
   duel.randomBudget = budget || null;
   duelStashHomePick();
   duel.section = 'general';
@@ -2854,23 +2896,25 @@ function duelRandomStill(room, role){
      يدوّرون للأبد بلا ما يطلعلهم الكمبيوتر */
 function duelRandomLost(self){
   const b = duel.randomBudget;                   // قبل leaveDuel (duelSearchOpen) — تصفّره
+  /* ويّا البوت: «البوت ما وصل» — مو «اللاعب الثاني» (ما يبين إنسان حتى بهاي) */
+  const who = duel.vsBot ? 'البوت ما وصل' : 'اللاعب الثاني ما وصل';
   if(self){ duelSearchOpen('error', '', null); return; }
-  if(!b){ duelSearchStart('اللاعب الثاني ما وصل — ندوّرلك على غيره', false); return; }
+  if(!b){ duelSearchStart(who + ' — ندوّرلك على غيره', false); return; }
   const lost = b.lost + 1;
   /* وين جان يخلص البحث: ١٠ ثواني بعد «وسّع»، أو البحث كله إذا ما وسّع */
   const endsAt = b.wideAt ? b.wideAt + duelWideMs() : b.since + duelSearchTotalMs();
   if(lost >= DUEL_RANDOM_MAX_LOST || Date.now() >= endsAt){
-    duelSearchOpen('none', 'اللاعب الثاني ما وصل', null);
+    duelSearchOpen('none', who, null);
     return;
   }
-  duelSearchStart('اللاعب الثاني ما وصل — ندوّرلك على غيره', false, { since: b.since, lost, wideAt: b.wideAt || 0 });
+  duelSearchStart(who + ' — ندوّرلك على غيره', false, { since: b.since, lost, wideAt: b.wideAt || 0 });
 }
 
 /* انطابقنا وأنا صاحب الغرفة: مثل duelHost، بس بلا كود وبلا فحص «الكود
    محجوز» — الثاني ممكن يكون بالقناة قبلي، وهذا المتوقع */
-async function duelRandomHost(room, budget, secs){
+async function duelRandomHost(room, budget, secs, bot){
   duelEnterWait('host', '');
-  duelRandomRoom(room, budget, secs);
+  duelRandomRoom(room, budget, secs, bot);
   render();                                      // «لكينالك لاعب!» (مو «جاري فتح الغرفة»)
   await duelMakeProof();                         // رمز هاي الغرفة — قبل ما نعلن وجودنا
   if(!duelRandomStill(room, 'host') || state.screen !== 'duel-wait') return;    // لغى
@@ -2892,9 +2936,9 @@ async function duelRandomHost(room, budget, secs){
 }
 
 /* انطابقنا وأنا ضيف: مثل duelJoin بلا كود، ومهلة لقاء صاحب الغرفة أطول */
-async function duelRandomJoin(room, budget, secs){
+async function duelRandomJoin(room, budget, secs, bot){
   duelEnterWait('guest', '');
-  duelRandomRoom(room, budget, secs);
+  duelRandomRoom(room, budget, secs, bot);
   render();
   await duelMakeProof();
   if(!duelRandomStill(room, 'guest') || state.screen !== 'duel-wait') return;
@@ -3113,6 +3157,7 @@ function renderDuelSearch(){
       ${ending ? '' : `<div class="duel-search-secs display" id="duel-search-secs">${duelNum(s ? duelSearchElapsed(s) : 0)}</div>`}
       ${note}
       <div class="section-sub duel-search-info">أسئلة عامة · ⏱️ ${wide ? 'الوقت يتحدد لمن نلكى لاعب' : duelSecsText(mine) + ' لكل سؤال'} · ${vs}</div>
+      ${ending || !duelBotParam ? '' : '<div class="section-sub duel-bot-hint">إذا ما لكينا أحد خلال ثواني، ممكن يلعب ويّاك «بوت تجمّع 🤖» — برنامج، مو إنسان</div>'}
       ${offer ? `<div class="duel-widen">
         <div class="duel-widen-title">ما لكينا أحد اختار ${duelSecsText(mine)} هسه</div>
         <div class="section-sub">نكمل ندوّر على ${duelSecsText(mine)}، أو وسّع البحث للي اختاروا وقت ثاني — وقت السؤال ممكن يطلع غيره</div>
@@ -3214,7 +3259,7 @@ function duelRxOn(){ return duelRxRemote.on && !duelRxLocalOff(); }
    (فوك المربعات)، '' = ماكو: الكمبيوتر، «لكينالك لاعب!»، طلع/انقطع، أو مو منّا */
 function duelRxMode(){
   /* endReason: الغرفة خلصت عندي (صاحبها راح، انقطع الاتصال نهائياً...) — ماكو ردود فعل بعد */
-  if(duel.bot || !duel.channel || !duel.role || duel.endReason) return '';
+  if(duelVsProgram() || !duel.channel || !duel.role || duel.endReason) return '';
   if(!duelPlayer(duel.myKey) || duel.gone[duel.myKey]) return '';
   if(duel.phase === 'waiting')
     return (state.screen === 'duel-wait' && !duel.random && (duel.role === 'host' || duel.accepted)) ? 'lane' : '';
@@ -3298,7 +3343,7 @@ function duelOnRx(p){
   if(typeof from !== 'string' || !DUEL_KEY_RE.test(from) || from === duel.myKey) return;
   const pl = duelPlayer(from);
   if(!pl || duel.gone[from] || duel.rx.muted[from] || duelIsBot(pl)) return;
-  if(duel.bot || duel.inAd || duel.endReason) return;
+  if(duelVsProgram() || duel.inAd || duel.endReason) return;
   if(['waiting', 'countdown', 'question', 'reveal', 'end'].indexOf(duel.phase) === -1) return;
   if(duel.phase === 'waiting' && duel.random) return;           // «لكينالك لاعب!»
   /* حتى لو بعدني أفكر بالسؤال: تطلع (شوف راس القسم) */
@@ -3707,7 +3752,7 @@ function duelRxPlaceSheet(){
 /* «🔇 سكّت» جنب كل لاعب بالنتيجة (حتى الضيف — بلا حساب): بس إذا نسخته تعرف ردود الفعل
    وموجود، أو إذا مسكّت أصلاً (حتى يكدر يرجّعه) */
 function duelRxMuteRowHtml(p){
-  if(!duelRxRemote.on || duel.bot || duel.endReason || !p || p.key === duel.myKey || duelIsBot(p)) return '';
+  if(!duelRxRemote.on || duelVsProgram() || duel.endReason || !p || p.key === duel.myKey || duelIsBot(p)) return '';
   const muted = !!duel.rx.muted[p.key];
   if(!muted && !duelRxPeers().some(o => o.key === p.key)) return '';
   return `<span class="duel-rxmod"><button type="button" class="btn btn-ghost btn-sm btn-mute${muted ? ' on' : ''}" data-rx-mute="${escapeAttr(p.key)}" aria-pressed="${muted}"${duel.againWait ? ' disabled' : ''}>${muted ? '🔇 مسكّت' : '🔇 سكّت'}</button>${muted ? '<span class="mute-note">ما تطلعلك ردوده</span>' : ''}</span>`;
@@ -3737,10 +3782,12 @@ function renderDuelWait(){
      فهو وقت الثاني، ونكولها حتى ما يتفاجأ */
   if(duel.random){
     const secs = duelClampSeconds(duel.qSeconds);
-    const theirs = secs !== duelClampSeconds(duel.randomSeconds);
+    const theirs = !duel.vsBot && secs !== duelClampSeconds(duel.randomSeconds);
+    /* ويّا البوت: من أول لحظة مكتوب إنه بوت — مو «لكينالك لاعب!» */
     const w = el(`<div class="panel duel-search" style="text-align:center;">
-      <div class="duel-search-icon" aria-hidden="true">🎲</div>
-      <div class="section-title" style="justify-content:center;">لكينالك لاعب! 🎉</div>
+      <div class="duel-search-icon" aria-hidden="true">${duel.vsBot ? '🤖' : '🎲'}</div>
+      <div class="section-title" style="justify-content:center;">${duel.vsBot ? 'لكينالك خصم: بوت تجمّع 🤖' : 'لكينالك لاعب! 🎉'}</div>
+      ${duel.vsBot ? '<div class="section-sub duel-bot-hint">برنامج يلعب من خادمنا، مو إنسان — النتيجة ما تنحسب بإحصائياتك</div>' : ''}
       <div class="duel-random-secs" id="duel-random-secs">⏱️ ${duelSecsText(secs)} لكل سؤال${theirs ? ' <small>(وقت اللاعب الثاني)</small>' : ''}</div>
       <div class="section-sub">نجهّز المبارزة <span class="duel-dots"></span></div>
       <div class="btn-row" style="justify-content:center;"><button class="btn btn-ghost" id="duel-cancel">إلغاء</button></div>
@@ -3881,7 +3928,7 @@ function renderDuelPlay(){
     return duelRxDecorate(el(`<div>
       ${duelRankStrip()}
       <div class="panel" style="text-align:center;">
-        <div class="section-sub">${duelNum(DUEL_Q_COUNT)} أسئلة · ${duelSecsText(duelClampSeconds(duel.qSeconds))} لكل سؤال · ${duel.bot ? 'ضد الكمبيوتر 🤖' : duelNum(duel.players.length) + ' لاعبين'}</div>
+        <div class="section-sub">${duelNum(DUEL_Q_COUNT)} أسئلة · ${duelSecsText(duelClampSeconds(duel.qSeconds))} لكل سؤال · ${duel.bot ? 'ضد الكمبيوتر 🤖' : duel.vsBot ? 'ضد بوت تجمّع 🤖' : duelNum(duel.players.length) + ' لاعبين'}</div>
         <div class="duel-count display" id="duel-count">${duel.countdownLeft > 0 ? duelNum(duel.countdownLeft) : 'يلا!'}</div>
         <div class="section-sub">جهّز نفسك...</div>
       </div>
@@ -3920,8 +3967,8 @@ function renderDuelPlay(){
     status = `<div class="duel-status">${mine} — جاوبوا صح ${duelNum(correct)} من ${duelNum(Object.keys(picks).length)}</div>
       ${duelRevealListHtml(picks)}`;
   } else if(myPick !== null){
-    status = `<div class="duel-status">${myPick === -1 ? 'خلص الوقت ⏱️' : 'تم ✓'} — ${duel.bot ? 'ننتظر الكمبيوتر' : 'ننتظر الباقين'}...
-      ${duel.role === 'host' && !duel.bot ? `<br><small id="duel-answered">${duelAnsweredText()}</small>` : ''}</div>`;
+    status = `<div class="duel-status">${myPick === -1 ? 'خلص الوقت ⏱️' : 'تم ✓'} — ${duel.bot ? 'ننتظر الكمبيوتر' : duel.vsBot ? 'ننتظر البوت' : 'ننتظر الباقين'}...
+      ${duel.role === 'host' && !duelVsProgram() ? `<br><small id="duel-answered">${duelAnsweredText()}</small>` : ''}</div>`;
   }
 
   const wrap = el(`<div>
@@ -3964,7 +4011,7 @@ function renderDuelEnd(){
     if(v.oldHost){
       againHtml = oldText();                     // صاحب غرفة قديم: هو بس يبدي (مثل قبل)
     } else {
-      const label = duel.againWait ? '...لحظة' : !canAgain ? 'ما بقى لاعبين'
+      const label = duel.againWait ? '...لحظة' : !canAgain ? (duel.vsBot ? 'البوت طلع' : 'ما بقى لاعبين')
         : !v.mine ? '🔁 جولة ثانية'
         : v.waiting > 0 ? `⏳ ينتظر ${duelNum(v.waiting)} من ${duelNum(v.total)}` : '...لحظة';
       againHtml = `<button class="btn btn-gold" id="duel-again" ${canAgain && !duel.againWait && !v.mine ? '' : 'disabled'}>${label}</button>`;
@@ -3986,9 +4033,10 @@ function renderDuelEnd(){
   const wrap = el(`<div class="panel${duelRxHostCls()}" style="text-align:center;">
     ${duelRxBtnHtml(true)}
     <div class="section-title" style="justify-content:center; font-size:24px;">${title}</div>
-    ${duelRankListHtml(!duel.bot)}
-    ${duel.bot ? '<div class="reward-line muted duel-bot-note">لعبت ضد الكمبيوتر — النتيجة ما تنحسب بإحصائياتك</div>' : duelRecHtml()}
-    ${duel.frMsg && !duel.bot ? `<div class="section-sub duel-error">${escapeAttr(duel.frMsg)}</div>` : ''}
+    ${duelRankListHtml(!duelVsProgram())}
+    ${duel.bot ? '<div class="reward-line muted duel-bot-note">لعبت ضد الكمبيوتر — النتيجة ما تنحسب بإحصائياتك</div>'
+      : duel.vsBot ? '<div class="reward-line muted duel-bot-note">لعبت ضد بوت تجمّع — النتيجة ما تنحسب بإحصائياتك</div>' : duelRecHtml()}
+    ${duel.frMsg && !duelVsProgram() ? `<div class="section-sub duel-error">${escapeAttr(duel.frMsg)}</div>` : ''}
     ${typeof streakEndLine === 'function' ? streakEndLine() : ''}
     ${voteHint}
     <div class="btn-row" style="justify-content:center;">

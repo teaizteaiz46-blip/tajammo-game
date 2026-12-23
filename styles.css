@@ -909,6 +909,8 @@
   /* الكمبيوتر: وجه روبوت ثابت، وسطر «ما تنحسب» */
   .avatar.duel-bot-face{background:var(--bg-2); border-color:var(--gold-dim);}
   .duel-bot-note{margin:4px auto 10px;}
+  /* «بوت تجمّع 🤖»: سطر الإفصاح بشاشة البحث ولمن ينطابق — واضح، مو مخفي */
+  .duel-bot-hint{color:var(--ivory); font-size:13px; margin:8px auto 4px; max-width:340px;}
   /* المقاعد بشاشة الانتظار */
   .duel-lobby{display:flex; flex-wrap:wrap; justify-content:center; gap:10px; margin:6px 0 8px;}
   .duel-seat{flex:0 0 82px; display:flex; flex-direction:column; align-items:center; gap:4px; padding:10px 4px; border-radius:14px;
