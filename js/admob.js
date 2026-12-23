@@ -129,7 +129,14 @@ async function initAdMob(){
     await requestTrackingPermission();
     watchTrackingPermission();
 
-    await AdMob.initialize({});
+    /* من الإضافة 8.2: initialize بأندرويد ممكن ترفض إذا واجهة التطبيق بعدها
+       ما جاهزة (تنتظر ٥ ثواني) — نعيد مرة وحدة بدل ما تنطفي الإعلانات للجلسة كلها */
+    try{ await AdMob.initialize({}); }
+    catch(e){
+      console.warn('تشغيل الإعلانات فشل، نعيد المحاولة', e);
+      await new Promise(r => setTimeout(r, 3000));
+      await AdMob.initialize({});
+    }
     admobReady = true;
     showBannerAd();
   }catch(e){ console.warn('تعذّر تشغيل الإعلانات', e); }
@@ -255,9 +262,19 @@ function showInterstitialAndWait(opts){
    start_ad_reward) لكوكل، وكوكل يرجّعها لدالة admob-ssv بعد ما الإعلان
    يكمل، وهي تضيف الكوينز. فلو أحد عبث بالكود، ما ياخذ شي بلا إعلان.
 
-   showRewardVideoAd ما يرد أبداً إذا اللاعب سكّر الإعلان قبل ما يخلص،
-   فنراقب الإغلاق بنفسنا. النتيجة: 'ok' | 'closed' | 'nofill'
+   الإضافة 8.5.1: showRewardVideoAd ترجع أول ما تنطي المكافأة (والإعلان
+   بعده ظاهر)، ولو سكّره قبلها ترفض بـREWARDED_AD_CANCELLED. ونراقب حدث
+   الإغلاق بنفسنا هم. النتيجة: 'ok' | 'closed' | 'nofill'
+
+   صمامات أمان (2026-12-23، الإعلان علك مرة بالآيفون على «Reward granted»):
+   ما نسدّ الإعلان نفسه أبداً — زر الإغلاق مال كوكل (شروط AdMob). بس تطبيقنا
+   ما يبقى ينتظر للأبد: إذا المكافأة وصلت وما وصلنا إشعار الإغلاق خلال
+   REWARD_SETTLE_MS، نكمل كأنه انسد (الكوينز أصلاً تجي من السيرفر)؛ وإذا
+   الإعلان ما طلع أصلاً خلال REWARD_SHOW_WAIT_MS نعتبره ماكو إعلان.
    ───────────────────────────────────────────────────────────────────── */
+const REWARD_SETTLE_MS = 30 * 1000;
+const REWARD_SHOW_WAIT_MS = 20 * 1000;
+
 function rewardedAdsReady(){
   const id = adIds().rewarded;
   return isNativeApp() && admobReady && !!id && !id.includes('_HERE');
@@ -267,22 +284,36 @@ function showRewardedAd(token){
   return new Promise(async resolve=>{
     const { AdMob } = window.Capacitor.Plugins;
     const handles = [];
-    let rewarded = false, done = false;
+    let rewarded = false, shown = false, done = false;
+    let settleTimer = null, showTimer = null;
     const finish = result=>{
       if(done) return;
       done = true;
+      clearTimeout(settleTimer);
+      clearTimeout(showTimer);
       handles.forEach(h=>{ try{ h && h.remove && h.remove(); }catch(e){} });
       resolve(result);
     };
+    /* المكافأة وصلت — من هنا ما ننتظر أكثر من REWARD_SETTLE_MS */
+    const onReward = ()=>{
+      if(rewarded || done) return;
+      rewarded = true;
+      settleTimer = setTimeout(()=> finish('ok'), REWARD_SETTLE_MS);
+    };
+    /* المكافأة توصل قبل الإغلاق عادةً — نطي لحظة حتى ما نسبقها */
+    const onClosed = ()=> setTimeout(()=> finish(rewarded ? 'ok' : 'closed'), 400);
     try{
-      handles.push(await AdMob.addListener('onRewardedVideoAdReward', ()=>{ rewarded = true; }));
-      /* المكافأة توصل قبل الإغلاق عادةً — نطي لحظة حتى ما نسبقها */
-      handles.push(await AdMob.addListener('onRewardedVideoAdDismissed', ()=>{
-        setTimeout(()=> finish(rewarded ? 'ok' : 'closed'), 400);
-      }));
-      handles.push(await AdMob.addListener('onRewardedVideoAdFailedToShow', ()=> finish('nofill')));
+      handles.push(await AdMob.addListener('onRewardedVideoAdReward', onReward));
+      handles.push(await AdMob.addListener('onRewardedVideoAdShowed', ()=>{ shown = true; clearTimeout(showTimer); }));
+      handles.push(await AdMob.addListener('onRewardedVideoAdDismissed', onClosed));
+      handles.push(await AdMob.addListener('onRewardedVideoAdFailedToShow', ()=> finish(rewarded ? 'ok' : 'nofill')));
       await AdMob.prepareRewardVideoAd({ adId: adIds().rewarded, isTesting: adTestMode(), ssv: { customData: token } });
-      AdMob.showRewardVideoAd().then(()=>{ rewarded = true; }).catch(()=> finish('nofill'));
+      if(done) return;
+      showTimer = setTimeout(()=>{ if(!shown && !rewarded) finish('nofill'); }, REWARD_SHOW_WAIT_MS);
+      AdMob.showRewardVideoAd().then(onReward).catch(e=>{
+        if(e && e.code === 'REWARDED_AD_CANCELLED'){ onClosed(); return; }
+        finish(rewarded ? 'ok' : 'nofill');
+      });
     }catch(e){
       console.warn('تعذّر تحميل إعلان المكافأة', e);
       finish('nofill');

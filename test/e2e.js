@@ -3566,6 +3566,61 @@ const CANNED_BANK = (() => {
   }, result);
   const waitIdle = () => page.waitForFunction(() => !state.rewardBusy, null, { timeout: 15000 });
 
+  /* showRewardedAd الحقيقية ويّا إضافة AdMob وهمية: كل حالة لازم تخلص، وما تعلك
+     (الإعلان علك مرة بالآيفون على «Reward granted» — 2026-12-23) */
+  await step('إعلان المكافأة ما يخلّي التطبيق ينتظر للأبد بأي حالة', async () => {
+    const r = await page.evaluate(async () => {
+      const realCap = window.Capacitor, realST = window.setTimeout;
+      // نسرّع بس صمامات الأمان (٣٠ و٢٠ ثانية) حتى التست ما ينتظر
+      window.setTimeout = (fn, ms, ...a) => realST(fn, (ms === 30000 || ms === 20000) ? 25 : ms, ...a);
+      const run = (play) => {
+        const ls = {};
+        const fire = (ev, data) => { if (ls[ev]) ls[ev](data || {}); };
+        window.Capacitor = { Plugins: { AdMob: {
+          addListener: async (ev, fn) => { ls[ev] = fn; return { remove: () => { delete ls[ev]; } }; },
+          prepareRewardVideoAd: async () => ({}),
+          showRewardVideoAd: () => play(fire),
+        } } };
+        return Promise.race([
+          showRewardedAd('t'),
+          new Promise(res => realST(() => res('علك'), 4000)),
+        ]);
+      };
+      const later = (fn) => realST(fn, 10);
+      const out = {};
+      try {
+        // عادي: طلع، المكافأة، انسد
+        out.normal = await run(fire => new Promise(res => later(() => {
+          fire('onRewardedVideoAdShowed'); fire('onRewardedVideoAdReward'); res({});
+          later(() => fire('onRewardedVideoAdDismissed'));
+        })));
+        // اللي صار بالآيفون: المكافأة وصلت والإغلاق ما وصل أبداً
+        out.stuck = await run(fire => new Promise(res => later(() => {
+          fire('onRewardedVideoAdShowed'); fire('onRewardedVideoAdReward'); res({});
+        })));
+        // سكّره قبل المكافأة (8.5.1 ترفض بـREWARDED_AD_CANCELLED)
+        out.cancel = await run(fire => new Promise((res, rej) => later(() => {
+          fire('onRewardedVideoAdShowed');
+          rej(Object.assign(new Error('dismissed'), { code: 'REWARDED_AD_CANCELLED' }));
+          fire('onRewardedVideoAdDismissed');
+        })));
+        // ما طلع أصلاً ولا رد
+        out.never = await run(() => new Promise(() => {}));
+        // فشل العرض
+        out.failed = await run(fire => new Promise((res, rej) => later(() => {
+          fire('onRewardedVideoAdFailedToShow'); rej(Object.assign(new Error('x'), { code: 'REWARDED_AD_SHOW_FAILED' }));
+        })));
+      } finally {
+        window.Capacitor = realCap; window.setTimeout = realST;
+      }
+      return out;
+    });
+    const want = { normal: 'ok', stuck: 'ok', cancel: 'closed', never: 'nofill', failed: 'nofill' };
+    for (const k of Object.keys(want)) {
+      if (r[k] !== want[k]) throw new Error(`${k}: طلع «${r[k]}» والمفروض «${want[k]}»`);
+    }
+  });
+
   await step('المتجر للضيف: يطلب تسجيل دخول وما يعرض أشياء', async () => {
     const r = await page.evaluate(() => {
       state.user = null; openShop();
