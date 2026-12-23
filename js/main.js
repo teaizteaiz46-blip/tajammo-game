@@ -170,6 +170,7 @@ function appGateUnblock(){
   if(n) n.remove();
   const app = document.getElementById('app');
   if(app){ app.inert = false; app.removeAttribute('aria-hidden'); }
+  if(typeof syncBanner === 'function') syncBanner();      // البانر يرجع (js/admob.js)
 }
 
 /* الشاشة برّا #app (render ما يمسحها)، واللعبة تحتها مقفولة (inert) */
@@ -203,6 +204,8 @@ function appGateRender(){
   document.body.appendChild(n);
   const app = document.getElementById('app');
   if(app){ app.inert = true; app.setAttribute('aria-hidden', 'true'); }
+  /* ماكو إعلان على شاشة التحديث — شاشة تنبيه بلا محتوى (شروط AdMob) */
+  if(typeof syncBanner === 'function') syncBanner();
 }
 
 /* رابط المتجر بالويب: تنقّل عادي — Capacitor يشوف إنه برّا التطبيق فيفتحه

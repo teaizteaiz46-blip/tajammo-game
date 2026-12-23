@@ -84,6 +84,8 @@ function render(){
     if(fo) app.appendChild(fo);
   }
   overlayFocusRestore(focus);
+  /* البانر: شاشة لعب سريع؟ خانة الكتابة انشالت؟ (js/admob.js) */
+  if(typeof syncBanner === 'function') syncBanner();
 }
 
 function renderScreen(){

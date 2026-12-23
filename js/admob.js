@@ -45,9 +45,15 @@ function toggleAdTestMode(){
   /* الإعلان البيني المحمّل مسبقاً انحمّل بالوضع القديم — نرميه، حتى ما يطلع
      إعلان حقيقي وصاحب التطبيق يحسبه تجربة ويضغط عليه (نقرة من جهازه = مخالفة) */
   interstitialPreload = null;
-  /* البانر الحالي انحمّل بالوضع القديم — نعيده */
+  /* البانر الحالي انحمّل بالوضع القديم — نشيله ونطلبه من جديد */
   if(admobReady){
-    try{ window.Capacitor.Plugins.AdMob.removeBanner().then(()=> showBannerAd()).catch(()=>{}); }catch(e){}
+    const AdMob = bannerPlugin();
+    if(AdMob) bannerOp(()=> AdMob.removeBanner()).catch(()=>{}).then(()=>{
+      clearTimeout(banner.retry);
+      Object.assign(banner, { shown: false, up: false, hidden: false, fails: 0, retry: null });
+      applyBannerSpace();
+      syncBanner();
+    });
   }
   return on;
 }
@@ -141,22 +147,210 @@ async function initAdMob(){
       await AdMob.initialize({});
     }
     admobReady = true;
-    showBannerAd();
+    watchBannerTriggers();
+    syncBanner();
   }catch(e){ console.warn('تعذّر تشغيل الإعلانات', e); }
 }
 
-async function showBannerAd(){
-  if(!admobReady) return;
+/* ─────────────────────────────────────────────────────────────────────
+   البانر (أسفل الشاشة)
+
+   القيم نصوص مو BannerAdSize/BannerAdPosition: هذني أنواع TypeScript ما
+   توصل للصفحة بلا bundler. من 2026-09-10 لحد 3.8 جانت undefined والنداء
+   يوكع بالـcatch — يعني البانر ما طلع ولا مرة.
+
+   البانر طبقة فوك صفحة التطبيق (مو جزء منها)، فنخبّر الـCSS بطوله
+   (--ad-h = طوله + ٢٤، وكلاس has-banner على html): شريط ثابت تحته
+   (html::after) حتى الصفحة تمر تحت الشريط مو تحت الإعلان، والنوافذ تخلص
+   فوك الشريط، وأي زر يبقى ٢٤ بكسل بعيد — شروط AdMob: الإعلان ما يغطي
+   محتوى ولا يلاصق زر.
+
+   يختفي بـ:
+   - شاشات اللعب السريع والإجابة (NO_BANNER_SCREENS) — ضغط متواصل = ضغط بالغلط
+   - شاشة إجبار التحديث (main.js) — شاشة تنبيه بلا محتوى
+   - وقت الكتابة بأندرويد بس: هناك يطلع فوك الكيبورد ويغطي الخانة (بالآيفون
+     الكيبورد يغطيه هو، والإخفاء هناك چان يعلك: WebKit ما يدز focusout لمن
+     render() يشيل الخانة)
+   syncBanner() تنادى بعد كل render() وبتغيّر التركيز، وتقرر من الحالة نفسها
+   (مو من الأحداث بس) — فما يبقى مخفي بالغلط.
+
+   أوامر الإضافة (عرض/إخفاء/إرجاع/شيل) تمشي وحدة ورا الثانية (bannerOp):
+   بالآيفون الإخفاء ياخذ دورتين والإرجاع دورة، فلو تزاحموا يتعكس الترتيب.
+   وإذا انطلب إخفاء قبل ما ينحمّل، نشيله ونطلبه من جديد بعدين (بالآيفون
+   الإخفاء قبل التحميل ما يسوي شي، فچان يطلع لحظة بشاشة اللعب).
+
+   إذا فشل التحميل (بلا نت، ماكو إعلان، أو تجديد فشل) الإضافة تشيله كله —
+   فنعيد بعد ٣٠ ثانية وتتضاعف لحد ٥ دقايق، أو أول ما يرجع النت.
+   ───────────────────────────────────────────────────────────────────── */
+const BANNER_GAP_PX = 24;                       // فراغ بين البانر وأقرب شي ينضغط
+const BANNER_RETRY_MIN_MS = 30 * 1000;
+const BANNER_RETRY_MAX_MS = 5 * 60 * 1000;
+/* match-make/match-guess: نفس قاعدة MATCH_NO_AD_SCREENS (game-match.js) — ما يطلع بيهن إعلان أبداً */
+const NO_BANNER_SCREENS = ['duel-play', 'bomb-play', 'whoami-play', 'match-make', 'match-guess'];
+
+/* shown: طلبناه وما انشال · up: انحمّل وطوله h · hidden: احنا مخفينه · hiding: إخفاء بالطريق */
+const banner = { shown: false, up: false, hidden: false, hiding: 0, h: 0, fails: 0, retry: null, watching: false, op: null };
+let bannerSpace = 0;                            // طول البانر + الفراغ (0 = ماكو بانر ظاهر)
+
+function applyBannerSpace(){
+  bannerSpace = (banner.up && !banner.hidden && banner.h > 0) ? Math.ceil(banner.h) + BANNER_GAP_PX : 0;
   try{
-    const { AdMob, BannerAdPosition, BannerAdSize } = window.Capacitor.Plugins;
-    await AdMob.showBanner({
+    const html = document.documentElement;
+    html.style.setProperty('--ad-h', bannerSpace + 'px');
+    html.classList.toggle('has-banner', bannerSpace > 0);
+  }catch(e){}
+}
+
+/* للي يحسب مكان الأشياء بالـJS (مثلاً كشف المبارزة) — كم بكسل ماخذ من أسفل الشاشة:
+   الشريط (html::after) = البانر + الفراغ + الحافة السفلية (شريط الهوم بالآيفون) */
+function bannerSpacePx(){
+  if(!bannerSpace) return 0;
+  try{
+    const h = parseFloat(getComputedStyle(document.documentElement, '::after').height);
+    if(h >= bannerSpace) return h;
+  }catch(e){}
+  return bannerSpace;
+}
+
+function bannerBlocked(){
+  if(typeof appGateShown === 'function' && appGateShown()) return true;
+  return typeof state !== 'undefined' && NO_BANNER_SCREENS.indexOf(state.screen) !== -1;
+}
+
+const NOT_TYPING_INPUTS = ['button','submit','reset','checkbox','radio','range','color','file','image','hidden'];
+/* خانة يكتب بيها فعلاً (يطلع كيبورد) — مو readonly (مثل خانة النسخ المخفية بـcustom-topics.js) */
+function isTypingField(el){
+  if(!el || !el.tagName) return false;
+  if(el.readOnly || el.disabled) return false;
+  if(el.isContentEditable || el.tagName === 'TEXTAREA') return true;
+  if(el.tagName !== 'INPUT') return false;
+  return !NOT_TYPING_INPUTS.includes(String(el.type || 'text').toLowerCase());
+}
+function bannerTyping(){
+  return currentPlatform() === 'android' && isTypingField(document.activeElement);
+}
+
+function bannerRetryLater(){
+  clearTimeout(banner.retry);
+  const wait = Math.min(BANNER_RETRY_MAX_MS, BANNER_RETRY_MIN_MS * Math.pow(2, banner.fails++));
+  banner.retry = setTimeout(()=>{ banner.retry = null; syncBanner(); }, wait);
+}
+
+function bannerPlugin(){
+  try{ return window.Capacitor.Plugins.AdMob || null; }catch(e){ return null; }
+}
+
+/* أوامر الإضافة وحدة ورا الثانية. ترجع وعد الأمر نفسه (بخطئه)، والسلسلة ما توقف على خطأ */
+function bannerOp(fn){
+  const p = (banner.op || Promise.resolve()).then(fn);
+  banner.op = p.catch(()=>{});
+  return p;
+}
+function bannerHideNative(AdMob){
+  return bannerOp(async ()=>{
+    banner.hiding++;
+    try{ await AdMob.hideBanner(); }catch(e){}
+    finally{ banner.hiding--; applyBannerSpace(); }     // المكان ينفك بعد ما يختفي فعلاً
+  });
+}
+
+/* البانر لازم يكون ظاهر هسه لو لا؟ — تنادى بعد كل render() وبتغيّر التركيز */
+function syncBanner(){
+  if(!admobReady) return;
+  const AdMob = bannerPlugin();
+  if(!AdMob) return;
+  const hide = bannerBlocked() || bannerTyping();
+  if(!banner.shown){
+    if(!hide && !banner.retry) showBannerAd();
+    return;
+  }
+  if(hide && !banner.hidden){
+    if(!banner.up){
+      /* بعده ما انحمّل: نشيله، وينطلب من جديد لمن يرجع مكانه */
+      banner.shown = false;
+      bannerOp(()=> AdMob.removeBanner()).catch(()=>{}).then(()=>{
+        /* طول وصل بنفس اللحظة قبل ما ينشال؟ (الآيفون ما يدز صفر بالشيل) */
+        if(!banner.shown){ banner.up = false; applyBannerSpace(); }
+      });
+      return;
+    }
+    banner.hidden = true;
+    bannerHideNative(AdMob);
+  } else if(!hide && banner.hidden){
+    banner.hidden = false;
+    applyBannerSpace();                         // المكان يتحجز قبل ما يرجع
+    bannerOp(()=> AdMob.resumeBanner()).catch(()=>{});
+  }
+}
+
+function onBannerSize(s){
+  const h = Number(s && s.height) || 0;
+  if(h > 0){
+    if(!banner.shown) return;                   // من بانر انشال (طلب قديم وصل متأخر)
+    banner.h = h; banner.up = true; banner.fails = 0;
+    /* انحمّل أو تجدّد واحنا مخفينه (الآيفون يطلّعه، وأندرويد يدز طوله) — نرجّع نخفيه */
+    if(banner.hidden){
+      const AdMob = bannerPlugin();
+      if(AdMob) bannerHideNative(AdMob);
+    }
+  } else if(!banner.hidden && !banner.hiding){
+    banner.up = false;                          // انشال (مو احنا خفيناه)
+  }
+  applyBannerSpace();
+}
+
+function onBannerFailed(){
+  banner.shown = false; banner.up = false; banner.hidden = false;
+  applyBannerSpace();
+  bannerRetryLater();
+}
+
+async function watchBanner(AdMob){
+  if(banner.watching) return;
+  banner.watching = true;
+  try{
+    await AdMob.addListener('bannerAdSizeChanged', onBannerSize);
+    await AdMob.addListener('bannerAdFailedToLoad', onBannerFailed);
+  }catch(e){ banner.watching = false; }
+}
+
+async function showBannerAd(){
+  if(!admobReady || banner.shown) return;
+  const AdMob = bannerPlugin();
+  if(!AdMob) return;
+  banner.shown = true; banner.hidden = false;
+  try{
+    await watchBanner(AdMob);
+    if(!banner.shown) return;                   // خلال الانتظار دخل شاشة بلا بانر
+    await bannerOp(()=> banner.shown && AdMob.showBanner({
       adId: adIds().banner,
       isTesting: adTestMode(),
-      adSize: BannerAdSize.ADAPTIVE_BANNER,
-      position: BannerAdPosition.BOTTOM_CENTER,
+      adSize: 'ADAPTIVE_BANNER',
+      position: 'BOTTOM_CENTER',
       margin: 0
-    });
-  }catch(e){ console.warn('تعذّر عرض إعلان البانر', e); }
+    }));
+  }catch(e){
+    console.warn('تعذّر عرض إعلان البانر', e);
+    banner.shown = false;
+    bannerRetryLater();
+    return;
+  }
+  syncBanner();                                 // خلال الطلب دخل شاشة لعب أو بدا يكتب؟
+}
+
+let bannerTriggersOn = false;
+function watchBannerTriggers(){
+  if(bannerTriggersOn) return;
+  bannerTriggersOn = true;
+  document.addEventListener('focusin', ()=> syncBanner());
+  /* ننتظر لحظة: إذا انتقل لخانة ثانية ما نرجّعه ونخفيه من جديد */
+  document.addEventListener('focusout', ()=> setTimeout(syncBanner, 150));
+  /* رجع النت: البانر اللي فشل يعيد هسه بدل ما ينتظر */
+  window.addEventListener('online', ()=>{
+    if(banner.shown || !banner.retry) return;
+    clearTimeout(banner.retry); banner.retry = null;
+    syncBanner();
+  });
 }
 
 async function showInterstitialAd(){

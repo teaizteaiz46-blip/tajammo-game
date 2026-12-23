@@ -3079,9 +3079,7 @@ const CANNED_BANK = (() => {
             requestTrackingAuthorization: async () => { calls.push('att'); },
             initialize: async () => { calls.push('init'); },
             showBanner: async () => { calls.push('banner'); }
-          },
-          BannerAdPosition: { BOTTOM_CENTER: 'b' },
-          BannerAdSize: { ADAPTIVE_BANNER: 'a' }
+          }
         }
       };
       const p = initAdMob();
@@ -3643,6 +3641,254 @@ const CANNED_BANK = (() => {
     if (!r.restored) throw new Error('الوضع ما رجع مثل ما چان');
   });
 
+  /* البانر ما طلع ولا مرة من 2026-09-10 لحد 3.8: الكود جان يقرا BannerAdSize/BannerAdPosition
+     من Capacitor.Plugins، وهذني أنواع TypeScript ما توصل للصفحة. الـCapacitor المزيّف هنا
+     مثل الحقيقي (بلاهن)، فلو رجع أحد يستخدمهن التست يوكع. */
+  async function bannerFake(platform){
+    await page.evaluate(p => {
+      window.__realCap = window.Capacitor; window.__realReady = admobReady;
+      const log = window.__bLog = [];
+      window.__bSize = null; window.__bFail = null;
+      window.Capacitor = {
+        isNativePlatform: () => true,
+        getPlatform: () => p,
+        Plugins: { AdMob: {
+          addListener: async (ev, cb) => {
+            if (ev === 'bannerAdSizeChanged') window.__bSize = cb;
+            if (ev === 'bannerAdFailedToLoad') window.__bFail = cb;
+            return { remove(){} };
+          },
+          showBanner: async o => { log.push({ t: 'show', o }); },
+          hideBanner: async () => { log.push({ t: 'hide' }); window.__bSize && window.__bSize({ width: 0, height: 0 }); },
+          resumeBanner: async () => {
+            log.push({ t: 'resume', spaceFirst: document.documentElement.classList.contains('has-banner') });
+            window.__bSize && window.__bSize({ width: 360, height: 56 });
+          },
+          removeBanner: async () => { log.push({ t: 'remove' }); window.__bSize && window.__bSize({ width: 0, height: 0 }); }
+        } }
+      };
+      clearTimeout(banner.retry);
+      Object.assign(banner, { shown: false, up: false, hidden: false, hiding: 0, h: 0, fails: 0, retry: null, watching: false, op: null });
+      applyBannerSpace();
+      admobReady = true;
+      watchBannerTriggers();
+    }, platform);
+  }
+  async function bannerRestore(){
+    await page.evaluate(() => {
+      clearTimeout(banner.retry);
+      Object.assign(banner, { shown: false, up: false, hidden: false, hiding: 0, h: 0, fails: 0, retry: null, watching: false, op: null });
+      applyBannerSpace();
+      document.getElementById('app-gate')?.remove();
+      window.Capacitor = window.__realCap; admobReady = window.__realReady;
+    });
+  }
+
+  await step('البانر: ينطلب بقيم نصية، والصفحة وزر «ابدأ» والشريط تحته يبتعدون بقدر طوله', async () => {
+    await bannerFake('android');
+    try {
+      const r = await page.evaluate(async () => {
+        const html = document.documentElement;
+        const pad = el => parseFloat(getComputedStyle(el).paddingBottom);
+        const bodyPad0 = pad(document.body);
+        syncBanner();
+        await new Promise(res => setTimeout(res, 20));
+        const shows = window.__bLog.filter(c => c.t === 'show');
+        window.__bSize({ width: 360, height: 56 });
+        const sa = document.createElement('div'); sa.className = 'setup-actions';
+        const ov = document.createElement('div'); ov.className = 'overlay';
+        document.body.append(sa, ov);
+        const out = { opts: shows[0] && shows[0].o, shows: shows.length, bodyPad0,
+          adH: getComputedStyle(html).getPropertyValue('--ad-h').trim(), cls: html.classList.contains('has-banner'),
+          bodyPad: pad(document.body), setupPad: pad(sa), setupMb: parseFloat(getComputedStyle(sa).marginBottom),
+          ovBottom: getComputedStyle(ov).bottom, ovPad: pad(ov),
+          band: getComputedStyle(html, '::after').height, bandPos: getComputedStyle(html, '::after').position,
+          space: bannerSpacePx() };
+        sa.remove(); ov.remove();
+        return out;
+      });
+      if (!r.opts) throw new Error('البانر ما انطلب أصلاً');
+      if (r.shows !== 1) throw new Error('انطلب ' + r.shows + ' مرات');
+      if (r.opts.adSize !== 'ADAPTIVE_BANNER' || r.opts.position !== 'BOTTOM_CENTER')
+        throw new Error('قيم البانر غلط: ' + JSON.stringify(r.opts));
+      if (!r.opts.adId || r.opts.adId.includes('_HERE')) throw new Error('معرّف البانر: ' + r.opts.adId);
+      if (r.adH !== '80px' || !r.cls) throw new Error('طول البانر (+٢٤) ما وصل للـCSS: ' + r.adH + ' ' + r.cls);
+      if (r.bodyPad0 !== 60) throw new Error('أسفل الصفحة بلا بانر تغيّر: ' + r.bodyPad0);
+      if (r.bodyPad !== 80) throw new Error('أسفل الصفحة ما ابتعد عن البانر: ' + r.bodyPad);
+      if (r.setupPad !== 80 || r.setupMb !== -80) throw new Error('زر «ابدأ» ويّا البانر: ' + r.setupPad + ' / ' + r.setupMb);
+      if (r.ovBottom !== '80px' || r.ovPad !== 20) throw new Error('النافذة ما تخلص فوك الشريط: ' + r.ovBottom + ' / ' + r.ovPad);
+      if (r.band !== '80px' || r.bandPos !== 'fixed') throw new Error('الشريط تحت البانر: ' + r.band + ' ' + r.bandPos);
+      if (r.space !== 80) throw new Error('bannerSpacePx: ' + r.space);
+    } finally { await bannerRestore(); }
+  });
+
+  await step('البانر: يختفي وقت الكتابة بأندرويد بس، ويرجع حتى لو render شال الخانة، والمكان يتحجز قبل ما يرجع', async () => {
+    await bannerFake('android');
+    try {
+      const r = await page.evaluate(async () => {
+        const wait = ms => new Promise(res => setTimeout(res, ms));
+        const html = document.documentElement;
+        const log = window.__bLog;
+        syncBanner(); await wait(20);
+        window.__bSize({ width: 360, height: 56 });
+        const inp = document.createElement('input'); inp.type = 'text';
+        const btn = document.createElement('button');
+        document.body.append(inp, btn);
+        const ro = document.createElement('textarea'); ro.readOnly = true;
+        document.body.appendChild(ro);
+        btn.focus(); await wait(30);
+        ro.focus(); ro.select(); await wait(30);
+        ro.remove();
+        const hidOnButton = log.some(c => c.t === 'hide');
+        inp.focus(); await wait(30);
+        const hid = log.some(c => c.t === 'hide');
+        const clsWhileTyping = html.classList.contains('has-banner');
+        inp.blur(); await wait(250);
+        const res1 = log.filter(c => c.t === 'resume');
+        const clsAfter = html.classList.contains('has-banner');
+        inp.remove(); btn.remove();
+        // خانة بالصفحة نفسها، وrender يشيلها بلا ما نطلع منها
+        const app = document.getElementById('app');
+        const inp2 = document.createElement('input'); inp2.type = 'text';
+        app.appendChild(inp2); inp2.focus(); await wait(30);
+        const hid2 = log.filter(c => c.t === 'hide').length;
+        render(); await wait(30);
+        const res2 = log.filter(c => c.t === 'resume').length;
+        return { hidOnButton, hid, clsWhileTyping, res1: res1.length, spaceFirst: res1[0] && res1[0].spaceFirst,
+                 clsAfter, hid2, res2, hidden: banner.hidden };
+      });
+      if (r.hidOnButton) throw new Error('البانر اختفى بضغطة زر أو خانة readonly (مو كتابة)');
+      if (!r.hid || r.clsWhileTyping) throw new Error('البانر ما اختفى وقت الكتابة');
+      if (r.res1 !== 1 || !r.clsAfter) throw new Error('البانر ما رجع بعد الكتابة');
+      if (!r.spaceFirst) throw new Error('البانر رجع قبل ما يتحجز مكانه');
+      if (r.hid2 !== 2) throw new Error('الخانة الثانية ما خفّت البانر: ' + r.hid2);
+      if (r.res2 !== 2 || r.hidden) throw new Error('render شال الخانة والبانر بقى مخفي');
+    } finally { await bannerRestore(); }
+
+    await bannerFake('ios');
+    try {
+      const r = await page.evaluate(async () => {
+        syncBanner(); await new Promise(res => setTimeout(res, 20));
+        window.__bSize({ width: 390, height: 62 });
+        const inp = document.createElement('input'); inp.type = 'text';
+        document.body.appendChild(inp);
+        inp.focus(); await new Promise(res => setTimeout(res, 30));
+        const hid = window.__bLog.some(c => c.t === 'hide');
+        inp.remove();
+        return { hid };
+      });
+      if (r.hid) throw new Error('البانر اختفى بالكتابة على الآيفون (الكيبورد يغطيه أصلاً)');
+    } finally { await bannerRestore(); }
+  });
+
+  await step('البانر: ينخفي بشاشات اللعب السريع وشاشة التحديث ويرجع بعدها، ولو انحمّل وهو مخفي يرجع يختفي', async () => {
+    await bannerFake('ios');
+    try {
+      const r = await page.evaluate(async () => {
+        const wait = ms => new Promise(res => setTimeout(res, ms));
+        const html = document.documentElement;
+        const log = window.__bLog;
+        const count = t => log.filter(c => c.t === t).length;
+        syncBanner(); await wait(20);
+        window.__bSize({ width: 390, height: 62 });
+        const out = {};
+        for (const scr of ['duel-play', 'bomb-play', 'whoami-play', 'match-make', 'match-guess']) {
+          const keep = state.screen;
+          state.screen = scr; syncBanner(); await wait(20);
+          out[scr] = { hide: count('hide'), cls: html.classList.contains('has-banner') };
+          state.screen = keep; syncBanner(); await wait(20);
+          out[scr].resume = count('resume');
+        }
+        // انحمّل/تجدّد وهو مخفي: الآيفون يطلّعه — نرجّع نخفيه
+        const keep = state.screen;
+        state.screen = 'duel-play'; syncBanner(); await wait(20);
+        const h0 = count('hide');
+        window.__bSize({ width: 390, height: 62 }); await wait(20);
+        out.rehide = count('hide') - h0;
+        out.clsHidden = html.classList.contains('has-banner');
+        state.screen = keep; syncBanner(); await wait(20);
+        // شاشة التحديث
+        const g = document.createElement('div'); g.id = 'app-gate'; document.body.appendChild(g);
+        syncBanner(); await wait(20);
+        out.gateHidden = banner.hidden;
+        g.remove(); syncBanner(); await wait(20);
+        out.gateBack = !banner.hidden && html.classList.contains('has-banner');
+        return out;
+      });
+      ['duel-play', 'bomb-play', 'whoami-play', 'match-make', 'match-guess'].forEach((scr, k) => {
+        const x = r[scr];
+        if (x.hide !== k + 1 || x.cls) throw new Error('البانر ما اختفى بـ' + scr + ': ' + JSON.stringify(x));
+        if (x.resume !== k + 1) throw new Error('البانر ما رجع بعد ' + scr);
+      });
+      if (r.rehide !== 1 || r.clsHidden) throw new Error('انحمّل وهو مخفي وبقى ظاهر');
+      if (!r.gateHidden) throw new Error('البانر ظاهر على شاشة إجبار التحديث');
+      if (!r.gateBack) throw new Error('البانر ما رجع بعد ما انشالت شاشة التحديث');
+    } finally { await bannerRestore(); }
+  });
+
+  await step('البانر: إخفاء قبل ما ينحمّل يشيله ويطلبه من جديد بعدين؛ وإخفاء ورجعة بسرعة ما يفكون مكانه وهو ظاهر', async () => {
+    await bannerFake('ios');
+    try {
+      const r = await page.evaluate(async () => {
+        const wait = ms => new Promise(res => setTimeout(res, ms));
+        const html = document.documentElement;
+        const log = window.__bLog;
+        const count = t => log.filter(c => c.t === t).length;
+        const keep = state.screen;
+        syncBanner(); await wait(20);                    // انطلب، بعده ما انحمّل (ماكو طول)
+        state.screen = 'bomb-play'; syncBanner(); await wait(20);
+        const early = { remove: count('remove'), hide: count('hide'), shown: banner.shown };
+        state.screen = keep; syncBanner(); await wait(20);
+        early.shows = count('show');
+        // انحمّل. هسه إخفاء بطيء (الطول صفر يوصل بعد شوية) وورا رجعة على طول
+        window.__bSize({ width: 390, height: 62 });
+        const AdMob = window.Capacitor.Plugins.AdMob;
+        AdMob.hideBanner = async () => { log.push({ t: 'hide' }); await wait(15); window.__bSize({ width: 0, height: 0 }); log.push({ t: 'hide-done' }); };
+        state.screen = 'duel-play'; syncBanner();
+        state.screen = keep; syncBanner();
+        let dropped = false;
+        const spy = setInterval(() => { if (!html.classList.contains('has-banner')) dropped = true; }, 1);
+        await wait(80);
+        clearInterval(spy);
+        const order = log.slice(-3).map(c => c.t).join(',');   // الإرجاع ينتظر الإخفاء يخلص (bannerOp)
+        return { early, dropped, order, cls: html.classList.contains('has-banner'), hidden: banner.hidden };
+      });
+      if (r.early.remove !== 1 || r.early.hide !== 0 || r.early.shown)
+        throw new Error('إخفاء قبل التحميل ما شاله: ' + JSON.stringify(r.early));
+      if (r.early.shows !== 2) throw new Error('ما انطلب من جديد بعد ما رجع مكانه: ' + r.early.shows);
+      if (r.order !== 'hide,hide-done,resume') throw new Error('ترتيب الأوامر: ' + r.order);
+      if (r.dropped || !r.cls || r.hidden) throw new Error('المكان انفك والبانر ظاهر (إخفاء ورجعة بسرعة)');
+    } finally { await bannerRestore(); }
+  });
+
+  await step('البانر: إذا فشل التحميل يفك مكانه ويعيد بعد مهلة (مو بكل رسمة)، وأول ما يرجع النت', async () => {
+    await bannerFake('android');
+    try {
+      const r = await page.evaluate(async () => {
+        const wait = ms => new Promise(res => setTimeout(res, ms));
+        const html = document.documentElement;
+        const shows = () => window.__bLog.filter(c => c.t === 'show').length;
+        syncBanner(); await wait(20);
+        window.__bSize({ width: 360, height: 56 });
+        window.__bFail({ code: 3, message: 'No fill' });
+        const out = { cls: html.classList.contains('has-banner'), shown: banner.shown, retry: !!banner.retry };
+        render(); syncBanner(); await wait(20);
+        out.showsAfterRender = shows();
+        window.dispatchEvent(new Event('online')); await wait(20);
+        out.showsAfterOnline = shows();
+        // فشل ثاني: المهلة تتضاعف (٣٠ ← ٦٠ ثانية)
+        window.__bFail({ code: 2, message: 'Network' });
+        out.fails = banner.fails;
+        return out;
+      });
+      if (r.cls || r.shown) throw new Error('بعد الفشل المكان بقى محجوز');
+      if (!r.retry) throw new Error('ما انجدولت إعادة');
+      if (r.showsAfterRender !== 1) throw new Error('الرسم عاد الطلب بلا مهلة: ' + r.showsAfterRender);
+      if (r.showsAfterOnline !== 2) throw new Error('رجعة النت ما عادت الطلب');
+      if (r.fails !== 2) throw new Error('المهلة ما تتضاعف: ' + r.fails);
+    } finally { await bannerRestore(); }
+  });
+
   await step('المتجر للضيف: يطلب تسجيل دخول وما يعرض أشياء', async () => {
     const r = await page.evaluate(() => {
       state.user = null; openShop();
@@ -4033,7 +4279,8 @@ const CANNED_BANK = (() => {
   const stubNativeAd = (p, mode) => p.evaluate(mode => {
     const ad = window.__ad = { mode, prepare: 0, show: 0, L: {}, delay: 0 };
     ad.fire = ev => (ad.L[ev] || []).slice().forEach(f => f({}));
-    ad.live = () => Object.keys(ad.L).reduce((n, k) => n + ad.L[k].length, 0);
+    /* مستمعين البانر (bannerAd*) دائميين من 3.8 — نعد مستمعين الإعلان البيني بس */
+    ad.live = () => Object.keys(ad.L).filter(k => !k.startsWith('bannerAd')).reduce((n, k) => n + ad.L[k].length, 0);
     window.Capacitor = {
       isNativePlatform: () => true,
       getPlatform: () => 'android',
