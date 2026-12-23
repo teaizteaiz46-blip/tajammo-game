@@ -3571,8 +3571,9 @@ const CANNED_BANK = (() => {
   await step('إعلان المكافأة ما يخلّي التطبيق ينتظر للأبد بأي حالة', async () => {
     const r = await page.evaluate(async () => {
       const realCap = window.Capacitor, realST = window.setTimeout;
-      // نسرّع بس صمامات الأمان (٣٠ و٢٠ ثانية) حتى التست ما ينتظر
-      window.setTimeout = (fn, ms, ...a) => realST(fn, (ms === 30000 || ms === 20000) ? 25 : ms, ...a);
+      // نسرّع بس صمامات الأمان (٣٠ و٢٠ ثانية ← ٢٥ms، و٥ دقايق ← ١٫٥ ثانية حتى
+      // تجي بعد مهلة الإغلاق ٤٠٠ms) حتى التست ما ينتظر
+      window.setTimeout = (fn, ms, ...a) => realST(fn, (ms === 30000 || ms === 20000) ? 25 : ms === 300000 ? 1500 : ms, ...a);
       const run = (play) => {
         const ls = {};
         const fire = (ev, data) => { if (ls[ev]) ls[ev](data || {}); };
@@ -3606,6 +3607,8 @@ const CANNED_BANK = (() => {
         })));
         // ما طلع أصلاً ولا رد
         out.never = await run(() => new Promise(() => {}));
+        // طلع وبعدها ولا شي — لا مكافأة ولا إغلاق ولا رد
+        out.silent = await run(fire => new Promise(() => later(() => fire('onRewardedVideoAdShowed'))));
         // فشل العرض
         out.failed = await run(fire => new Promise((res, rej) => later(() => {
           fire('onRewardedVideoAdFailedToShow'); rej(Object.assign(new Error('x'), { code: 'REWARDED_AD_SHOW_FAILED' }));
@@ -3615,10 +3618,29 @@ const CANNED_BANK = (() => {
       }
       return out;
     });
-    const want = { normal: 'ok', stuck: 'ok', cancel: 'closed', never: 'nofill', failed: 'nofill' };
+    const want = { normal: 'ok', stuck: 'ok', cancel: 'closed', never: 'nofill', silent: 'unknown', failed: 'nofill' };
     for (const k of Object.keys(want)) {
       if (r[k] !== want[k]) throw new Error(`${k}: طلع «${r[k]}» والمفروض «${want[k]}»`);
     }
+  });
+
+  await step('وضع تجربة الإعلانات: تبديله يرمي الإعلان البيني المحمّل، والمحمّل بوضع ثاني ما ينعاد استخدامه', async () => {
+    const r = await page.evaluate(() => {
+      const before = adTestMode();
+      const fake = { promise: Promise.resolve(true), loading: false, loaded: true, at: Date.now(), testing: before };
+      interstitialPreload = fake;
+      toggleAdTestMode();
+      const cleared = interstitialPreload === null;
+      // المحمّل بالوضع القديم (لو رجع بطريقة ما) ما يعتبر جاهز للوضع الجديد
+      interstitialPreload = fake;
+      const staleIgnored = !(fake.testing === adTestMode());
+      toggleAdTestMode();
+      const restored = adTestMode() === before && interstitialPreload === null;
+      return { cleared, staleIgnored, restored };
+    });
+    if (!r.cleared) throw new Error('التبديل ما رمى الإعلان المحمّل');
+    if (!r.staleIgnored) throw new Error('المحمّل بالوضع القديم يعتبر صالح');
+    if (!r.restored) throw new Error('الوضع ما رجع مثل ما چان');
   });
 
   await step('المتجر للضيف: يطلب تسجيل دخول وما يعرض أشياء', async () => {

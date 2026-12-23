@@ -42,6 +42,9 @@ function adTestMode(){
 function toggleAdTestMode(){
   const on = !adTestMode();
   try{ on ? localStorage.setItem(AD_TEST_KEY, '1') : localStorage.removeItem(AD_TEST_KEY); }catch(e){}
+  /* الإعلان البيني المحمّل مسبقاً انحمّل بالوضع القديم — نرميه، حتى ما يطلع
+     إعلان حقيقي وصاحب التطبيق يحسبه تجربة ويضغط عليه (نقرة من جهازه = مخالفة) */
+  interstitialPreload = null;
   /* البانر الحالي انحمّل بالوضع القديم — نعيده */
   if(admobReady){
     try{ window.Capacitor.Plugins.AdMob.removeBanner().then(()=> showBannerAd()).catch(()=>{}); }catch(e){}
@@ -177,17 +180,18 @@ async function showInterstitialAd(){
    showInterstitial بالإضافة ترجع أول ما يطلع الإعلان (مو لمن ينسد)، فنراقب
    حدث الإغلاق بنفسنا.
    ───────────────────────────────────────────────────────────────────── */
-let interstitialPreload = null;                    // { promise, loading, loaded, at }
+let interstitialPreload = null;                    // { promise, loading, loaded, at, testing }
 const INTERSTITIAL_MAX_AGE_MS = 50 * 60 * 1000;    // إعلانات كوكل تنتهي بعد ساعة
 
 function preloadInterstitialAd(){
   if(!isNativeApp() || !admobReady) return null;
   const cur = interstitialPreload;
-  if(cur && (cur.loading || (cur.loaded && Date.now() - cur.at < INTERSTITIAL_MAX_AGE_MS))) return cur.promise;
+  /* المحمّل بوضع ثاني (تجربة/حقيقي) ما يصلح — نحمّل من جديد */
+  if(cur && cur.testing === adTestMode() && (cur.loading || (cur.loaded && Date.now() - cur.at < INTERSTITIAL_MAX_AGE_MS))) return cur.promise;
   let AdMob = null;
   try{ AdMob = window.Capacitor.Plugins.AdMob; }catch(e){}
   if(!AdMob || typeof AdMob.prepareInterstitial !== 'function') return null;
-  const entry = { promise: null, loading: true, loaded: false, at: 0 };
+  const entry = { promise: null, loading: true, loaded: false, at: 0, testing: adTestMode() };
   interstitialPreload = entry;
   entry.promise = Promise.resolve()
     .then(()=> AdMob.prepareInterstitial({ adId: adIds().interstitial, isTesting: adTestMode() }))
@@ -264,16 +268,19 @@ function showInterstitialAndWait(opts){
 
    الإضافة 8.5.1: showRewardVideoAd ترجع أول ما تنطي المكافأة (والإعلان
    بعده ظاهر)، ولو سكّره قبلها ترفض بـREWARDED_AD_CANCELLED. ونراقب حدث
-   الإغلاق بنفسنا هم. النتيجة: 'ok' | 'closed' | 'nofill'
+   الإغلاق بنفسنا هم. النتيجة: 'ok' | 'closed' | 'nofill' | 'unknown'
 
    صمامات أمان (2026-12-23، الإعلان علك مرة بالآيفون على «Reward granted»):
    ما نسدّ الإعلان نفسه أبداً — زر الإغلاق مال كوكل (شروط AdMob). بس تطبيقنا
    ما يبقى ينتظر للأبد: إذا المكافأة وصلت وما وصلنا إشعار الإغلاق خلال
    REWARD_SETTLE_MS، نكمل كأنه انسد (الكوينز أصلاً تجي من السيرفر)؛ وإذا
-   الإعلان ما طلع أصلاً خلال REWARD_SHOW_WAIT_MS نعتبره ماكو إعلان.
+   الإعلان ما طلع أصلاً خلال REWARD_SHOW_WAIT_MS نعتبره ماكو إعلان؛ وإذا طلع
+   وبعدها ماكو لا مكافأة ولا إغلاق خلال REWARD_SHOWN_CAP_MS نرجّع 'unknown'
+   (rewards.js يسأل السيرفر إذا الكوينز انضافت).
    ───────────────────────────────────────────────────────────────────── */
 const REWARD_SETTLE_MS = 30 * 1000;
 const REWARD_SHOW_WAIT_MS = 20 * 1000;
+const REWARD_SHOWN_CAP_MS = 5 * 60 * 1000;   // أطول من أي إعلان مكافأة ويّا شاشته الأخيرة
 
 function rewardedAdsReady(){
   const id = adIds().rewarded;
@@ -285,12 +292,13 @@ function showRewardedAd(token){
     const { AdMob } = window.Capacitor.Plugins;
     const handles = [];
     let rewarded = false, shown = false, done = false;
-    let settleTimer = null, showTimer = null;
+    let settleTimer = null, showTimer = null, shownTimer = null;
     const finish = result=>{
       if(done) return;
       done = true;
       clearTimeout(settleTimer);
       clearTimeout(showTimer);
+      clearTimeout(shownTimer);
       handles.forEach(h=>{ try{ h && h.remove && h.remove(); }catch(e){} });
       resolve(result);
     };
@@ -304,7 +312,12 @@ function showRewardedAd(token){
     const onClosed = ()=> setTimeout(()=> finish(rewarded ? 'ok' : 'closed'), 400);
     try{
       handles.push(await AdMob.addListener('onRewardedVideoAdReward', onReward));
-      handles.push(await AdMob.addListener('onRewardedVideoAdShowed', ()=>{ shown = true; clearTimeout(showTimer); }));
+      handles.push(await AdMob.addListener('onRewardedVideoAdShowed', ()=>{
+        shown = true;
+        clearTimeout(showTimer);
+        /* طلع — بس إذا بعدها ما يجي شي أبداً، ما ننتظر للأبد */
+        if(!shownTimer) shownTimer = setTimeout(()=> finish(rewarded ? 'ok' : 'unknown'), REWARD_SHOWN_CAP_MS);
+      }));
       handles.push(await AdMob.addListener('onRewardedVideoAdDismissed', onClosed));
       handles.push(await AdMob.addListener('onRewardedVideoAdFailedToShow', ()=> finish(rewarded ? 'ok' : 'nofill')));
       await AdMob.prepareRewardVideoAd({ adId: adIds().rewarded, isTesting: adTestMode(), ssv: { customData: token } });
