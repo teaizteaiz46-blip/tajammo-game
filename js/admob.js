@@ -166,7 +166,10 @@ async function initAdMob(){
    محتوى ولا يلاصق زر.
 
    يختفي بـ:
-   - شاشات اللعب السريع والإجابة (NO_BANNER_SCREENS) — ضغط متواصل = ضغط بالغلط
+   - شاشات اللعب السريع والإجابة (NO_BANNER_SCREENS) — ضغط متواصل = ضغط بالغلط،
+     ووقت أسئلة «من الدخيل؟» (spy-play)
+   - سؤال «لعبة الفئات» مفتوح — الشروط (البند ٦): ماكو إعلان وسط سؤال ماشي
+   - شاشة تحميل البنك (cat-loading) وشاشة «صارت مشكلة» (renderFailed) — بلا محتوى
    - شاشة إجبار التحديث (main.js) — شاشة تنبيه بلا محتوى
    - وقت الكتابة بأندرويد بس: هناك يطلع فوك الكيبورد ويغطي الخانة (بالآيفون
      الكيبورد يغطيه هو، والإخفاء هناك چان يعلك: WebKit ما يدز focusout لمن
@@ -185,8 +188,10 @@ async function initAdMob(){
 const BANNER_GAP_PX = 24;                       // فراغ بين البانر وأقرب شي ينضغط
 const BANNER_RETRY_MIN_MS = 30 * 1000;
 const BANNER_RETRY_MAX_MS = 5 * 60 * 1000;
-/* match-make/match-guess: نفس قاعدة MATCH_NO_AD_SCREENS (game-match.js) — ما يطلع بيهن إعلان أبداً */
-const NO_BANNER_SCREENS = ['duel-play', 'bomb-play', 'whoami-play', 'match-make', 'match-guess'];
+/* match-make/match-guess: نفس قاعدة MATCH_NO_AD_SCREENS (game-match.js) — ما يطلع بيهن إعلان أبداً.
+   spy-play: وقت أسئلة «من الدخيل؟» والمؤقت ماشي.
+   cat-loading: شاشة تحميل البنك (أو خطأها) بلا محتوى — سياسة AdMob ما تقبل إعلان بشاشة بس تحميل */
+const NO_BANNER_SCREENS = ['duel-play', 'bomb-play', 'whoami-play', 'match-make', 'match-guess', 'spy-play', 'cat-loading'];
 
 /* shown: طلبناه وما انشال · up: انحمّل وطوله h · hidden: احنا مخفينه · hiding: إخفاء بالطريق */
 const banner = { shown: false, up: false, hidden: false, hiding: 0, h: 0, fails: 0, retry: null, watching: false, op: null };
@@ -214,7 +219,12 @@ function bannerSpacePx(){
 
 function bannerBlocked(){
   if(typeof appGateShown === 'function' && appGateShown()) return true;
-  return typeof state !== 'undefined' && NO_BANNER_SCREENS.indexOf(state.screen) !== -1;
+  if(typeof state === 'undefined') return false;
+  if(NO_BANNER_SCREENS.indexOf(state.screen) !== -1) return true;
+  /* سؤال «لعبة الفئات» مفتوح = سؤال ماشي — الشروط (البند ٦) تكول ماكو إعلان وسطه */
+  if(state.screen === 'board' && state.activeCell) return true;
+  /* شاشة «صارت مشكلة بهذي الشاشة» (render-core.js) — بلا محتوى */
+  return typeof renderFailed !== 'undefined' && renderFailed === true;
 }
 
 const NOT_TYPING_INPUTS = ['button','submit','reset','checkbox','radio','range','color','file','image','hidden'];
@@ -353,6 +363,16 @@ function watchBannerTriggers(){
   });
 }
 
+/* الإعلان يتحمّل من النت (ثواني) — إذا بهالوقت انفتح سؤال «لعبة الفئات» أو صاروا
+   بشاشة دور (القنبلة، «من أنا؟»، نقاش «من الدخيل؟»)، ما نطلّعه فوكه (الشروط: مو وسط
+   سؤال ماشي). إعلانات بداية «من أنا؟» و«من الدخيل؟» تنطلب بشاشة «اتوزعت ✓» قبلها */
+const AD_NO_INTERRUPT_SCREENS = ['duel-play', 'bomb-play', 'whoami-play', 'spy-play', 'match-make', 'match-guess'];
+function adWouldInterrupt(){
+  if(typeof state === 'undefined') return false;
+  if(state.screen === 'board' && state.activeCell) return true;
+  return AD_NO_INTERRUPT_SCREENS.indexOf(state.screen) !== -1;
+}
+
 async function showInterstitialAd(){
   if(!admobReady) return;
   /* هذا يحمّل إعلان جديد ويعرضه، فالإعلان المحمّل مسبقاً (تحت) ينستهلك وياه */
@@ -360,6 +380,7 @@ async function showInterstitialAd(){
   try{
     const { AdMob } = window.Capacitor.Plugins;
     await AdMob.prepareInterstitial({ adId: adIds().interstitial, isTesting: adTestMode() });
+    if(adWouldInterrupt()) return;
     await AdMob.showInterstitial();
   }catch(e){ console.warn('تعذّر عرض الإعلان البيني', e); }
 }

@@ -3781,7 +3781,7 @@ const CANNED_BANK = (() => {
     } finally { await bannerRestore(); }
   });
 
-  await step('البانر: ينخفي بشاشات اللعب السريع وشاشة التحديث ويرجع بعدها، ولو انحمّل وهو مخفي يرجع يختفي', async () => {
+  await step('البانر: ينخفي بشاشات اللعب السريع ووقت أسئلة «من الدخيل؟» وتحميل البنك وسؤال «لعبة الفئات» وشاشة الخطأ وشاشة التحديث ويرجع بعدها، ولو انحمّل وهو مخفي يرجع يختفي', async () => {
     await bannerFake('ios');
     try {
       const r = await page.evaluate(async () => {
@@ -3792,7 +3792,7 @@ const CANNED_BANK = (() => {
         syncBanner(); await wait(20);
         window.__bSize({ width: 390, height: 62 });
         const out = {};
-        for (const scr of ['duel-play', 'bomb-play', 'whoami-play', 'match-make', 'match-guess']) {
+        for (const scr of ['duel-play', 'bomb-play', 'whoami-play', 'match-make', 'match-guess', 'spy-play', 'cat-loading']) {
           const keep = state.screen;
           state.screen = scr; syncBanner(); await wait(20);
           out[scr] = { hide: count('hide'), cls: html.classList.contains('has-banner') };
@@ -3813,9 +3813,26 @@ const CANNED_BANK = (() => {
         out.gateHidden = banner.hidden;
         g.remove(); syncBanner(); await wait(20);
         out.gateBack = !banner.hidden && html.classList.contains('has-banner');
+        // سؤال «لعبة الفئات» مفتوح (overlay فوق board): ينخفي؛ اللوحة بلا سؤال: يبين
+        const keepCell = state.activeCell;
+        state.screen = 'board'; state.activeCell = null; syncBanner(); await wait(20);
+        out.boardShown = !banner.hidden;
+        state.activeCell = { topicId: 'x', qId: 'y' }; syncBanner(); await wait(20);
+        out.cellHidden = banner.hidden && !html.classList.contains('has-banner');
+        state.activeCell = keepCell; state.screen = keep; syncBanner(); await wait(20);
+        out.cellBack = !banner.hidden;
+        // شاشة «صارت مشكلة بهذي الشاشة»: render فشل ← ينخفي؛ الرسمة الجاية زينة ← يرجع
+        const realShop = window.renderShop;
+        window.renderShop = () => { throw new Error('تجربة'); };
+        state.screen = 'shop'; render(); await wait(20);
+        out.errText = (document.querySelector('#app .section-title') || {}).textContent || '';
+        out.errHidden = banner.hidden;
+        window.renderShop = realShop;
+        state.screen = keep; render(); await wait(20);
+        out.errBack = !banner.hidden && html.classList.contains('has-banner');
         return out;
       });
-      ['duel-play', 'bomb-play', 'whoami-play', 'match-make', 'match-guess'].forEach((scr, k) => {
+      ['duel-play', 'bomb-play', 'whoami-play', 'match-make', 'match-guess', 'spy-play', 'cat-loading'].forEach((scr, k) => {
         const x = r[scr];
         if (x.hide !== k + 1 || x.cls) throw new Error('البانر ما اختفى بـ' + scr + ': ' + JSON.stringify(x));
         if (x.resume !== k + 1) throw new Error('البانر ما رجع بعد ' + scr);
@@ -3823,6 +3840,119 @@ const CANNED_BANK = (() => {
       if (r.rehide !== 1 || r.clsHidden) throw new Error('انحمّل وهو مخفي وبقى ظاهر');
       if (!r.gateHidden) throw new Error('البانر ظاهر على شاشة إجبار التحديث');
       if (!r.gateBack) throw new Error('البانر ما رجع بعد ما انشالت شاشة التحديث');
+      if (!r.boardShown) throw new Error('البانر انخفى باللوحة بلا سؤال مفتوح');
+      if (!r.cellHidden) throw new Error('البانر ظاهر وسؤال «لعبة الفئات» مفتوح (الشروط: مو وسط سؤال ماشي)');
+      if (!r.cellBack) throw new Error('البانر ما رجع بعد ما انسد السؤال');
+      if (r.errText.indexOf('صارت مشكلة') === -1) throw new Error('شاشة الخطأ ما طلعت: ' + r.errText);
+      if (!r.errHidden) throw new Error('البانر ظاهر على شاشة الخطأ');
+      if (!r.errBack) throw new Error('البانر ما رجع بعد شاشة الخطأ');
+    } finally { await bannerRestore(); }
+  });
+
+  await step('إعلان الفواصل: إذا انفتح سؤال «لعبة الفئات» أو بدا دور سريع وهو يتحمّل، ما يطلع فوكه؛ ونافذة السؤال تاخذ الشاشة ويّا البانر', async () => {
+    await bannerFake('android');
+    try {
+      const r = await page.evaluate(async () => {
+        const wait = ms => new Promise(res => setTimeout(res, ms));
+        const AdMob = window.Capacitor.Plugins.AdMob;
+        let release = null, shows = 0;
+        AdMob.prepareInterstitial = () => new Promise(res => { release = res; });
+        AdMob.showInterstitial = async () => { shows++; };
+        const keep = { screen: state.screen, cell: state.activeCell };
+        const out = {};
+        // ١) انفتح سؤال وهو يتحمّل ← ما يطلع
+        state.screen = 'board'; state.activeCell = null;
+        const p1 = showInterstitialAd(); await wait(10);
+        state.activeCell = { topicId: 'x', qId: 'y' };
+        release(); await p1;
+        out.overCard = shows;
+        // ٢) بدا دور «القنبلة الموقوتة» (المؤقت ماشي) وهو يتحمّل ← ما يطلع
+        const keepBomb = state.bombHandle, keepWa = state.whoamiTimerHandle, keepSpy = state.spyTimerHandle;
+        state.activeCell = null; state.screen = 'bomb-out';
+        const p2 = showInterstitialAd(); await wait(10);
+        state.screen = 'bomb-play'; state.bombHandle = 1; release(); await p2;
+        state.bombHandle = keepBomb;
+        out.overBomb = shows;
+        // ٢ب) «من أنا؟»: ضغطوا «ابدأ اللعبة» قبل ما يتحمّل ← whoami-play ← ما يطلع (حتى بلا مؤقت)
+        state.screen = 'whoami-reveal';
+        const pw = showInterstitialAd(); await wait(10);
+        state.screen = 'whoami-play'; state.whoamiTimerHandle = null; release(); await pw;
+        state.whoamiTimerHandle = keepWa;
+        out.whoamiPlay = shows;
+        // ٢ج) «من الدخيل؟»: ضغطوا «ابدأ النقاش» قبل ما يتحمّل ← ما يطلع
+        state.screen = 'spy-reveal';
+        const ps = showInterstitialAd(); await wait(10);
+        state.screen = 'spy-play'; release(); await ps;
+        state.spyTimerHandle = keepSpy;
+        out.spyTalk = shows;
+        // ٢د) بشاشة «اتوزعت ✓» نفسها (ما ضغطوا بعد) ← يطلع
+        state.screen = 'whoami-reveal';
+        const pw3 = showInterstitialAd(); await wait(10);
+        release(); await pw3;
+        out.whoamiDone = shows;
+        // ٣) اللوحة بلا سؤال ← يطلع عادي
+        state.screen = 'board'; state.activeCell = null;
+        const p3 = showInterstitialAd(); await wait(10);
+        release(); await p3;
+        out.normal = shows;
+        // نافذة السؤال (q-overlay) ويّا البانر: من أول رسمة لآخر الشاشة، مو فوك الشريط
+        const html = document.documentElement;
+        html.style.setProperty('--ad-h', '80px'); html.classList.add('has-banner');
+        const q = document.createElement('div'); q.className = 'overlay q-overlay'; document.body.appendChild(q);
+        const o = document.createElement('div'); o.className = 'overlay'; document.body.appendChild(o);
+        out.qBottom = getComputedStyle(q).bottom; out.oBottom = getComputedStyle(o).bottom;
+        q.remove(); o.remove(); html.classList.remove('has-banner'); html.style.removeProperty('--ad-h');
+        state.screen = keep.screen; state.activeCell = keep.cell;
+        return out;
+      });
+      if (r.overCard !== 0) throw new Error('الإعلان طلع فوك سؤال «لعبة الفئات» انفتح وهو يتحمّل');
+      if (r.overBomb !== 0) throw new Error('الإعلان طلع فوك دور «القنبلة الموقوتة»');
+      if (r.whoamiPlay !== 0) throw new Error('الإعلان طلع وسط دور «من أنا؟»: ' + r.whoamiPlay);
+      if (r.spyTalk !== 0) throw new Error('الإعلان طلع وسط نقاش «من الدخيل؟»: ' + r.spyTalk);
+      if (r.whoamiDone !== 1) throw new Error('الإعلان ما طلع بشاشة «اتوزعت ✓»: ' + r.whoamiDone);
+      if (r.normal !== 2) throw new Error('الإعلان ما طلع باللوحة بلا سؤال: ' + r.normal);
+      if (r.qBottom !== '0px') throw new Error('نافذة السؤال تخلص فوك الشريط (تنط لمن البانر يختفي): ' + r.qBottom);
+      if (r.oBottom !== '80px') throw new Error('باقي النوافذ لازم تخلص فوك الشريط: ' + r.oBottom);
+    } finally { await bannerRestore(); }
+  });
+
+  await step('إعلان بداية «من أنا؟» و«من الدخيل؟»: ينطلب أول ما تطلع شاشة «اتوزعت ✓» — مو بضغطة البدء (چان يطلع وسط الدور)', async () => {
+    await bannerFake('android');
+    try {
+      const r = await page.evaluate(async () => {
+        const wait = ms => new Promise(res => setTimeout(res, ms));
+        const AdMob = window.Capacitor.Plugins.AdMob;
+        let prepares = 0;
+        AdMob.prepareInterstitial = async () => { prepares++; };
+        AdMob.showInterstitial = async () => {};
+        const keep = { screen: state.screen, wp: state.whoamiPlayers, wi: state.whoamiRevealIndex, sp: state.spyPlayers, si: state.spyRevealIndex, hist: (state.history || []).slice() };
+        const out = {};
+        for (const g of ['whoami', 'spy']) {
+          resetAdGates();
+          if (g === 'whoami') { state.whoamiPlayers = [{ name: 'أ' }, { name: 'ب' }]; state.whoamiRevealIndex = 2; state.screen = 'whoami-reveal'; }
+          else { state.spyPlayers = [{ name: 'أ' }, { name: 'ب' }, { name: 'ج' }]; state.spyRevealIndex = 3; state.screen = 'spy-reveal'; }
+          render(); await wait(20);
+          out[g + 'OnPanel'] = prepares;
+          render(); await wait(20);                    // رسمة ثانية بنفس الشاشة ← ما ينطلب مرة ثانية
+          out[g + 'Again'] = prepares;
+          const btn = document.querySelector(g === 'whoami' ? '#wa-play-start' : '#sp-go-play');
+          out[g + 'Btn'] = !!btn;
+          if (g === 'spy') { const realStart = window.startSpyTimer; window.startSpyTimer = () => {}; btn && btn.click(); window.startSpyTimer = realStart; }
+          else { btn && btn.click(); }
+          await wait(20);
+          out[g + 'AfterClick'] = prepares;
+          prepares = 0;
+        }
+        state.whoamiPlayers = keep.wp; state.whoamiRevealIndex = keep.wi; state.spyPlayers = keep.sp; state.spyRevealIndex = keep.si;
+        state.history = keep.hist; state.screen = keep.screen; render();
+        return out;
+      });
+      for (const g of ['whoami', 'spy']) {
+        if (!r[g + 'Btn']) throw new Error(g + ': زر البدء ما طلع بشاشة «اتوزعت ✓»');
+        if (r[g + 'OnPanel'] !== 1) throw new Error(g + ': إعلان البداية ما انطلب بشاشة «اتوزعت ✓»: ' + r[g + 'OnPanel']);
+        if (r[g + 'Again'] !== 1) throw new Error(g + ': إعلان البداية انطلب أكثر من مرة: ' + r[g + 'Again']);
+        if (r[g + 'AfterClick'] !== 1) throw new Error(g + ': ضغطة البدء طلبت إعلان ثاني (يطلع وسط الدور): ' + r[g + 'AfterClick']);
+      }
     } finally { await bannerRestore(); }
   });
 

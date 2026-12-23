@@ -561,7 +561,7 @@ function renderQuestionOverlay(){
   const revealed = !!q.revealed;
   const needsContent = !q.text.trim();
 
-  const overlay = el(`<div class="overlay"></div>`);
+  const overlay = el(`<div class="overlay q-overlay"></div>`);
 
   if(needsContent){
     const modal = el(`<div class="q-modal">
