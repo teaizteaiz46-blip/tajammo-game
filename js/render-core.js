@@ -21,6 +21,9 @@ function overlayFocusRestore(f){
   if(typeof f.s === 'number' && typeof f.e === 'number'){ try{ n.setSelectionRange(f.s, f.e); }catch(err){} }
 }
 
+/* الشاشة الحالية فشل رسمها؟ (يطلع «صارت مشكلة») — البانر ما يطلع عليها (js/admob.js) */
+let renderFailed = false;
+
 function render(){
   const app = document.getElementById('app');
   const focus = overlayFocusSnapshot();
@@ -32,9 +35,11 @@ function render(){
   applyTheme();
   app.appendChild(renderTopbar());
   let body;
+  renderFailed = false;
   try{
     body = renderScreen();
   }catch(err){
+    renderFailed = true;
     // بلا هذا، أي خطأ بشاشة يخلي اللاعب قدام صفحة فاضية بلا أي تفسير
     console.error('فشل رسم الشاشة "' + state.screen + '":', err);
     body = el(`<div class="panel" style="text-align:center;">
@@ -84,6 +89,8 @@ function render(){
     if(fo) app.appendChild(fo);
   }
   overlayFocusRestore(focus);
+  /* البانر: شاشة لعب سريع؟ خانة الكتابة انشالت؟ (js/admob.js) */
+  if(typeof syncBanner === 'function') syncBanner();
 }
 
 function renderScreen(){

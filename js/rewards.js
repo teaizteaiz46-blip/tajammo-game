@@ -303,7 +303,9 @@ async function watchRewardAd(kind){
       state.rewardMsg = got.granted > 0 ? `+${got.granted} 🪙 انضافت لرصيدك!` : 'وصلت حد إعلانات اليوم.';
       if(kind === 'double' && got.granted > 0) state.lastRewardDoubled = true;
     } else {
-      state.rewardMsg = 'الكوينز راح توصل خلال دقيقة.';
+      state.rewardMsg = result === 'unknown'
+        ? 'ما وصلنا إن الإعلان خلص — إذا كمّلته للآخر، الكوينز توصل خلال دقيقة.'
+        : 'الكوينز راح توصل خلال دقيقة.';
     }
     await loadRewardState();
   }catch(e){

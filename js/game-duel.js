@@ -1973,7 +1973,9 @@ function duelRevealIntoView(){
   if(state.screen !== 'duel-play') return;
   const list = document.querySelector('.duel-rv'), opts = document.querySelector('.duel-opts');
   if(!list || !opts) return;
-  const vh = window.innerHeight || document.documentElement.clientHeight;
+  /* البانر ماخذ أسفل الشاشة — القائمة لازم تبين فوكه */
+  const ad = typeof bannerSpacePx === 'function' ? bannerSpacePx() : 0;
+  const vh = (window.innerHeight || document.documentElement.clientHeight) - ad;
   const dy = Math.min(list.getBoundingClientRect().bottom + 12 - vh, opts.getBoundingClientRect().top - 8);
   if(dy > 1){
     duel.rvScrolled = true;

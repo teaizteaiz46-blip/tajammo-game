@@ -214,9 +214,11 @@ function renderWhoamiReveal(){
         <button class="btn btn-gold" id="wa-play-start">ابدأ اللعبة</button>
       </div>
     </div>`);
-    /* لحظة هدوء: كلهم شافوا ورقتهم والموبايل نازل — إعلان هنا ما يقطع دور */
+    /* لحظة هدوء: كلهم شافوا ورقتهم والموبايل نازل — إعلان هنا ما يقطع دور.
+       ينطلب أول ما تطلع هالشاشة (مو بضغطة «ابدأ اللعبة»: چان يتحمّل واللاعب
+       الأول بدا دوره)؛ إذا ضغطوا قبل ما يتحمّل ما يطلع (adWouldInterrupt) */
+    showBreakAd('start');
     done.querySelector('#wa-play-start').addEventListener('click', ()=>{
-      showBreakAd('start');
       goto('whoami-play');
     });
     wrap.appendChild(done);

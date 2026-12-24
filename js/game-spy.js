@@ -157,9 +157,11 @@ function renderSpyReveal(){
         <button class="btn btn-gold" id="sp-go-play">ابدأ النقاش</button>
       </div>
     </div>`);
-    /* قبل ما يشتغل المؤقت — بعده أي إعلان يقطع النقاش */
+    /* إعلان البداية هنا — قبل ما يشتغل المؤقت؛ بعده أي إعلان يقطع النقاش.
+       چان بضغطة «ابدأ النقاش» فيتحمّل والمؤقت ماشي ويطلع وسط النقاش.
+       إذا ضغطوا قبل ما يتحمّل، ما يطلع (adWouldInterrupt بـjs/admob.js) */
+    showBreakAd('start');
     done.querySelector('#sp-go-play').addEventListener('click', ()=>{
-      showBreakAd('start');
       goto('spy-play');
       startSpyTimer();
     });
