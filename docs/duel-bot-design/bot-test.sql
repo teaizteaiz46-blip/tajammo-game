@@ -26,7 +26,7 @@
 --
 -- نص الـmigration تحت منسوخ حرفياً من bot.sql (بين «MIGRATION BODY START/END»). لمن تعدّل bot.sql
 -- أعد التوليد: node docs/duel-bot-design/build-test.js  (يحدّث هذا الملف و bot-test.min.sql).
--- md5(bot.sql) = 7f9207da59f8e3f9958b196eec4d6a89
+-- md5(bot.sql) = ce371004fb375a3155ff5875e8917d5c
 -- =====================================================================================
 begin;
 set local lock_timeout = '2s';
