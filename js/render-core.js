@@ -111,6 +111,8 @@ function renderScreen(){
     case 'whoami-reveal': return renderWhoamiReveal();
     case 'whoami-play':   return renderWhoamiPlay();
     case 'whoami-end':    return renderWhoamiEnd();
+    case 'mafia-home':    return renderMafiaHome();
+    case 'mafia-room':    return renderMafiaRoom();
     case 'shd-setup':     return renderShdSetup();
     case 'shd-roles':     return renderShdRoles();
     case 'shd-reveal':    return renderShdReveal();
@@ -182,11 +184,13 @@ function renderTopbar(){
     'whoami-reveal':'من أنا؟ · توزيع الشخصيات',
     'whoami-play':'من أنا؟ · اللعب',
     'whoami-end':'من أنا؟ · النتيجة',
-    'shd-setup':'الحلفاء والشياطين · تجهيز',
-    'shd-roles':'الحلفاء والشياطين · تحديد الأدوار',
-    'shd-reveal':'الحلفاء والشياطين · توزيع الأدوار',
-    'shd-winner':'الحلفاء والشياطين · تحديد الفائز',
-    'shd-end':'الحلفاء والشياطين · النتيجة',
+    'mafia-home':'مافيا · أونلاين',
+    'mafia-room':'مافيا · الغرفة',
+    'shd-setup':'مافيا · تجهيز',
+    'shd-roles':'مافيا · تحديد الأدوار',
+    'shd-reveal':'مافيا · توزيع الأدوار',
+    'shd-winner':'مافيا · تحديد الفائز',
+    'shd-end':'مافيا · النتيجة',
     'spy-setup':'من الدخيل؟ · تجهيز',
     'spy-reveal':'من الدخيل؟ · توزيع الأوراق',
     'spy-play':'من الدخيل؟ · النقاش',
@@ -265,9 +269,9 @@ const HUB_GAMES = [
   { id:'card-whoami', screen:'whoami-setup', img:'img/game-whoami.webp', accent:'sage',
     title:'من أنا؟', desc:'شخصيتك على جبينك — خمّنها بأسئلة نعم/لا',
     players:'٣-١٠ لاعبين', badge:'' },
-  { id:'card-shd',    screen:'shd-setup',    img:'img/game-shd.webp',    accent:'rose',
-    title:'الحلفاء والشياطين', desc:'فريقين بالسر — منو ويّاك ومنو ضدك؟',
-    players:'٥-١٠ لاعبين', badge:'' },
+  { id:'card-shd',    screen:null, open:'mafia', img:'img/game-mafia.webp', accent:'rose',
+    title:'مافيا', desc:'بيناتكم مافيا متخفية — كل واحد بموبايله، صوّتوا واكشفوهم',
+    players:'٤-١٥ لاعب', badge:'جديد' },
   { id:'card-spy',    screen:'spy-setup',    img:'img/game-spy.webp',    accent:'sage',
     title:'من الدخيل؟', desc:'الكل يعرف المكان إلا واحد — اكشفوه',
     players:'٤-١٢ لاعب', badge:'جديد' },
@@ -356,7 +360,7 @@ function renderHub(){
     </button>`);
     /* لعبة الفئات تمرّ بتحميل البنك أول، فالها مسار خاص */
     card.addEventListener('click', ()=> g.screen ? goto(g.screen) : g.open === 'duel' ? openDuel()
-      : g.open === 'match' ? openMatch() : openCategoryGame());
+      : g.open === 'match' ? openMatch() : g.open === 'mafia' ? openMafia() : openCategoryGame());
     list.appendChild(card);
   });
 

@@ -74,7 +74,7 @@ const APP_STORE_LINKS = {
 const APP_GATE_BUSY_SCREENS = ['duel-search', 'duel-wait', 'duel-play', 'duel-end', 'board',
   'whoami-reveal', 'whoami-play', 'shd-roles', 'shd-reveal', 'shd-winner',
   'spy-reveal', 'spy-play', 'spy-vote', 'bomb-play', 'bomb-out',
-  'match-make', 'match-guess'];
+  'match-make', 'match-guess', 'mafia-room'];
 /* checkedAt: آخر فحص · blocked: المنصة المحجوبة ('' = لا) · hiddenAt: آخر مرة طلعنا من التطبيق */
 const appGate = { checkedAt: 0, busy: false, blocked: '', waitTimer: null, hiddenAt: 0 };
 

@@ -221,6 +221,8 @@ function bannerBlocked(){
   if(typeof appGateShown === 'function' && appGateShown()) return true;
   if(typeof state === 'undefined') return false;
   if(NO_BANNER_SCREENS.indexOf(state.screen) !== -1) return true;
+  /* «مافيا»: دور أو تصويت ماشي (js/game-mafia.js) */
+  if(typeof mafiaNoAds === 'function' && mafiaNoAds()) return true;
   /* سؤال «لعبة الفئات» مفتوح = سؤال ماشي — الشروط (البند ٦) تكول ماكو إعلان وسطه */
   if(state.screen === 'board' && state.activeCell) return true;
   /* شاشة «صارت مشكلة بهذي الشاشة» (render-core.js) — بلا محتوى */
@@ -370,6 +372,7 @@ const AD_NO_INTERRUPT_SCREENS = ['duel-play', 'bomb-play', 'whoami-play', 'spy-p
 function adWouldInterrupt(){
   if(typeof state === 'undefined') return false;
   if(state.screen === 'board' && state.activeCell) return true;
+  if(typeof mafiaNoAds === 'function' && mafiaNoAds()) return true;
   return AD_NO_INTERRUPT_SCREENS.indexOf(state.screen) !== -1;
 }
 

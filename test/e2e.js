@@ -511,7 +511,7 @@ const CANNED_BANK = (() => {
     });
     if (r.lock) throw new Error('لسه أكو قفل بالصفحة الرئيسية');
     if (r.opened[0] !== 'whoami-setup') throw new Error('«من أنا؟» ما انفتحت: ' + r.opened[0]);
-    if (r.opened[1] !== 'shd-setup')    throw new Error('«الحلفاء والشياطين» ما انفتحت: ' + r.opened[1]);
+    if (r.opened[1] !== 'mafia-home')   throw new Error('«مافيا» ما انفتحت: ' + r.opened[1]);
   });
 
   await step('الإعلانات ما تنتجاوز لأي لاعب', async () => {
@@ -1862,6 +1862,55 @@ const CANNED_BANK = (() => {
     }
   });
 
+  await step('مافيا: الغرفة تنرسم بكل المراحل، بلا إعلان بنص اللعب، والاختيار يبقى ويّا التحديث، والأسماء مهرّبة', async () => {
+    const r = await page.evaluate(async () => {
+      const out = { ads: {}, calls: [] };
+      const players = ['أمير', '<img src=x onerror=window.__x=1>', 'علي', 'نور'].map((name, i) =>
+        ({ id: i + 1, name, host: i === 0, alive: i !== 3, gone: false, role: i === 3 ? 'citizen' : null, mpick: null }));
+      const base = { status: 'ok', code: '12345', rev: 1, game: 1, round: 1, left_ms: 60000, mafia_n: 1, police_n: 1, nurse_n: 1,
+        day_secs: 180, result: null, winner: null, done: 0, alive: 3, players,
+        me: { id: 1, name: 'أمير', host: true, alive: true, role: 'police', acted: false, pick: null, last_save: null, notes: [{ round: 1, name: 'علي', mafia: true }] } };
+      let cur = Object.assign({}, base, { phase: 'lobby', round: 0, left_ms: null });
+      const real = window.confirm; window.confirm = () => true;
+      window.__rpcMock = Object.assign({}, window.__rpcMock, {
+        tajammo_mafia_create: async () => ({ data: cur, error: null }), tajammo_mafia_state: async () => ({ data: cur, error: null }),
+        tajammo_mafia_act: async p => { out.calls.push(p.p_pick); cur = Object.assign({}, cur, { me: Object.assign({}, cur.me, { acted: true, pick: p.p_pick }) }); return { data: cur, error: null }; },
+        tajammo_mafia_leave: async () => { out.left = true; return { data: { status: 'ok' }, error: null }; } });
+      goto('hub'); document.querySelector('#card-shd').click();
+      document.querySelector('#mf-create').click(); out.noName = document.body.innerText.includes('اكتب اسمك');
+      const n = document.querySelector('#mf-name'); n.value = 'أمير'; n.dispatchEvent(new Event('input'));
+      document.querySelector('#mf-create').click();
+      for (let i = 0; i < 50 && state.screen !== 'mafia-room'; i++) await new Promise(r => setTimeout(r, 20));
+      out.screen = state.screen;
+      let rev = 1;
+      for (const phase of ['lobby', 'role', 'night', 'dawn', 'day', 'vote', 'verdict', 'end']) {
+        cur = Object.assign({}, base, { phase, rev: ++rev, result: phase === 'verdict' ? { kind: 'vote', out: 4, role: 'citizen', votes: [{ by: 1, to: 4 }, { by: 2, to: null }] } : { kind: 'night', out: null, saved: true }, winner: phase === 'end' ? 'mafia' : null });
+        await mafiaRefresh();
+        out.ads[phase] = bannerBlocked();
+        if (renderFailed) out.failed = phase;
+        if (phase === 'night') {
+          document.querySelector('[data-pick="3"]').click();
+          cur = Object.assign({}, cur, { done: 1 }); await mafiaRefresh();
+          out.kept = document.querySelector('[data-pick="3"]').classList.contains('on');
+          document.querySelector('#mf-send').click(); await new Promise(r => setTimeout(r, 50));
+        }
+        if (phase === 'vote') { document.querySelector('[data-pick="0"]').click(); document.querySelector('#mf-send').click(); await new Promise(r => setTimeout(r, 50)); }
+      }
+      out.xss = !!window.__x;
+      goto('hub'); out.poll = mafia.poll; out.saved = localStorage.getItem('tajammo.mafiaRoom.v1');
+      window.confirm = real; localStorage.removeItem('tajammo.mafiaName.v1');
+      return out;
+    });
+    if (!r.noName || r.screen !== 'mafia-room') throw new Error('الدخول: ' + JSON.stringify(r));
+    if (r.failed) throw new Error('شاشة ما انرسمت: ' + r.failed);
+    const want = { lobby: false, role: true, night: true, dawn: true, day: true, vote: true, verdict: true, end: false };
+    for (const k in want) if (r.ads[k] !== want[k]) throw new Error('البانر بمرحلة ' + k + ': ' + r.ads[k]);
+    if (!r.kept) throw new Error('اختيار اللاعب ضاع ويّا التحديث');
+    if (JSON.stringify(r.calls) !== '[3,null]') throw new Error('الاختيارات المرسلة: ' + JSON.stringify(r.calls));
+    if (r.xss) throw new Error('اسم اللاعب انحط كـHTML');
+    if (!r.left || r.poll || r.saved) throw new Error('الطلعة ما نظّفت: ' + JSON.stringify([r.left, r.poll, r.saved]));
+  });
+
   await step('كل بطاقة تفتح شاشتها', async () => {
     const r = await page.evaluate(() => {
       const out = {};
@@ -1870,7 +1919,7 @@ const CANNED_BANK = (() => {
       goto('hub');
       return out;
     });
-    const want = { whoami:'whoami-setup', shd:'shd-setup', spy:'spy-setup', bomb:'bomb-setup' };
+    const want = { whoami:'whoami-setup', shd:'mafia-home', spy:'spy-setup', bomb:'bomb-setup' };
     for (const k in want)
       if (r[k] !== want[k]) throw new Error(k + ' فتح: ' + r[k] + ' بدل ' + want[k]);
   });

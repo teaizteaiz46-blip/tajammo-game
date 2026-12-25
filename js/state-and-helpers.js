@@ -289,6 +289,7 @@ function startTeamScoreRun(){
     function goBack(){ if(state.history.length){ if(!screenLeaveOk(state.history[state.history.length - 1])) return; state.screen = state.history.pop(); render(); window.scrollTo({top:0, behavior:'smooth'}); } }
 /* شاشة تريد تسأل قبل ما نطلع منها (مثلاً «تطلع؟ أجوبتك تروح» بـ«متفاهمين؟») — false = نبقى */
 function screenLeaveOk(next){
+  if(typeof mafiaLeaveGuard === 'function' && mafiaLeaveGuard(next) === false) return false;
   return typeof matchLeaveGuard !== 'function' || matchLeaveGuard(next) !== false;
 }
 

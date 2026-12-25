@@ -8,33 +8,43 @@
      تلقائياً كل ما تضغط على حقل كتابة. -->
 <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover, maximum-scale=1.0, user-scalable=no">
 <title>تجمّع — لعبة الفئات</title>
-<link rel="preconnect" href="https://unpkg.com" crossorigin>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Changa:wght@400;600;700;800&family=Tajawal:wght@400;500;700;900&display=swap" rel="stylesheet">
+<!-- الخط ما يوكّف الصفحة: preload ينزّله بالخلفية، ولمن يوصل يصير stylesheet.
+     قبل چان rel="stylesheet" عادي — بنت «متصل بالواي فاي بس ماكو إنترنت»
+     الطلب يعلّك، والمتصفح ما يشغّل ولا سكربت لحد ما يخلص، فالشاشة تبقى فاضية.
+     هسه إذا ما وصل الخط، التطبيق يشتغل بخط الجهاز. -->
+<link rel="preload" as="style" href="https://fonts.googleapis.com/css2?family=Changa:wght@400;600;700;800&family=Tajawal:wght@400;500;700;900&display=swap" onload="this.onload=null;this.rel='stylesheet'">
 <link rel="stylesheet" href="styles.css">
 </head>
 <body>
 <div class="wrap" id="app"></div>
 
-<!-- Supabase (تسجيل الدخول + حفظ الإحصائيات). كان بالـ<head> ويعطّل
-     أول رسم للصفحة لحد ما ينزل من الإنترنت؛ هنا يصير بعد ما تنرسم الواجهة.
+<!-- Supabase (تسجيل الدخول + حفظ الإحصائيات + المحتوى). نسخة محفوظة ويّا
+     التطبيق (js/vendor — شوف README هناك)، مو من unpkg: من الإنترنت چان يوكّف
+     كل السكربتات اللي بعده لحد ما ينزل، فبلا نت أو بنت عالق الشاشة تبقى فاضية.
      لازم يبقى قبل db-and-supabase.js لأن ذاك يستعمل المتغير supabase. -->
-<script src="https://unpkg.com/@supabase/supabase-js@2/dist/umd/supabase.js"></script>
+<script src="js/vendor/supabase.js"></script>
 
 <script src="js/admob.js"></script>
 <script src="js/state-and-helpers.js"></script>
 <script src="js/db-and-supabase.js"></script>
 <script src="js/render-core.js"></script>
 <script src="js/leaderboard.js"></script>
+<script src="js/rewards.js"></script>
 <script src="js/custom-topics.js"></script>
 <script src="js/game-categories.js"></script>
 <script src="js/category-setup.js"></script>
+<script src="js/question-feedback.js"></script>
 <script src="js/game-whoami.js"></script>
 <script src="js/game-secrethitler.js"></script>
 <script src="js/party-data.js"></script>
 <script src="js/game-spy.js"></script>
 <script src="js/game-bomb.js"></script>
+<script src="js/game-duel.js"></script>
+<script src="js/friends.js"></script>
+<script src="js/game-match.js"></script>
+<script src="js/game-mafia.js"></script>
 <script src="js/main.js"></script>
 </body>
 </html>
