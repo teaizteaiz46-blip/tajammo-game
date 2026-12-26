@@ -5,11 +5,11 @@ ow = psycopg2.connect(sys.argv[2]); ow.autocommit = True; o = ow.cursor()
 def rpc(f, *a):
     c.execute(f"select public.tajammo_mafia_{f}({','.join('%s' for i in range(len(a)))})", a); return c.fetchone()[0]
 tok = lambda: secrets.token_hex(32)
-def room(n, m, po, nu):
+def room(n, m, po, nu, sn=0, v=2):
     T = [tok() for _ in range(n)]
-    code = rpc('create', 'لاعب 0', T[0])['code']
-    for i in range(1, n): assert rpc('join', code, f'لاعب {i}', T[i])['status'] == 'ok'
-    assert rpc('host', code, T[0], 'settings', json.dumps(dict(mafia=m, police=po, nurse=nu, day=60)))['status'] == 'ok'
+    code = rpc('create', 'لاعب 0', T[0], v)['code']
+    for i in range(1, n): assert rpc('join', code, f'لاعب {i}', T[i], v)['status'] == 'ok'
+    assert rpc('host', code, T[0], 'settings', json.dumps(dict(mafia=m, police=po, nurse=nu, sniper=sn, day=60)))['status'] == 'ok'
     return code, T
 def nxt(code, T):
     for t in T:
@@ -82,11 +82,47 @@ o.execute("update tajammo_mafia_players set seen_at=now()-interval '2 minutes' w
 s = rpc('state', code, T[1]); assert [p['id'] for p in s['players'] if p['host']] == [I[1]], s
 # المافيا تطلع من اللعبة = فاز المواطنين
 rpc('leave', code, T[0]); assert rpc('state', code, T[1])['winner'] == 'town'
+# ---- القناص 🎯
+SR = ['mafia', 'mafia', 'sniper', 'police', 'nurse', 'citizen', 'citizen', 'citizen']
+def night(picks):
+    for i in range(len(T)):
+        s = rpc('state', code, T[i])
+        if s['me']['alive']: s = act(i, picks.get(i, next(p['id'] for p in s['players'] if p['alive'] and p['id'] != I[i] and p['id'] != I[0] and p['id'] != I[1]) if SR[i] not in ('sniper',) else None))
+        assert s['status'] == 'ok', (i, s)
+    return s
+def to_night():
+    while rpc('state', code, T[5])['phase'] != 'night': nxt(code, T)
+code, T, I = forced(SR)
+assert act(2, I[2])['status'] == 'bad_pick'                                  # على نفسه
+s = night({0: I[4], 1: I[4], 4: I[4]}); assert s['result']['shot'] is None and s['result']['saved'], s     # أجّلها
+to_night(); assert rpc('state', code, T[2])['me']['notes'] == []
+s = night({0: I[5], 1: I[5], 2: I[0], 4: I[3]}); assert s['phase'] == 'dawn' and s['result']['out'] == I[5] and s['result']['shot'] == {'hit': True, 'out': I[0]}, s
+assert [p['role'] for p in s['players'] if p['id'] == I[0]] == ['mafia']
+to_night()                                                                  # ترجعله طلقة: يخطي، حتى والممرض حاميه
+s = night({1: I[6], 2: I[3], 4: I[2]}); assert s['result']['shot'] == {'hit': False, 'out': I[2]} and s['result']['out'] == I[6], s
+assert [p['alive'] for p in s['players'] if p['id'] == I[3]] == [True] and str(I[3]) not in json.dumps(s['result']), s   # اللي صوّب عليه باقي وما ينذكر
+assert [x['mafia'] for x in rpc('state', code, T[2])['me']['notes']] == [True, False] and rpc('state', code, T[7])['me']['notes'] == []
+# المافيا طلّعته وأصاب بنفس الليلة: الاثنين يطلعون. وأخطأ وطلّعوه: تنكال مرة
+code, T, I = forced(SR); s = night({0: I[2], 1: I[2], 2: I[0], 4: I[4]}); assert s['result']['out'] == I[2] and s['result']['shot'] == {'hit': True, 'out': I[0]}, s
+code, T, I = forced(SR); s = night({0: I[2], 1: I[2], 2: I[7], 4: I[4]}); assert s['result']['out'] == I[2] and s['result']['shot'] is None, s
+# آخر مافيا بطلقة = فاز المواطنين
+SR = ['sniper', 'mafia', 'citizen', 'citizen', 'citizen']; code, T, I = forced(SR)
+for i, p in ((0, I[1]), (1, I[2]), (2, I[1]), (3, I[1])): act(i, p)
+s = act(4, I[1]); assert s['phase'] == 'end' and s['winner'] == 'town', s
+# تطبيق قديم: يلعب بلا قناص، وويّا القناص ما تبدي
+code, T = room(5, 1, 1, 1, 1, v=1); s = rpc('host', code, T[0], 'start'); assert s['status'] == 'old_app', s
+assert all(p['old'] for p in rpc('state', code, T[0])['players'])
+for i in range(5): assert not [p for p in rpc('join', code, f'لاعب {i}', T[i], 2)['players'] if p['id'] == rpc('state', code, T[i])['me']['id'] and p['old']]
+s = rpc('host', code, T[0], 'start'); assert s['status'] == 'ok' and s['sniper_n'] == 1
+assert sorted(rpc('state', code, t)['me']['role'] for t in T) == ['citizen', 'mafia', 'nurse', 'police', 'sniper']
+code, T = room(4, 1, 1, 1, 1)
+o.execute("select 1"); t = tok(); assert rpc('create', 'قديم', t)['players'][0]['old']                           # النداء القديم بلا p_v
+s = rpc('host', code, T[0], 'settings', json.dumps(dict(mafia=1, police=1, nurse=1, day=60))); assert s['sniper_n'] == 0
 # ---- ٣٠٠ لعبة عشوائية: كل لعبة لازم تخلص، ومحد يشوف دور ما إله حق يشوفه
 wins = collections.Counter()
 for g in range(300):
     n = random.randint(4, 15); m = random.randint(1, (n - 1) // 2); po = random.randint(0, 1); nu = random.randint(0, 1)
-    code, T = room(n, m, po, min(nu, n - m - po)); assert rpc('host', code, T[0], 'start')['status'] == 'ok'
+    sn = random.randint(0, 1); nu = min(nu, n - m - po); code, T = room(n, m, po, nu, min(sn, n - m - po - nu)); assert rpc('host', code, T[0], 'start')['status'] == 'ok'
     for step in range(6000):
         i = random.randrange(n)
         s = rpc('state', code, T[i])

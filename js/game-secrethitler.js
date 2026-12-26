@@ -26,6 +26,7 @@ function renderShdSetup(){
     state.shdDemonCount = Math.min(state.shdDemonCount || 1, maxD);
     state.shdDoctorCount = Math.min(state.shdDoctorCount || 0, maxS);
     state.shdPoliceCount = Math.min(state.shdPoliceCount || 0, maxS);
+    state.shdSniperCount = state.shdSniperCount ? 1 : 0;
     goto('shd-roles');
   });
   wrap.appendChild(actions);
@@ -40,14 +41,17 @@ function renderShdRoles(){
   const demons = Math.min(state.shdDemonCount||1, maxD);
   const doctors = Math.min(state.shdDoctorCount||0, maxS);
   const police = Math.min(state.shdPoliceCount||0, maxS);
-  const allies = n - demons - doctors - police;
-  const panel = el(`<div class="panel"><div class="section-title">تحديد الأدوار (${n} لاعبين)</div><div class="section-sub">حددوا عدد كل دور — المواطنين يتحسبون تلقائياً</div><div style="margin-top:16px;"><div class="section-title" style="font-size:16px;">🕵️ المافيا (أقصى ${maxD})</div><div style="display:flex; align-items:center; gap:16px; margin-top:8px;"><button class="btn btn-ghost btn-sm" id="shd-demon-minus">−</button><span class="display" style="font-size:24px; min-width:30px; text-align:center;">${demons}</span><button class="btn btn-ghost btn-sm" id="shd-demon-plus">+</button></div></div><div style="margin-top:16px;"><div class="section-title" style="font-size:16px;">💉 الممرض (أقصى ${maxS})</div><div style="display:flex; align-items:center; gap:16px; margin-top:8px;"><button class="btn btn-ghost btn-sm" id="shd-doctor-minus">−</button><span class="display" style="font-size:24px; min-width:30px; text-align:center;">${doctors}</span><button class="btn btn-ghost btn-sm" id="shd-doctor-plus">+</button></div></div><div style="margin-top:16px;"><div class="section-title" style="font-size:16px;">👮 الشرطي (أقصى ${maxS})</div><div style="display:flex; align-items:center; gap:16px; margin-top:8px;"><button class="btn btn-ghost btn-sm" id="shd-police-minus">−</button><span class="display" style="font-size:24px; min-width:30px; text-align:center;">${police}</span><button class="btn btn-ghost btn-sm" id="shd-police-plus">+</button></div></div><div class="section-sub" style="margin-top:16px; font-size:18px;">🙂 المواطنين: <b>${allies}</b></div></div>`);
+  const sniper = state.shdSniperCount ? 1 : 0;
+  const allies = n - demons - doctors - police - sniper;
+  const panel = el(`<div class="panel"><div class="section-title">تحديد الأدوار (${n} لاعبين)</div><div class="section-sub">حددوا عدد كل دور — المواطنين يتحسبون تلقائياً</div><div style="margin-top:16px;"><div class="section-title" style="font-size:16px;">🕵️ المافيا (أقصى ${maxD})</div><div style="display:flex; align-items:center; gap:16px; margin-top:8px;"><button class="btn btn-ghost btn-sm" id="shd-demon-minus">−</button><span class="display" style="font-size:24px; min-width:30px; text-align:center;">${demons}</span><button class="btn btn-ghost btn-sm" id="shd-demon-plus">+</button></div></div><div style="margin-top:16px;"><div class="section-title" style="font-size:16px;">💉 الممرض (أقصى ${maxS})</div><div style="display:flex; align-items:center; gap:16px; margin-top:8px;"><button class="btn btn-ghost btn-sm" id="shd-doctor-minus">−</button><span class="display" style="font-size:24px; min-width:30px; text-align:center;">${doctors}</span><button class="btn btn-ghost btn-sm" id="shd-doctor-plus">+</button></div></div><div style="margin-top:16px;"><div class="section-title" style="font-size:16px;">👮 الشرطي (أقصى ${maxS})</div><div style="display:flex; align-items:center; gap:16px; margin-top:8px;"><button class="btn btn-ghost btn-sm" id="shd-police-minus">−</button><span class="display" style="font-size:24px; min-width:30px; text-align:center;">${police}</span><button class="btn btn-ghost btn-sm" id="shd-police-plus">+</button></div></div><div style="margin-top:16px;"><div class="section-title" style="font-size:16px;">🎯 القناص (أقصى 1)</div><div style="display:flex; align-items:center; gap:16px; margin-top:8px;"><button class="btn btn-ghost btn-sm" id="shd-sniper-minus">−</button><span class="display" style="font-size:24px; min-width:30px; text-align:center;">${sniper}</span><button class="btn btn-ghost btn-sm" id="shd-sniper-plus">+</button></div>${sniper ? `<div class="section-sub">${shdSniperRule}</div>` : ''}</div><div class="section-sub" style="margin-top:16px; font-size:18px;">🙂 المواطنين: <b>${allies}</b></div></div>`);
   panel.querySelector('#shd-demon-minus').addEventListener('click', ()=>{ state.shdDemonCount = Math.max(1, demons-1); render(); });
   panel.querySelector('#shd-demon-plus').addEventListener('click', ()=>{ state.shdDemonCount = Math.min(maxD, demons+1); render(); });
   panel.querySelector('#shd-doctor-minus').addEventListener('click', ()=>{ state.shdDoctorCount = Math.max(0, doctors-1); render(); });
   panel.querySelector('#shd-doctor-plus').addEventListener('click', ()=>{ state.shdDoctorCount = Math.min(maxS, doctors+1); render(); });
   panel.querySelector('#shd-police-minus').addEventListener('click', ()=>{ state.shdPoliceCount = Math.max(0, police-1); render(); });
   panel.querySelector('#shd-police-plus').addEventListener('click', ()=>{ state.shdPoliceCount = Math.min(maxS, police+1); render(); });
+  panel.querySelector('#shd-sniper-minus').addEventListener('click', ()=>{ state.shdSniperCount = 0; render(); });
+  panel.querySelector('#shd-sniper-plus').addEventListener('click', ()=>{ state.shdSniperCount = 1; render(); });
   wrap.appendChild(panel);
   const actions = el(`<div class="btn-row"><button class="btn btn-gold" id="shd-start" ${allies<0?'disabled':''}>ابدأ التوزيع</button><button class="btn btn-ghost" id="shd-back">رجوع</button></div>`);
   actions.querySelector('#shd-back').addEventListener('click', ()=> goto('shd-setup'));
@@ -57,6 +61,7 @@ function renderShdRoles(){
     for(let i=0;i<demons;i++) roles.push('demon');
     for(let i=0;i<doctors;i++) roles.push('doctor');
     for(let i=0;i<police;i++) roles.push('police');
+    if(sniper) roles.push('sniper');
     for(let i=0;i<allies;i++) roles.push('ally');
     const shuffledRoles = shuffled(roles);
     state.shdPlayers = shuffledRoles.map((role,i)=>({ name: state.shdPlayerNames[i], role }));
@@ -69,7 +74,8 @@ function renderShdRoles(){
   return wrap;
 }
 
-const shdRoleLabel = { demon:'مافيا 🕵️', doctor:'ممرض 💉', police:'شرطي 👮', ally:'مواطن 🙂' };
+const shdSniperRule = 'القناص ويّا المواطنين وعنده طلقة وحدة. بأي ليلة يصوّب على واحد أو يأجّلها. إذا طلع مافيا يطلع من اللعبة وترجعله طلقة ثانية، وإذا مو مافيا القناص هو اللي يطلع.';
+const shdRoleLabel = { demon:'مافيا 🕵️', doctor:'ممرض 💉', police:'شرطي 👮', sniper:'قناص 🎯', ally:'مواطن 🙂' };
 
 function renderShdReveal(){
   const wrap = el(`<div></div>`);
@@ -82,7 +88,7 @@ function renderShdReveal(){
     return wrap;
   }
   const isDemon = player.role === 'demon';
-  const panel = el(`<div class="panel" style="text-align:center;"><div class="section-title">📱 خل غير ${escapeAttr(player.name)} يبعدون نظرهم</div><div class="section-sub">بس ${escapeAttr(player.name)} يشوف الشاشة الحين</div>${state.shdRevealShown ? `<div class="q-points" style="font-size:22px; padding:16px 26px;">أنت ${shdRoleLabel[player.role]}</div>${isDemon ? `<div class="section-sub">جماعتك المافيا: ${state.shdPlayers.filter((p,i)=>p.role==='demon' && i!==idx).map(p=>escapeAttr(p.name)).join('، ') || 'لا أحد، أنت وحيد!'}</div>` : ''}<div class="btn-row" style="justify-content:center;"><button class="btn btn-gold" id="shd-next">التالي</button></div>` : `<div class="btn-row" style="justify-content:center;"><button class="btn btn-gold" id="shd-reveal-role">إظهار دوري (خل الباقي ما يناظرون)</button></div>`}</div>`);
+  const panel = el(`<div class="panel" style="text-align:center;"><div class="section-title">📱 خل غير ${escapeAttr(player.name)} يبعدون نظرهم</div><div class="section-sub">بس ${escapeAttr(player.name)} يشوف الشاشة الحين</div>${state.shdRevealShown ? `<div class="q-points" style="font-size:22px; padding:16px 26px;">أنت ${shdRoleLabel[player.role]}</div>${isDemon ? `<div class="section-sub">جماعتك المافيا: ${state.shdPlayers.filter((p,i)=>p.role==='demon' && i!==idx).map(p=>escapeAttr(p.name)).join('، ') || 'لا أحد، أنت وحيد!'}</div>` : ''}${player.role === 'sniper' ? `<div class="section-sub">${shdSniperRule}</div>` : ''}<div class="btn-row" style="justify-content:center;"><button class="btn btn-gold" id="shd-next">التالي</button></div>` : `<div class="btn-row" style="justify-content:center;"><button class="btn btn-gold" id="shd-reveal-role">إظهار دوري (خل الباقي ما يناظرون)</button></div>`}</div>`);
   const revealBtn = panel.querySelector('#shd-reveal-role');
   if(revealBtn) revealBtn.addEventListener('click', ()=>{ state.shdRevealShown = true; render(); });
   const nextBtn = panel.querySelector('#shd-next');

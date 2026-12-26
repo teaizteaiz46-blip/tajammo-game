@@ -1,5 +1,5 @@
 /* ============================ مافيا 🕵️ (أونلاين بكود، كل واحد بموبايله) ============================
- * الكيم ماستر يفتح غرفة ويحدد كم مافيا وشرطي وممرض، والباقين يدخلون بكود ٥ أرقام.
+ * الكيم ماستر يفتح غرفة ويحدد كم مافيا وشرطي وممرض وقناص، والباقين يدخلون بكود ٥ أرقام.
  * من تبدي اللعبة هو لاعب عادي: التطبيق (السيرفر) يوزع الأدوار ويدير الليل والنهار والتصويت.
  *  - كلشي بالسيرفر (docs/mafia-design/mafia.sql): الجهاز ما يوصله أبداً دور غيره، إلا اللي طلع
  *    من اللعبة، أو جماعته إذا هو مافيا. نسأل عن الحالة كل ثانيتين (ماكو قناة ولا بيانات تطلع للكل).
@@ -9,11 +9,13 @@
  *  - طور «موبايل واحد» باقي بـ game-secrethitler.js (شاشات shd-*).
  */
 const MAFIA_POLL_MS = 2000;
+const MAFIA_V = 2;   // ٢ = نعرف القناص. السيرفر ما يبدي لعبة بيها قناص إذا أكو واحد نسخته أقدم (3.9)
 const MAFIA_KEY = { room: 'tajammo.mafiaRoom.v1', name: 'tajammo.mafiaName.v1' };
 const MAFIA_ROLES = {
   mafia:   { n: 'مافيا',  i: '🕵️', c: 'rose', d: 'بالليل تتفقون على واحد يطلع. وبالنهار لا تخلي أحد يشك بيك.' },
   police:  { n: 'شرطي',   i: '👮', c: 'gold', d: 'كل ليلة تكشف لاعب واحد وتعرف هو مافيا لو لا. النتيجة تطلعلك الصبح بزر «👁️ ذكّرني بدوري».' },
   nurse:   { n: 'ممرض',   i: '💉', c: 'sage', d: 'كل ليلة تحمي واحد من المافيا — تكدر تحمي نفسك، بس مو نفس الشخص ليلتين ورا بعض.' },
+  sniper:  { n: 'قناص',   i: '🎯', c: 'gold', d: 'عندك طلقة وحدة. بأي ليلة تكدر تصوّب على واحد، أو تأجّلها لشوكت ما تريد. إذا طلع مافيا: يطلع من اللعبة وترجعلك طلقة ثانية. وإذا مو مافيا: أنت تطلع. أنت ويّا المواطنين.' },
   citizen: { n: 'مواطن',  i: '🙂', c: 'sage', d: 'ما عندك قدرة خاصة. ناقش وصوّت حتى تلگون المافيا.' }
 };
 const MAFIA_MSG = {
@@ -30,6 +32,7 @@ const MAFIA_MSG = {
   name_offensive: 'هذا الاسم ما ينقبل — اختار غيره',
   not_host: 'بس الكيم ماستر يكدر يسوي هاي',
   few_players: 'لازم ٤ لاعبين على الأقل',
+  old_app: 'أكو لاعب تطبيقه قديم وما يعرف القناص — خلّوه يحدّث التطبيق ويدخل من جديد، أو العبوا بلا قناص',
   bad_roles: 'الأدوار أكثر من اللازم على هالعدد — قلّلها',
   too_fast: 'على كيفك — ثانية بين جملة وجملة',
   bad_pick: 'ما تكدر تختار هذا — اختار غيره',
@@ -39,9 +42,9 @@ const MAFIA_MSG = {
    ١..١٩ عن لاعب ({n} = اسمه)، ٢٠..٣٩ عامة. بلا كتابة حرة، فماكو شي يحتاج مراقبة */
 const MAFIA_SAY = {
   1: 'أشك بـ {n}', 2: 'أثق بـ {n}', 3: 'كلام {n} مو مقنع', 4: '{n} ليش هالسكوت؟', 5: 'أتفق ويّا {n}',
-  6: 'صوّتوا على {n}', 7: 'كشفت {n}: مافيا 🕵️', 8: 'كشفت {n}: مو مافيا ✅',
+  6: 'صوّتوا على {n}', 7: 'كشفت {n}: مافيا 🕵️', 8: 'كشفت {n}: مو مافيا ✅', 9: 'القناص، صوّب على {n} 🎯',
   20: 'مو آني! 😤', 21: 'آني مواطن 🙂', 22: 'آني الشرطي 👮', 23: 'آني الممرض 💉', 24: 'شنو الدليل؟',
-  25: 'ما عندي فكرة 🤷', 26: 'لا تستعجلون', 27: 'خلونا نصوّت 🗳️', 28: '😂😂'
+  25: 'ما عندي فكرة 🤷', 26: 'لا تستعجلون', 27: 'خلونا نصوّت 🗳️', 28: '😂😂', 29: 'آني القناص 🎯'
 };
 const mafia = { s: null, code: '', token: '', name: '', join: '', err: '', busy: false, showRole: false,
                 sel: null, sayTo: null, reported: {}, poll: null, tick: null, endAt: 0, asking: false, seq: 0, offline: false,
@@ -99,8 +102,8 @@ async function mafiaEnter(kind){
   if(state.screen !== 'mafia-home'){ mafia.busy = false; return; }
   const saved = mafiaLoad(MAFIA_KEY.room);
   const token = kind === 'join' && saved && saved.code === code ? saved.token : mafiaToken();
-  const r = kind === 'join' ? await mafiaRpc('join', { p_code: code, p_name: name, p_token: token })
-                            : await mafiaRpc('create', { p_name: name, p_token: token });
+  const r = kind === 'join' ? await mafiaRpc('join', { p_code: code, p_name: name, p_token: token, p_v: MAFIA_V })
+                            : await mafiaRpc('create', { p_name: name, p_token: token, p_v: MAFIA_V });
   mafia.busy = false;
   if(r.status !== 'ok'){ mafia.err = mafiaMsg(r.status); if(state.screen === 'mafia-home') render(); return; }
   if(state.screen !== 'mafia-home'){ mafiaRpc('leave', { p_code: r.code, p_token: token }); return; }
@@ -317,11 +320,14 @@ function renderMafiaRoom(){
 
 function mafiaLobby(s){
   const n = s.players.length, host = s.me.host;
+  const sn = s.sniper_n || 0;
+  const old = sn ? s.players.filter(p => p.old) : [];
   const maxM = mafiaMaxMafia(n);
   const bal = mafiaBalanced(n);
   const isBal = s.mafia_n === bal.mafia && s.police_n === bal.police && s.nurse_n === bal.nurse;
   const need = n < 4 ? 'لازم ٤ لاعبين على الأقل'
-    : (s.mafia_n > maxM || s.mafia_n + s.police_n + s.nurse_n > n) ? 'الأدوار أكثر من اللازم على هالعدد — قلّلها' : '';
+    : (s.mafia_n > maxM || s.mafia_n + s.police_n + s.nurse_n + sn > n) ? 'الأدوار أكثر من اللازم على هالعدد — قلّلها'
+    : old.length ? 'تطبيق ' + old.map(p => escapeHtml(p.name)).join('، ') + ' قديم وما يعرف القناص — حدّثوه وادخلوا من جديد، أو العبوا بلا قناص' : '';
   const row = (k, label, v, lo, hi) => `<div class="mf-step"><span>${label}</span>${host
     ? `<span class="mf-step-c"><button class="btn btn-ghost btn-sm" data-k="${k}" data-v="${v - 1}" aria-label="نقّص ${label}" ${v <= lo || mafia.busy ? 'disabled' : ''}>−</button><b>${mafiaNum(v)}</b><button class="btn btn-ghost btn-sm" data-k="${k}" data-v="${v + 1}" aria-label="زوّد ${label}" ${v >= hi || mafia.busy ? 'disabled' : ''}>+</button></span>`
     : `<b>${mafiaNum(v)}</b>`}</div>`;
@@ -342,7 +348,8 @@ function mafiaLobby(s){
       ${row('mafia', '🕵️ مافيا', s.mafia_n, 1, Math.max(maxM, 1))}
       ${row('police', '👮 شرطي', s.police_n, 0, 3)}
       ${row('nurse', '💉 ممرض', s.nurse_n, 0, 3)}
-      <div class="mf-step"><span>🙂 مواطن</span><b>${mafiaNum(Math.max(0, n - s.mafia_n - s.police_n - s.nurse_n))}</b></div>
+      ${row('sniper', '🎯 قناص', sn, 0, 1)}
+      <div class="mf-step"><span>🙂 مواطن</span><b>${mafiaNum(Math.max(0, n - s.mafia_n - s.police_n - s.nurse_n - sn))}</b></div>
       ${host && n >= 4 ? `<button class="btn btn-ghost btn-sm mf-wide" id="mf-balance" ${isBal || mafia.busy ? 'disabled' : ''}>${isBal ? '⚖️ التوزيع متوازن ✓' : `⚖️ توزيع متوازن لـ${mafiaNum(n)} لاعبين`}</button>` : ''}
       <div class="mf-step"><span>⏱️ وقت النقاش</span>${host ? `<span class="mf-times">${[60, 120, 180, 300].map(d => `<button class="btn btn-sm ${s.day_secs === d ? 'btn-gold' : 'btn-ghost'}" data-k="day" data-v="${d}" aria-pressed="${s.day_secs === d}" aria-label="${mafiaNum(d / 60)} دقايق">${mafiaNum(d / 60)}</button>`).join('')} د</span>` : `<b>${mafiaNum(s.day_secs / 60)} د</b>`}</div>
     </div>
@@ -352,7 +359,7 @@ function mafiaLobby(s){
       : `<div class="mf-hint">ننتظر ${escapeHtml((s.players.find(p => p.host) || {}).name || 'الكيم ماستر')} يبدي اللعبة...</div>`}</div>
   </div>`);
   w.querySelectorAll('[data-k]').forEach(b => b.addEventListener('click', () => {
-    const a = { mafia: s.mafia_n, police: s.police_n, nurse: s.nurse_n, day: s.day_secs };
+    const a = { mafia: s.mafia_n, police: s.police_n, nurse: s.nurse_n, sniper: sn, day: s.day_secs };
     a[b.dataset.k] = Number(b.dataset.v);
     mafiaHostDo('settings', a);
   }));
@@ -360,7 +367,7 @@ function mafiaLobby(s){
     if(confirm('تشيل ' + mafiaName(Number(b.dataset.kick)) + ' من الغرفة؟')) mafiaHostDo('kick', { id: b.dataset.kick });
   }));
   const bl = w.querySelector('#mf-balance');
-  if(bl) bl.addEventListener('click', () => mafiaHostDo('settings', Object.assign({ day: s.day_secs }, bal)));
+  if(bl) bl.addEventListener('click', () => mafiaHostDo('settings', Object.assign({ day: s.day_secs, sniper: sn }, bal)));
   const st = w.querySelector('#mf-start');
   if(st) st.addEventListener('click', () => mafiaHostDo('start'));
   return w;
@@ -389,20 +396,20 @@ function mafiaWatching(icon, title){
 function mafiaNight(s){
   if(!s.me.alive) return mafiaWatching('🌙', 'صار الليل');
   /* نفس الشكل ونفس عدد الضغطات للكل: محد يعرف من برّا منو عنده دور */
-  const ask = { mafia: 'منو تطلّعون هالليلة؟', police: 'منو تكشف؟', nurse: 'منو تحمي؟', citizen: 'بمنو تشك؟' }[s.me.role];
+  const ask = { mafia: 'منو تطلّعون هالليلة؟', police: 'منو تكشف؟', nurse: 'منو تحمي؟', sniper: 'على منو تصوّب؟ إذا طلع مو مافيا، أنت تطلع.', citizen: 'بمنو تشك؟' }[s.me.role];
   const ok = p => s.me.role === 'mafia' ? p.role !== 'mafia' : s.me.role === 'nurse' ? p.id !== s.me.last_save : p.id !== s.me.id;
-  return mafiaPickPanel(s, '🌙', 'صار الليل', ask, ok, 'أكّد', false);
+  return mafiaPickPanel(s, '🌙', 'صار الليل', ask, ok, 'أكّد', s.me.role === 'sniper' ? 'أجّل طلقتي 🎯' : '');
 }
 function mafiaVote(s){
   if(!s.me.alive) return mafiaWatching('🗳️', 'التصويت');
-  return mafiaPickPanel(s, '🗳️', 'التصويت', 'منو تتوقع مافيا؟ الأكثر أصوات يطلع، والتعادل ما يطلّع أحد.', p => p.id !== s.me.id, 'صوّت', true);
+  return mafiaPickPanel(s, '🗳️', 'التصويت', 'منو تتوقع مافيا؟ الأكثر أصوات يطلع، والتعادل ما يطلّع أحد.', p => p.id !== s.me.id, 'صوّت', 'ولا واحد');
 }
 function mafiaPickPanel(s, icon, title, ask, ok, btn, skip){
   const chosen = mafia.sel !== null ? mafia.sel : (s.me.acted ? (s.me.pick === null ? 0 : s.me.pick) : null);
   const saved = s.me.acted && (mafia.sel === null || mafia.sel === (s.me.pick === null ? 0 : s.me.pick));
   const w = el(`<div class="panel mf-center">${mafiaHead(icon, title, ask)}
     ${mafiaPicker(ok, chosen)}
-    ${skip ? `<button class="mf-pick mf-skip ${chosen === 0 ? 'on' : ''}" data-pick="0" aria-pressed="${chosen === 0}" ${mafia.busy ? 'disabled' : ''}><span>ولا واحد</span></button>` : ''}
+    ${skip ? `<button class="mf-pick mf-skip ${chosen === 0 ? 'on' : ''}" data-pick="0" aria-pressed="${chosen === 0}" ${mafia.busy ? 'disabled' : ''}><span>${skip}</span></button>` : ''}
     <button class="btn btn-gold mf-wide" id="mf-send" ${chosen === null || saved || mafia.busy ? 'disabled' : ''}>${saved ? 'انحسب ✓' : btn}</button>
     <div class="mf-hint">${mafiaNum(s.done)} من ${mafiaNum(s.alive)} خلصوا${saved ? ' — تكدر تغيّر لحد ما الكل يخلص' : ''}</div>
   </div>`);
@@ -416,8 +423,19 @@ function mafiaResultText(s){
   if(r.kind === 'vote') return r.out
     ? { i: '🗳️', t: `${who} طلع بالتصويت`, d: 'چان ' + mafiaRoleTag(r.role) }
     : { i: '🤷', t: 'محد طلع', d: r.tie ? 'الأصوات تعادلت' : 'ما اتفقتوا على واحد' };
-  return r.out ? { i: '☀️', t: `المافيا طلّعت ${who}`, d: 'چان ' + mafiaRoleTag(r.role) }
+  /* طلقة القناص: السيرفر يكول منو طلع بس — مو على منو صوّب إذا أخطأ (هذا يكشف إنه بريء) */
+  const h = r.shot, sh = h ? escapeHtml(mafiaName(h.out)) : '';
+  const shot = !h ? '' : h.hit ? `القناص صاد ${sh} — چان ${mafiaRoleTag('mafia')}` : `القناص أخطأ وطلع: ${sh} ${mafiaRoleTag('sniper')}`;
+  const line = t => shot ? t + `<div class="mf-shot">${shot}</div>` : t;
+  if(!r.out && h) return { i: '🎯', t: h.hit ? `القناص صاد ${sh}` : `القناص أخطأ وطلع`,
+    d: (h.hit ? 'چان ' + mafiaRoleTag('mafia') : `چان ${sh} ${mafiaRoleTag('sniper')}`) + (r.saved ? '<div class="mf-shot">والممرض حمى الشخص الصح 💉</div>' : '') };
+  return r.out ? { i: '☀️', t: `المافيا طلّعت ${who}`, d: line('چان ' + mafiaRoleTag(r.role)) }
     : { i: '☀️', t: 'محد طلع هالليلة', d: r.saved ? 'الممرض حمى الشخص الصح 💉' : 'المافيا ما اختارت أحد' };
+}
+/* نتيجة الليلة بسطر واحد (النقاش والنهاية) */
+function mafiaNightLine(s){
+  const h = s.result && s.result.shot, t = mafiaResultText(s).t;
+  return h && s.result.out ? t + (h.hit ? ' — والقناص صاد ' + escapeHtml(mafiaName(h.out)) : ' — والقناص أخطأ وطلع') : t;
 }
 function mafiaVotesHtml(s){
   const v = s.result && s.result.kind === 'vote' && s.result.votes;
@@ -430,12 +448,12 @@ function mafiaVotesHtml(s){
 function mafiaResult(s){
   const t = mafiaResultText(s);
   return el(`<div class="panel mf-center">${mafiaHead(t.i, t.t, t.d)}${mafiaVotesHtml(s)}
-    ${s.result && s.result.out === s.me.id ? '<div class="mf-hint">أنت طلعت — تكدر تتفرج، بس لا تحچي 🤐</div>' : ''}</div>`);
+    ${s.result && (s.result.out === s.me.id || (s.result.shot && s.result.shot.out === s.me.id)) ? '<div class="mf-hint">أنت طلعت — تكدر تتفرج، بس لا تحچي 🤐</div>' : ''}</div>`);
 }
 function mafiaDay(s){
   const t = mafiaResultText(s);
   return el(`<div class="panel mf-center">${mafiaHead('💬', 'وقت النقاش', s.me.alive ? 'احچوا بيناتكم: منو تتوقعون المافيا؟ بعدها التصويت.' : 'أنت طلعت من اللعبة — تفرّج وانت ساكت 🤐')}
-    <div class="mf-hint">آخر ليلة: ${t.t}</div></div>`);
+    <div class="mf-hint">آخر ليلة: ${mafiaNightLine(s)}</div></div>`);
 }
 function mafiaSayText(x){
   const t = MAFIA_SAY[x.k];
@@ -452,7 +470,7 @@ function mafiaTalk(s){
   if(s.phase !== 'day' || !s.me.alive) return feed ? el(`<div class="panel"><div class="section-title" style="font-size:15px;">النقاش</div>${feed}</div>`) : el('<div hidden></div>');
   const to = s.players.find(p => p.id === mafia.sayTo && p.alive);
   const btn = k => `<button class="mf-phrase" data-say="${k}" ${mafia.busy ? 'disabled' : ''}>${mafiaSayText({ k, to: to && k < 20 ? to.id : null })}</button>`;
-  const keys = Object.keys(MAFIA_SAY).map(Number);
+  const keys = Object.keys(MAFIA_SAY).map(Number).filter(k => (k !== 9 && k !== 29) || s.sniper_n);
   const w = el(`<div class="panel"><div class="section-title" style="font-size:15px;">بعيدين؟ احچوا من هنا</div>
     ${feed || '<div class="mf-hint">اضغط جملة وتطلع للكل</div>'}
     <div class="mf-phrases">${keys.filter(k => k >= 20).map(btn).join('')}</div>
@@ -476,7 +494,7 @@ function mafiaMine(s){
   const notes = s.me.notes || [];
   const w = el(`<div class="panel mf-mine"><button class="btn btn-ghost btn-sm" id="mf-mine" aria-expanded="${mafia.showRole}">${mafia.showRole ? '🙈 اخفي دوري' : '👁️ ذكّرني بدوري'}</button>
     ${mafia.showRole ? `<div><b>${r.i} ${r.n}</b><div class="mf-hint">${r.d}</div>
-      ${s.me.role === 'police' ? notes.map(n => `<div>الليلة ${mafiaNum(n.round)}: <b>${escapeHtml(n.name)}</b> ${n.mafia ? '🕵️ مافيا' : '✅ مو مافيا'}</div>`).join('') : ''}</div>` : ''}</div>`);
+      ${notes.map(n => `<div>الليلة ${mafiaNum(n.round)}: ${s.me.role === 'sniper' ? 'صوّبت على ' : ''}<b>${escapeHtml(n.name)}</b> ${n.mafia ? '🕵️ مافيا' : '✅ مو مافيا'}</div>`).join('')}</div>` : ''}</div>`);
   w.querySelector('#mf-mine').addEventListener('click', () => { mafia.showRole = !mafia.showRole; render(); });
   return w;
 }
@@ -505,12 +523,11 @@ function mafiaNextBtn(s){
 }
 
 function mafiaEnd(s){
-  const t = mafiaResultText(s);
   const mine = (s.winner === 'mafia') === (s.me.role === 'mafia');
   const w = el(`<div><div class="panel mf-center">
       <div class="mf-big" aria-hidden="true">${s.winner === 'mafia' ? '🕵️' : '🎉'}</div>
       <div class="section-title mf-mid">${s.winner === 'mafia' ? 'فازت المافيا' : 'فاز المواطنين'}</div>
-      <div class="section-sub">${mine ? 'مبروك، فريقك فاز!' : 'خسرتوا هالمرة'} ${s.result && s.result.out ? '— ' + t.t : ''}</div>
+      <div class="section-sub">${mine ? 'مبروك، فريقك فاز!' : 'خسرتوا هالمرة'} ${s.result && (s.result.out || s.result.shot) ? '— ' + mafiaNightLine(s) : ''}</div>
       ${s.me.host ? `<button class="btn btn-gold mf-wide" id="mf-again" ${mafia.busy ? 'disabled' : ''}>جولة جديدة</button>` : '<div class="mf-hint">ننتظر الكيم ماستر يبدي جولة جديدة...</div>'}
     </div>
     <div class="panel"><div class="section-title" style="font-size:16px;">الأدوار</div>

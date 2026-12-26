@@ -1,5 +1,5 @@
 -- ============================ مافيا (أونلاين، كل واحد بموبايله) ============================
--- ⏳ بعده مو مطبّق على الحي. كل الجداول بلا أي صلاحية للمتصفح: القراءة والكتابة بس من الدوال تحت،
+-- الملف ينعاد تشغيله بأمان (نفس الملف للتحديث): القناص 🎯 انضاف 2026-12-26. كل الجداول بلا أي صلاحية للمتصفح: القراءة والكتابة بس من الدوال تحت،
 -- حتى محد يكدر يشوف دور غيره. اللاعب يتعرّف برمز عشوائي بجهازه (ينحفظ هنا بصمته بس).
 -- المراحل ما تحتاج cron: تتحرك لمن أي لاعب يسأل عن الحالة (tajammo_mafia_state).
 begin;
@@ -23,6 +23,7 @@ create table if not exists public.tajammo_mafia_rooms (
   mafia_n    smallint not null default 1,
   police_n   smallint not null default 1,
   nurse_n    smallint not null default 1,
+  sniper_n   smallint not null default 0,
   day_secs   smallint not null default 180,
   result     jsonb,                               -- نتيجة الليل أو التصويت (اللي يشوفها الكل)
   winner     text check (winner in ('mafia','town')),
@@ -39,17 +40,27 @@ create table if not exists public.tajammo_mafia_players (
   token_hash text not null,
   name       text not null,
   is_host    boolean not null default false,
-  role       text check (role in ('mafia','police','nurse','citizen')),
+  role       text check (role in ('mafia','police','nurse','sniper','citizen')),
   alive      boolean not null default true,
   gone       boolean not null default false,      -- طلع بنص اللعبة
   acted      boolean not null default false,      -- خلص شغله بهالمرحلة
   pick       bigint,                              -- اختياره (null = ولا واحد)
   last_save  bigint,                              -- الممرض: منو حمى الليلة اللي فاتت
-  notes      jsonb not null default '[]',         -- الشرطي: نتايج كشفه
+  notes      jsonb not null default '[]',         -- الشرطي: نتايج كشفه. القناص: نتايج طلقاته
+  v          smallint not null default 1,         -- نسخة اللعبة بجهازه: ١ = 3.9 (ما تعرف القناص)، ٢ = تعرفه
   seen_at    timestamptz not null default now(),
   said_at    timestamptz,
   unique (room_id, token_hash)
 );
+
+-- القناص: للقواعد اللي بيها الجداول من 3.9
+alter table public.tajammo_mafia_rooms   add column if not exists sniper_n smallint not null default 0;
+alter table public.tajammo_mafia_players add column if not exists v smallint not null default 1;
+alter table public.tajammo_mafia_players drop constraint if exists tajammo_mafia_players_role_check;
+alter table public.tajammo_mafia_players add constraint tajammo_mafia_players_role_check
+  check (role in ('mafia','police','nurse','sniper','citizen'));
+-- نفس الدالتين بمعامل زايد (p_v): القديمات لازم يروحن وإلا النداء يصير غامض
+drop function if exists public.tajammo_mafia_create(text, text), public.tajammo_mafia_join(text, text, text);
 
 create table if not exists public.tajammo_mafia_reports (
   id         bigint generated always as identity primary key,
@@ -111,6 +122,9 @@ declare
   v_out    public.tajammo_mafia_players%rowtype;
   v_win    text;
   v_votes  jsonb;
+  v_sn     public.tajammo_mafia_players%rowtype;
+  v_hit    boolean;
+  v_shot   jsonb;
 begin
   select * into r from public.tajammo_mafia_rooms where id = p_room;
   if r.phase = 'role' then
@@ -132,12 +146,30 @@ begin
        set notes = p.notes || jsonb_build_object('round', r.round, 'name', t.name, 'mafia', t.role = 'mafia')
       from public.tajammo_mafia_players t
      where p.room_id = p_room and p.alive and p.role = 'police' and t.id = p.pick;
+    -- القناص (كلشي بالليل يصير بنفس الوقت، فطلقته تنحسب حتى لو المافيا طلّعته): أصاب مافيا = المافيا يطلع
+    -- وترجعله طلقة. أخطأ = هو يطلع واللي صوّب عليه يبقى. الممرض يحمي من المافيا بس. pick = null: أجّلها
+    select * into v_sn from public.tajammo_mafia_players
+     where room_id = p_room and alive and role = 'sniper' and pick is not null limit 1;
+    if v_sn.id is not null then
+      select t.role = 'mafia' into v_hit from public.tajammo_mafia_players t where t.id = v_sn.pick;
+      update public.tajammo_mafia_players p
+         set notes = p.notes || jsonb_build_object('round', r.round, 'name', t.name, 'mafia', v_hit)
+        from public.tajammo_mafia_players t where p.id = v_sn.id and t.id = v_sn.pick;
+    end if;
     if v_target is not null and not v_saved then
       update public.tajammo_mafia_players set alive = false
        where id = v_target and alive returning * into v_out;
     end if;
+    if v_sn.id is not null then
+      update public.tajammo_mafia_players set alive = false
+       where id = case when v_hit then v_sn.pick else v_sn.id end and alive;
+      -- أخطأ والمافيا طلّعته بنفس الليلة: ينكال مرة وحدة (المافيا). وما نكول على منو صوّب — هذا يكشف إنه بريء
+      if found then
+        v_shot := jsonb_build_object('hit', v_hit, 'out', case when v_hit then v_sn.pick else v_sn.id end);
+      end if;
+    end if;
     update public.tajammo_mafia_rooms
-       set result = jsonb_build_object('kind', 'night', 'out', v_out.id, 'role', v_out.role, 'saved', v_saved)
+       set result = jsonb_build_object('kind', 'night', 'out', v_out.id, 'role', v_out.role, 'saved', v_saved, 'shot', v_shot)
      where id = p_room;
     v_win := public.tajammo_mafia_win(p_room);
     if v_win is not null then perform public.tajammo_mafia_finish(p_room, v_win);
@@ -214,7 +246,7 @@ begin
     'status', 'ok', 'code', r.code, 'phase', r.phase, 'rev', r.rev, 'game', r.game_no, 'round', r.round,
     'left_ms', case when r.deadline is null then null
                     else greatest(0, floor(extract(epoch from r.deadline - now()) * 1000))::bigint end,
-    'mafia_n', r.mafia_n, 'police_n', r.police_n, 'nurse_n', r.nurse_n, 'day_secs', r.day_secs,
+    'mafia_n', r.mafia_n, 'police_n', r.police_n, 'nurse_n', r.nurse_n, 'sniper_n', r.sniper_n, 'day_secs', r.day_secs,
     'result', case when r.phase in ('dawn', 'day', 'vote', 'verdict', 'end') then r.result end,
     'winner', case when r.phase = 'end' then r.winner end,
     'says', case when r.phase in ('day', 'vote') then r.says else '[]' end,
@@ -225,6 +257,7 @@ begin
             'last_save', me.last_save, 'notes', me.notes),
     'players', (select coalesce(jsonb_agg(jsonb_build_object(
                   'id', p.id, 'name', p.name, 'host', p.is_host, 'alive', p.alive, 'gone', p.gone,
+                  'old', r.phase = 'lobby' and p.v < 2,
                   'role', case when r.phase = 'end' or (r.phase <> 'lobby' and not p.alive)
                                  or (r.phase <> 'lobby' and me.role = 'mafia' and p.role = 'mafia') then p.role end,
                   'mpick', case when r.phase = 'night' and me.alive and me.role = 'mafia'
@@ -250,7 +283,7 @@ begin
 end $$;
 
 -- ---------------- الدوال اللي يناديها التطبيق ----------------
-create or replace function public.tajammo_mafia_create(p_name text, p_token text) returns jsonb
+create or replace function public.tajammo_mafia_create(p_name text, p_token text, p_v integer default 1) returns jsonb
 language plpgsql security definer set search_path to '' as $$
 declare
   v_set  public.tajammo_mafia_settings%rowtype;
@@ -280,12 +313,12 @@ begin
     insert into public.tajammo_mafia_rooms (code) values (v_code) on conflict (code) do nothing returning id into v_room;
     exit when v_room is not null;
   end loop;
-  insert into public.tajammo_mafia_players (room_id, token_hash, name, is_host)
-  values (v_room, v_hash, v_name, true) returning id into v_me;
+  insert into public.tajammo_mafia_players (room_id, token_hash, name, is_host, v)
+  values (v_room, v_hash, v_name, true, case when p_v >= 2 then 2 else 1 end) returning id into v_me;
   return public.tajammo_mafia_view(v_room, v_me);
 end $$;
 
-create or replace function public.tajammo_mafia_join(p_code text, p_name text, p_token text) returns jsonb
+create or replace function public.tajammo_mafia_join(p_code text, p_name text, p_token text, p_v integer default 1) returns jsonb
 language plpgsql security definer set search_path to '' as $$
 declare
   r      public.tajammo_mafia_rooms%rowtype;
@@ -305,7 +338,11 @@ begin
   if v_bad is not null then return jsonb_build_object('status', lower(v_bad)); end if;
   -- هو أصلاً بالغرفة (رجع): يكمل من مكانه
   me := public.tajammo_mafia_auth(p_code, p_token);
-  if me.id is not null then return public.tajammo_mafia_view(me.room_id, me.id); end if;
+  if me.id is not null then
+    -- حدّث التطبيق ورجع بنفس الرمز
+    update public.tajammo_mafia_players set v = greatest(v, case when p_v >= 2 then 2 else 1 end) where id = me.id;
+    return public.tajammo_mafia_view(me.room_id, me.id);
+  end if;
   select * into r from public.tajammo_mafia_rooms where code = p_code for update;
   if r.id is null then return jsonb_build_object('status', 'not_found'); end if;
   if r.phase not in ('lobby') then return jsonb_build_object('status', 'started'); end if;
@@ -315,8 +352,8 @@ begin
   if exists (select 1 from public.tajammo_mafia_players where room_id = r.id and lower(name) = lower(v_name)) then
     return jsonb_build_object('status', 'name_taken');
   end if;
-  insert into public.tajammo_mafia_players (room_id, token_hash, name)
-  values (r.id, v_hash, v_name) returning id into v_me;
+  insert into public.tajammo_mafia_players (room_id, token_hash, name, v)
+  values (r.id, v_hash, v_name, case when p_v >= 2 then 2 else 1 end) returning id into v_me;
   update public.tajammo_mafia_rooms set touched_at = now() where id = r.id;
   return public.tajammo_mafia_view(r.id, v_me);
 end $$;
@@ -331,7 +368,7 @@ begin
   return public.tajammo_mafia_view(me.room_id, me.id);
 end $$;
 
--- اختيار اللاعب بالمرحلة. p_pick = null: «ولا واحد» (التصويت) أو «شفت دوري»
+-- اختيار اللاعب بالمرحلة. p_pick = null: «ولا واحد» (التصويت) أو «أجّل الطلقة» (القناص) أو «شفت دوري»
 create or replace function public.tajammo_mafia_act(p_code text, p_token text, p_rev integer, p_pick bigint) returns jsonb
 language plpgsql security definer set search_path to '' as $$
 declare
@@ -354,11 +391,11 @@ begin
     if t.id is null
        or (r.phase = 'vote' and t.id = me.id)
        or (r.phase = 'night' and me.role = 'mafia' and t.role = 'mafia')
-       or (r.phase = 'night' and me.role in ('police', 'citizen') and t.id = me.id)
+       or (r.phase = 'night' and me.role in ('police', 'sniper', 'citizen') and t.id = me.id)
        or (r.phase = 'night' and me.role = 'nurse' and t.id = me.last_save) then
       return jsonb_build_object('status', 'bad_pick');
     end if;
-  elsif r.phase = 'night' then
+  elsif r.phase = 'night' and me.role <> 'sniper' then
     return jsonb_build_object('status', 'bad_pick');
   end if;
   update public.tajammo_mafia_players set acted = true, pick = p_pick where id = me.id;
@@ -401,7 +438,7 @@ declare
   me  public.tajammo_mafia_players%rowtype;
   r   public.tajammo_mafia_rooms%rowtype;
   n   integer;
-  m   integer; po integer; nu integer; d integer;
+  m   integer; po integer; nu integer; sn integer; d integer;
 begin
   me := public.tajammo_mafia_auth(p_code, p_token);
   if me.id is null then return jsonb_build_object('status', 'not_found'); end if;
@@ -413,13 +450,14 @@ begin
     begin
       m := (p_args->>'mafia')::integer; po := (p_args->>'police')::integer;
       nu := (p_args->>'nurse')::integer; d := (p_args->>'day')::integer;
+      sn := coalesce((p_args->>'sniper')::integer, 0);         -- 3.9 ما ترسله
     exception when others then return jsonb_build_object('status', 'bad_input'); end;
     if m is null or po is null or nu is null or d is null
-       or m not between 1 and 7 or po not between 0 and 3 or nu not between 0 and 3
+       or m not between 1 and 7 or po not between 0 and 3 or nu not between 0 and 3 or sn not between 0 and 1
        or d not in (60, 120, 180, 300) then
       return jsonb_build_object('status', 'bad_input');
     end if;
-    update public.tajammo_mafia_rooms set mafia_n = m, police_n = po, nurse_n = nu, day_secs = d, touched_at = now()
+    update public.tajammo_mafia_rooms set mafia_n = m, police_n = po, nurse_n = nu, sniper_n = sn, day_secs = d, touched_at = now()
      where id = r.id;
 
   elsif p_do = 'kick' and r.phase = 'lobby' then
@@ -428,8 +466,12 @@ begin
 
   elsif p_do = 'start' and r.phase = 'lobby' then
     if n < 4 then return jsonb_build_object('status', 'few_players'); end if;
-    if r.mafia_n * 2 >= n or r.mafia_n + r.police_n + r.nurse_n > n then
+    if r.mafia_n * 2 >= n or r.mafia_n + r.police_n + r.nurse_n + r.sniper_n > n then
       return jsonb_build_object('status', 'bad_roles');
+    end if;
+    -- تطبيق 3.9 ما يعرف القناص وشاشته تخرب: ما نبدي ويّاه
+    if r.sniper_n > 0 and exists (select 1 from public.tajammo_mafia_players where room_id = r.id and v < 2) then
+      return jsonb_build_object('status', 'old_app');
     end if;
     with s as (select id, row_number() over (order by gen_random_uuid()) i
                  from public.tajammo_mafia_players where room_id = r.id)
@@ -437,7 +479,8 @@ begin
        set alive = true, gone = false, last_save = null, notes = '[]',
            role = case when s.i <= r.mafia_n then 'mafia'
                        when s.i <= r.mafia_n + r.police_n then 'police'
-                       when s.i <= r.mafia_n + r.police_n + r.nurse_n then 'nurse' else 'citizen' end
+                       when s.i <= r.mafia_n + r.police_n + r.nurse_n then 'nurse'
+                       when s.i <= r.mafia_n + r.police_n + r.nurse_n + r.sniper_n then 'sniper' else 'citizen' end
       from s where s.id = p.id;
     update public.tajammo_mafia_rooms set round = 0, game_no = game_no + 1, winner = null, result = null where id = r.id;
     perform public.tajammo_mafia_enter(r.id, 'role', 60);

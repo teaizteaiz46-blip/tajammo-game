@@ -1262,6 +1262,7 @@
   .mf-join input{flex:1; min-width:0; text-align:center; font-size:20px; letter-spacing:3px;}
   .mf-note{font-size:12.5px; line-height:1.8; color:var(--muted); margin-top:12px;}
   .mf-note a{color:var(--gold);}
+  .mf-shot{margin-top:8px; line-height:1.9;}
   .mf-hint{font-size:14px; line-height:1.8; color:var(--muted); margin-top:10px;}
   .mf-err{margin:12px 0; padding:10px 12px; border-radius:12px; border:1px solid var(--rose); background:var(--rose-dim); text-align:center;}
   .mf-local{display:block; width:100%; text-align:right; font:inherit; color:var(--ivory); cursor:pointer;}

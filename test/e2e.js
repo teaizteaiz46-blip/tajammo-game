@@ -1919,6 +1919,53 @@ const CANNED_BANK = (() => {
     if (!r.left || r.poll || r.saved) throw new Error('الطلعة ما نظّفت: ' + JSON.stringify([r.left, r.poll, r.saved]));
   });
 
+  await step('مافيا: القناص — يأجّل أو يصوّب، نتايج طلقته، التطبيق القديم يمنع البداية، والدور بطور الموبايل الواحد', async () => {
+    const r = await page.evaluate(async () => {
+      const out = { calls: [], t: {} }, wait = ms => new Promise(r => setTimeout(r, ms));
+      const players = ['أمير', 'سراج', 'علي', 'نور', 'زينب'].map((name, i) => ({ id: i + 1, name, host: i === 0, alive: true, gone: false, role: null, mpick: null, old: i === 2 }));
+      const base = { status: 'ok', code: '12345', rev: 1, game: 1, round: 1, left_ms: 60000, mafia_n: 1, police_n: 1, nurse_n: 1, sniper_n: 1, day_secs: 180, result: null, winner: null, done: 0, alive: 5, says: [], players,
+        me: { id: 1, name: 'أمير', host: true, alive: true, role: 'sniper', acted: false, pick: null, last_save: null, notes: [{ round: 1, name: 'سراج', mafia: true }] } };
+      let cur = Object.assign({}, base, { phase: 'lobby', round: 0, left_ms: null });
+      const real = window.confirm; window.confirm = () => true;
+      window.__rpcMock = Object.assign({}, window.__rpcMock, {
+        tajammo_mafia_create: async p => { out.v = p.p_v; return { data: cur, error: null }; }, tajammo_mafia_state: async () => ({ data: cur, error: null }),
+        tajammo_mafia_host: async p => { out.set = p.p_args; return { data: cur, error: null }; },
+        tajammo_mafia_act: async p => { out.calls.push(p.p_pick); cur = Object.assign({}, cur, { me: Object.assign({}, cur.me, { acted: true, pick: p.p_pick }) }); return { data: cur, error: null }; },
+        tajammo_mafia_leave: async () => ({ data: { status: 'ok' }, error: null }) });
+      goto('hub'); openMafia(); mafia.name = 'أمير'; await mafiaEnter('create');
+      out.old = document.querySelector('#mf-start').disabled && document.body.innerText.includes('تطبيق علي قديم');
+      document.querySelector('#mf-balance') && document.querySelector('[data-k="nurse"][data-v="2"]').click(); await wait(50);
+      let rev = 1; const show = async o => { cur = Object.assign({}, base, { rev: ++rev }, o); await mafiaRefresh(); if (renderFailed) out.failed = JSON.stringify(o); return document.querySelector('.mf-room .panel').innerText; };
+      await show({ phase: 'role' }); document.querySelector('#mf-show').click(); out.role = document.body.innerText.includes('أنت قناص');
+      await show({ phase: 'night' });
+      document.querySelector('[data-pick="0"]').click(); document.querySelector('#mf-send').click(); await wait(50);
+      document.querySelector('[data-pick="3"]').click(); document.querySelector('#mf-send').click(); await wait(50);
+      document.querySelector('#mf-mine').click(); out.note = document.querySelector('.mf-mine').innerText.includes('صوّبت على سراج');
+      await show({ phase: 'night', me: Object.assign({}, base.me, { role: 'police' }) }); out.noSkip = !document.querySelector('[data-pick="0"]');
+      const N = (o, role, shot, saved) => ({ phase: 'dawn', result: { kind: 'night', out: o, role, saved: !!saved, shot } });
+      out.t.hit = await show(N(null, null, { hit: true, out: 2 }, true));
+      out.t.both = await show(N(3, 'citizen', { hit: true, out: 2 }));
+      out.t.miss = await show(N(null, null, { hit: false, out: 1 }));
+      out.t.end = await show(Object.assign(N(3, 'citizen', { hit: true, out: 2 }), { phase: 'end', winner: 'town' }));
+      await show({ phase: 'day', result: { kind: 'night', out: null, saved: true, shot: null } }); out.say = !!document.querySelector('[data-say="29"]');
+      await show({ phase: 'day', sniper_n: 0, result: { kind: 'night', out: null, saved: true } }); out.noSay = !document.querySelector('[data-say="29"]');
+      goto('hub'); window.confirm = real; localStorage.removeItem('tajammo.mafiaName.v1');
+      state.shdPlayerNames = ['أ', 'ب', 'ج', 'د']; state.shdDemonCount = 1; goto('shd-roles');
+      document.querySelector('#shd-sniper-plus').click(); document.querySelector('#shd-start').click();
+      out.local = state.shdPlayers.map(p => p.role).sort().join();
+      state.shdRevealIndex = state.shdPlayers.findIndex(p => p.role === 'sniper'); state.shdRevealShown = true; render();
+      out.localRule = document.body.innerText.includes('أنت قناص') && document.body.innerText.includes('طلقة وحدة');
+      state.shdPlayerNames = []; state.shdPlayers = []; state.shdSniperCount = 0; goto('hub');
+      return out;
+    });
+    if (r.failed) throw new Error('شاشة ما انرسمت: ' + r.failed);
+    if (r.v !== 2 || !r.old || !r.set || r.set.sniper !== 1) throw new Error('الغرفة: ' + JSON.stringify([r.v, r.old, r.set]));
+    if (!r.role || JSON.stringify(r.calls) !== '[null,3]' || !r.note || !r.noSkip) throw new Error('الليل: ' + JSON.stringify(r));
+    if (!/القناص صاد سراج/.test(r.t.hit) || !/الممرض حمى/.test(r.t.hit) || !/طلّعت علي[\s\S]*القناص صاد سراج/.test(r.t.both) || !/القناص أخطأ[\s\S]*أمير[\s\S]*أنت طلعت/.test(r.t.miss) || !/القناص صاد سراج/.test(r.t.end)) throw new Error('النتيجة: ' + JSON.stringify(r.t));
+    if (!r.say || !r.noSay) throw new Error('جمل القناص: ' + r.say + r.noSay);
+    if (r.local !== 'ally,ally,demon,sniper' || !r.localRule) throw new Error('موبايل واحد: ' + r.local + r.localRule);
+  });
+
   await step('كل بطاقة تفتح شاشتها', async () => {
     const r = await page.evaluate(() => {
       const out = {};
