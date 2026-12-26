@@ -55,6 +55,8 @@ function mafiaToken(){
   return Array.from(crypto.getRandomValues(new Uint8Array(32)), b => b.toString(16).padStart(2, '0')).join('');
 }
 function mafiaMsg(st){ return MAFIA_MSG[st] || MAFIA_MSG.busy; }
+/* «توزيع متوازن»: ٤-٦ لاعبين ١ مافيا، ٧-٩ ٢، ١٠-١٢ ٣، ١٣-١٥ ٤ (وشرطي ثاني) */
+function mafiaBalanced(n){ return { mafia: Math.max(1, Math.ceil(n / 3) - 1), police: n >= 13 ? 2 : 1, nurse: 1 }; }
 function mafiaMaxMafia(n){ return Math.max(1, Math.ceil(n / 2) - 1); }
 function mafiaName(id){ const p = mafia.s && mafia.s.players.find(x => x.id === id); return p ? p.name : ''; }
 function mafiaPlaying(){ return !!(mafia.s && ['lobby', 'end'].indexOf(mafia.s.phase) === -1); }
@@ -316,6 +318,8 @@ function renderMafiaRoom(){
 function mafiaLobby(s){
   const n = s.players.length, host = s.me.host;
   const maxM = mafiaMaxMafia(n);
+  const bal = mafiaBalanced(n);
+  const isBal = s.mafia_n === bal.mafia && s.police_n === bal.police && s.nurse_n === bal.nurse;
   const need = n < 4 ? 'لازم ٤ لاعبين على الأقل'
     : (s.mafia_n > maxM || s.mafia_n + s.police_n + s.nurse_n > n) ? 'الأدوار أكثر من اللازم على هالعدد — قلّلها' : '';
   const row = (k, label, v, lo, hi) => `<div class="mf-step"><span>${label}</span>${host
@@ -339,6 +343,7 @@ function mafiaLobby(s){
       ${row('police', '👮 شرطي', s.police_n, 0, 3)}
       ${row('nurse', '💉 ممرض', s.nurse_n, 0, 3)}
       <div class="mf-step"><span>🙂 مواطن</span><b>${mafiaNum(Math.max(0, n - s.mafia_n - s.police_n - s.nurse_n))}</b></div>
+      ${host && n >= 4 ? `<button class="btn btn-ghost btn-sm mf-wide" id="mf-balance" ${isBal || mafia.busy ? 'disabled' : ''}>${isBal ? '⚖️ التوزيع متوازن ✓' : `⚖️ توزيع متوازن لـ${mafiaNum(n)} لاعبين`}</button>` : ''}
       <div class="mf-step"><span>⏱️ وقت النقاش</span>${host ? `<span class="mf-times">${[60, 120, 180, 300].map(d => `<button class="btn btn-sm ${s.day_secs === d ? 'btn-gold' : 'btn-ghost'}" data-k="day" data-v="${d}" aria-pressed="${s.day_secs === d}" aria-label="${mafiaNum(d / 60)} دقايق">${mafiaNum(d / 60)}</button>`).join('')} د</span>` : `<b>${mafiaNum(s.day_secs / 60)} د</b>`}</div>
     </div>
     <div class="mf-center">${host
@@ -354,6 +359,8 @@ function mafiaLobby(s){
   w.querySelectorAll('[data-kick]').forEach(b => b.addEventListener('click', () => {
     if(confirm('تشيل ' + mafiaName(Number(b.dataset.kick)) + ' من الغرفة؟')) mafiaHostDo('kick', { id: b.dataset.kick });
   }));
+  const bl = w.querySelector('#mf-balance');
+  if(bl) bl.addEventListener('click', () => mafiaHostDo('settings', Object.assign({ day: s.day_secs }, bal)));
   const st = w.querySelector('#mf-start');
   if(st) st.addEventListener('click', () => mafiaHostDo('start'));
   return w;
