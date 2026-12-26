@@ -5,11 +5,11 @@ ow = psycopg2.connect(sys.argv[2]); ow.autocommit = True; o = ow.cursor()
 def rpc(f, *a):
     c.execute(f"select public.tajammo_mafia_{f}({','.join('%s' for i in range(len(a)))})", a); return c.fetchone()[0]
 tok = lambda: secrets.token_hex(32)
-def room(n, m, po, nu, sn=0, v=2):
+def room(n, m, po, nu, sn=0, v=2, mu=False):
     T = [tok() for _ in range(n)]
     code = rpc('create', 'لاعب 0', T[0], v)['code']
     for i in range(1, n): assert rpc('join', code, f'لاعب {i}', T[i], v)['status'] == 'ok'
-    assert rpc('host', code, T[0], 'settings', json.dumps(dict(mafia=m, police=po, nurse=nu, sniper=sn, day=60)))['status'] == 'ok'
+    assert rpc('host', code, T[0], 'settings', json.dumps(dict(mafia=m, police=po, nurse=nu, sniper=sn, mute=mu, day=60)))['status'] == 'ok'
     return code, T
 def nxt(code, T):
     for t in T:
@@ -118,11 +118,50 @@ assert sorted(rpc('state', code, t)['me']['role'] for t in T) == ['citizen', 'ma
 code, T = room(4, 1, 1, 1, 1)
 o.execute("select 1"); t = tok(); assert rpc('create', 'قديم', t)['players'][0]['old']                           # النداء القديم بلا p_v
 s = rpc('host', code, T[0], 'settings', json.dumps(dict(mafia=1, police=1, nurse=1, day=60))); assert s['sniper_n'] == 0
+# ---- الزعيم 🎩 ومافيا التسكيت 🤐
+def acts(i, p, m=None):
+    s = rpc('state', code, T[i]); return rpc('act', code, T[i], s['rev'], p, m)
+def jobs(n, m, mu=False, v=2):
+    global code, T, I
+    code, T = room(n, m, 0, 0, 0, v, mu); assert rpc('host', code, T[0], 'start')['status'] == 'ok'
+    V = [rpc('state', code, t) for t in T]; I = [s['me']['id'] for s in V]
+    M = [i for i in range(n) if V[i]['me']['role'] == 'mafia']; C = [i for i in range(n) if i not in M]
+    for i in C: assert not V[i]['me']['boss'] and not V[i]['me']['muter'] and not [p for p in V[i]['players'] if p['job']], V[i]
+    return M, C, [i for i in M if V[i]['me']['boss']], [i for i in M if V[i]['me']['muter']]
+M, C, B, U = jobs(9, 3); assert len(B) == len(U) == 1 and B != U; B, U = B[0], U[0]; X = [i for i in M if i not in (B, U)][0]
+assert sorted(str(p['job']) for p in rpc('state', code, T[X])['players']) == sorted(['boss', 'mute'] + ['None'] * 7)
+nxt(code, T)
+assert acts(B, None)['status'] == 'bad_pick' and acts(U, None, 999999)['status'] == 'bad_pick' and acts(X, None)['status'] == 'bad_pick'
+acts(U, I[C[1]], I[C[0]]); acts(X, I[C[1]]); acts(B, I[C[2]])                    # اثنين اقترحوا واحد، والزعيم قرر غيره
+s = rpc('state', code, T[B]); assert [p['mmute'] for p in s['players'] if p['id'] == I[U]] == [I[C[0]]] and rpc('state', code, T[C[0]])['me']['muted'] is False
+assert not [p for p in rpc('state', code, T[C[0]])['players'] if p['mmute'] or p['mpick'] or p['muted']]
+for i in C: s = acts(i, I[B], I[C[3]])                                            # المواطن يدز تسكيت: ما ينحسب
+assert s['phase'] == 'dawn' and s['result']['out'] == I[C[2]] and s['result']['mute'] == I[C[0]], s
+nxt(code, T); assert rpc('say', code, T[C[0]], 20, None)['status'] == 'muted' and len(rpc('say', code, T[C[1]], 20, None)['says']) == 1
+nxt(code, T); assert acts(C[0], I[B])['me']['acted'] is True                      # المسكّت يصوّت
+for i in range(9):
+    if i not in (C[0], C[2]): s = acts(i, None if i == B else I[B])
+assert s['result']['out'] == I[B] and s['phase'] == 'verdict', s
+s = rpc('state', code, T[X]); assert s['me']['boss'] and not s['me']['muter'], s    # الوريث: مو مافيا التسكيت
+nxt(code, T); assert not [p for p in rpc('state', code, T[C[0]])['players'] if p['muted']]
+rpc('leave', code, T[X]); s = rpc('state', code, T[U]); assert s['me']['boss'] and s['me']['muter'], s   # بقى وحده: الاثنين
+assert acts(U, None, I[C[0]])['status'] == 'bad_pick'
+s = acts(U, I[C[0]], I[U]); assert s['me']['pick2'] == I[U]; s = nxt(code, T)       # يسكّت نفسه
+assert s['result']['out'] == I[C[0]] and s['result']['mute'] == I[U], s
+# سكّت نفس اللي طلع: ماكو تسكيت. والزعيم ما اختار: اقتراح صاحبه
+M, C, B, U = jobs(7, 2); nxt(code, T); acts(U[0], I[C[0]], I[C[0]]); s = nxt(code, T); assert s['result']['out'] == I[C[0]] and s['result']['mute'] is None, s
+# مافيا وحدة: بالاختيار
+M, C, B, U = jobs(5, 1); assert not B and not U
+M, C, B, U = jobs(5, 1, True); assert B == U == M
+nxt(code, T); s = acts(M[0], I[C[0]], None); s = nxt(code, T); assert s['result']['mute'] is None and s['result']['out'] == I[C[0]]
+# جهاز 3.9: مثل قبل
+M, C, B, U = jobs(7, 2, False, 1); assert not B and not U
+nxt(code, T); acts(M[0], I[C[0]]); acts(M[1], I[C[0]]); assert nxt(code, T)['result']['out'] == I[C[0]]
 # ---- ٣٠٠ لعبة عشوائية: كل لعبة لازم تخلص، ومحد يشوف دور ما إله حق يشوفه
 wins = collections.Counter()
 for g in range(300):
     n = random.randint(4, 15); m = random.randint(1, (n - 1) // 2); po = random.randint(0, 1); nu = random.randint(0, 1)
-    sn = random.randint(0, 1); nu = min(nu, n - m - po); code, T = room(n, m, po, nu, min(sn, n - m - po - nu)); assert rpc('host', code, T[0], 'start')['status'] == 'ok'
+    sn = random.randint(0, 1); nu = min(nu, n - m - po); code, T = room(n, m, po, nu, min(sn, n - m - po - nu), 2, random.random() < .5); assert rpc('host', code, T[0], 'start')['status'] == 'ok'
     for step in range(6000):
         i = random.randrange(n)
         s = rpc('state', code, T[i])
@@ -131,9 +170,9 @@ for g in range(300):
         if s['phase'] == 'end': wins[s['winner']] += 1; break
         for p in s['players']:
             if p['role'] and p['alive'] and not (me['role'] == 'mafia' and p['role'] == 'mafia'): raise SystemExit(('كشف دور', s))
-            if p['mpick'] and me['role'] != 'mafia': raise SystemExit('كشف اختيار المافيا')
+            if (p['mpick'] or p['mmute'] or p['job']) and me['role'] != 'mafia': raise SystemExit('كشف اختيار المافيا')
         if s['phase'] in ('role', 'night', 'vote') and me['alive'] and not me['acted']:
-            rpc('act', code, T[i], s['rev'], random.choice([p['id'] for p in s['players'] if p['alive']] + [None]))
+            rpc('act', code, T[i], s['rev'], random.choice([p['id'] for p in s['players'] if p['alive']] + [None]), random.choice([p['id'] for p in s['players']] + [None]))
         elif random.random() < .15: nxt(code, T)
         elif random.random() < .01: rpc('leave', code, T[i])
     else: raise SystemExit('ما خلصت')

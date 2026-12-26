@@ -1966,6 +1966,52 @@ const CANNED_BANK = (() => {
     if (r.local !== 'ally,ally,demon,sniper' || !r.localRule) throw new Error('موبايل واحد: ' + r.local + r.localRule);
   });
 
+  await step('مافيا: الزعيم والتسكيت — اختيارين بالليل، المسكّت ما يحچي ويصوّت، خيار المافيا الوحدة، وطور الموبايل الواحد', async () => {
+    const r = await page.evaluate(async () => {
+      const out = { calls: [], sets: [] }, wait = ms => new Promise(r => setTimeout(r, ms)), $ = q => document.querySelector(q), T = () => document.body.innerText;
+      const P = (o = {}) => ['أمير', 'سراج', 'علي', 'نور', 'زينب'].map((name, i) => Object.assign({ id: i + 1, name, host: i === 0, alive: true, gone: false, role: i < 2 ? 'mafia' : null, job: null, mpick: null, mmute: null, muted: false, old: false }, o[i + 1]));
+      const me = { id: 1, name: 'أمير', host: true, alive: true, role: 'mafia', boss: false, muter: true, muted: false, acted: false, pick: null, pick2: null, last_save: null, notes: [] };
+      const base = { status: 'ok', code: '12345', rev: 1, game: 1, round: 1, left_ms: 60000, mafia_n: 1, police_n: 1, nurse_n: 1, sniper_n: 0, mute_on: false, day_secs: 180, result: null, winner: null, done: 0, alive: 5, says: [], players: P(), me };
+      let cur = Object.assign({}, base, { phase: 'lobby', round: 0, left_ms: null }), rev = 1;
+      const real = window.confirm; window.confirm = () => true;
+      window.__rpcMock = Object.assign({}, window.__rpcMock, {
+        tajammo_mafia_create: async () => ({ data: cur, error: null }), tajammo_mafia_state: async () => ({ data: cur, error: null }),
+        tajammo_mafia_host: async p => { out.sets.push(p.p_args.mute); cur = Object.assign({}, cur, { mute_on: p.p_args.mute }); return { data: cur, error: null }; },
+        tajammo_mafia_act: async p => { out.calls.push([p.p_pick, p.p_mute]); cur = Object.assign({}, cur, { me: Object.assign({}, cur.me, { acted: true, pick: p.p_pick, pick2: p.p_mute === undefined ? null : p.p_mute }) }); return { data: cur, error: null }; },
+        tajammo_mafia_leave: async () => ({ data: { status: 'ok' }, error: null }) });
+      const show = async o => { cur = Object.assign({}, base, { rev: ++rev }, o); await mafiaRefresh(); if (renderFailed) out.failed = JSON.stringify(o); };
+      goto('hub'); openMafia(); mafia.name = 'أمير'; await mafiaEnter('create');
+      $('#mf-muteon').click(); await wait(50); $('[data-k="police"][data-v="2"]').click(); await wait(50);
+      await show({ phase: 'lobby', mafia_n: 2 }); out.two = !$('#mf-muteon') && T().includes('مافيا التسكيت');
+      await show({ phase: 'role', mafia_n: 2, players: P({ 1: { job: 'mute' }, 2: { job: 'boss' } }) }); $('#mf-show').click();
+      out.role = T().includes('أنت مافيا التسكيت') && T().includes('سراج (🎩 زعيم المافيا)');
+      await show({ phase: 'night', mafia_n: 2, players: P({ 1: { job: 'mute' }, 2: { job: 'boss', mpick: 3 } }) });
+      out.sees = T().includes('اختاره: سراج 🎩'); out.lock = $('#mf-send').disabled;
+      $('[data-mute="2"]').click(); $('#mf-send').click(); await wait(50);
+      $('[data-pick="4"]').click(); $('[data-mute="1"]').click(); await mafiaRefresh(); $('#mf-send').click(); await wait(50);
+      await show({ phase: 'night', me: Object.assign({}, me, { boss: true }) }); $('[data-mute="0"]').click(); out.lock2 = $('#mf-send').disabled;
+      $('[data-pick="3"]').click(); $('#mf-send').click(); await wait(50);
+      await show({ phase: 'night', me: Object.assign({}, me, { boss: true, muter: false }), players: P({ 1: { job: 'boss' }, 2: { job: 'mute', mmute: 5 } }) });
+      out.boss = T().includes('أنت الزعيم') && T().includes('راح يتسكّت') && !$('[data-mute]');
+      const res = { kind: 'night', out: null, saved: true, mute: 5 };
+      await show({ phase: 'dawn', result: res, players: P({ 5: { muted: true } }) }); out.dawn = T().includes('زينب مسكّت بهالنقاش');
+      await show({ phase: 'day', result: res, players: P({ 5: { muted: true } }) }); out.talk = !!$('[data-say]');
+      await show({ phase: 'day', result: res, me: Object.assign({}, me, { muted: true }), players: P({ 1: { muted: true } }) }); out.quiet = !$('[data-say]') && T().includes('المافيا سكّتتك');
+      await show({ phase: 'vote', result: res, me: Object.assign({}, me, { muted: true }), players: P({ 1: { muted: true } }) }); out.vote = !!$('#mf-send');
+      await show({ phase: 'end', winner: 'mafia', result: res, players: P({ 1: { job: 'mute' }, 2: { job: 'boss' } }) }); out.end = T().includes('زعيم المافيا');
+      goto('hub'); window.confirm = real; localStorage.removeItem('tajammo.mafiaName.v1');
+      state.shdPlayerNames = ['أ', 'ب', 'ج', 'د', 'هـ']; state.shdDemonCount = 2; goto('shd-roles'); $('#shd-start').click();
+      out.local = state.shdPlayers.filter(p => p.job).map(p => p.role + p.job).sort().join();
+      state.shdRevealIndex = state.shdPlayers.findIndex(p => p.job === 'mute'); state.shdRevealShown = true; render(); out.localRule = T().includes('أنت مافيا التسكيت') && T().includes('تسكّت واحد');
+      state.shdDemonCount = 1; goto('shd-roles'); $('#shd-mute').click(); $('#shd-start').click(); out.local1 = state.shdPlayers.filter(p => p.job).map(p => p.job).join();
+      state.shdPlayerNames = []; state.shdPlayers = []; state.shdMuteOn = false; goto('hub');
+      return out;
+    });
+    if (JSON.stringify(r.calls) !== '[[null,2],[4,1],[3,null]]' || JSON.stringify(r.sets) !== '[true,true]') throw new Error('المرسل: ' + JSON.stringify([r.calls, r.sets]));
+    for (const k of ['two', 'role', 'sees', 'lock', 'lock2', 'boss', 'dawn', 'talk', 'quiet', 'vote', 'end', 'localRule']) if (r[k] !== true) throw new Error(k + ': ' + JSON.stringify(r));
+    if (r.failed || r.local !== 'demonboss,demonmute' || r.local1 !== 'both') throw new Error(JSON.stringify(r));
+  });
+
   await step('كل بطاقة تفتح شاشتها', async () => {
     const r = await page.evaluate(() => {
       const out = {};

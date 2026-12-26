@@ -116,6 +116,7 @@ const state = {
   shdDoctorCount: 0,
   shdPoliceCount: 0,
   shdSniperCount: 0,
+  shdMuteOn: false,
   shdRevealIndex: 0,
   shdRevealShown: false,
   shdWinner: null,
