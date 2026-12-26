@@ -26,6 +26,7 @@ create table if not exists public.tajammo_mafia_rooms (
   day_secs   smallint not null default 180,
   result     jsonb,                               -- نتيجة الليل أو التصويت (اللي يشوفها الكل)
   winner     text check (winner in ('mafia','town')),
+  says       jsonb not null default '[]',         -- جمل النقاش الجاهزة: {n, by, k, to} (رقم الجملة، بلا نص)
   created_at timestamptz not null default now(),
   touched_at timestamptz not null default now()
 );
@@ -46,6 +47,7 @@ create table if not exists public.tajammo_mafia_players (
   last_save  bigint,                              -- الممرض: منو حمى الليلة اللي فاتت
   notes      jsonb not null default '[]',         -- الشرطي: نتايج كشفه
   seen_at    timestamptz not null default now(),
+  said_at    timestamptz,
   unique (room_id, token_hash)
 );
 
@@ -78,6 +80,7 @@ begin
   update public.tajammo_mafia_players set acted = false, pick = null where room_id = p_room;
   update public.tajammo_mafia_rooms
      set phase = p_phase, rev = rev + 1, touched_at = now(),
+         says = case when p_phase = 'vote' then says else '[]' end,
          deadline = case when p_secs is null then null else now() + make_interval(secs => p_secs) end
    where id = p_room;
 end $$;
@@ -214,6 +217,7 @@ begin
     'mafia_n', r.mafia_n, 'police_n', r.police_n, 'nurse_n', r.nurse_n, 'day_secs', r.day_secs,
     'result', case when r.phase in ('dawn', 'day', 'vote', 'verdict', 'end') then r.result end,
     'winner', case when r.phase = 'end' then r.winner end,
+    'says', case when r.phase in ('day', 'vote') then r.says else '[]' end,
     'done', (select count(*) from public.tajammo_mafia_players where room_id = p_room and alive and acted),
     'alive', (select count(*) from public.tajammo_mafia_players where room_id = p_room and alive),
     'me', jsonb_build_object('id', me.id, 'name', me.name, 'host', me.is_host, 'alive', me.alive,
@@ -360,6 +364,34 @@ begin
   update public.tajammo_mafia_players set acted = true, pick = p_pick where id = me.id;
   perform public.tajammo_mafia_tick(me.room_id);
   return public.tajammo_mafia_view(me.room_id, me.id);
+end $$;
+
+-- جملة جاهزة وقت النقاش (رقم بس — النص بالتطبيق، فماكو كتابة حرة). ١..١٩ عن لاعب، ٢٠..٣٩ عامة
+create or replace function public.tajammo_mafia_say(p_code text, p_token text, p_k integer, p_to bigint) returns jsonb
+language plpgsql security definer set search_path to '' as $$
+declare
+  me public.tajammo_mafia_players%rowtype;
+  r  public.tajammo_mafia_rooms%rowtype;
+begin
+  me := public.tajammo_mafia_auth(p_code, p_token);
+  if me.id is null then return jsonb_build_object('status', 'not_found'); end if;
+  perform public.tajammo_mafia_tick(me.room_id);
+  select * into r  from public.tajammo_mafia_rooms where id = me.room_id;
+  select * into me from public.tajammo_mafia_players where id = me.id;
+  if r.phase <> 'day' or not me.alive then return public.tajammo_mafia_view(r.id, me.id); end if;
+  if p_k is null or p_k not between 1 and 39 or (p_k < 20) <> (p_to is not null)
+     or (p_to is not null and (p_to = me.id or not exists (
+           select 1 from public.tajammo_mafia_players where id = p_to and room_id = r.id and alive))) then
+    return jsonb_build_object('status', 'bad_input');
+  end if;
+  if me.said_at > now() - interval '1.5 seconds' then return jsonb_build_object('status', 'too_fast'); end if;
+  update public.tajammo_mafia_players set said_at = now() where id = me.id;
+  -- آخر ٤٠ جملة
+  update public.tajammo_mafia_rooms
+     set says = (case when jsonb_array_length(says) >= 40 then says - 0 else says end)
+                || jsonb_build_object('n', coalesce((says->-1->>'n')::integer, 0) + 1, 'by', me.id, 'k', p_k, 'to', p_to)
+   where id = r.id;
+  return public.tajammo_mafia_view(r.id, me.id);
 end $$;
 
 -- أزرار الكيم ماستر: settings | start | next | again | kick

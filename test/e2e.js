@@ -1875,6 +1875,7 @@ const CANNED_BANK = (() => {
       window.__rpcMock = Object.assign({}, window.__rpcMock, {
         tajammo_mafia_create: async () => ({ data: cur, error: null }), tajammo_mafia_state: async () => ({ data: cur, error: null }),
         tajammo_mafia_act: async p => { out.calls.push(p.p_pick); cur = Object.assign({}, cur, { me: Object.assign({}, cur.me, { acted: true, pick: p.p_pick }) }); return { data: cur, error: null }; },
+        tajammo_mafia_say: async p => { (out.said = out.said || []).push([p.p_k, p.p_to]); cur = Object.assign({}, cur, { says: (cur.says || []).concat({ n: 1, by: 2, k: p.p_k, to: p.p_to }, { n: 2, by: 2, k: 39, to: null }) }); return { data: cur, error: null }; },
         tajammo_mafia_leave: async () => { out.left = true; return { data: { status: 'ok' }, error: null }; } });
       goto('hub'); document.querySelector('#card-shd').click();
       document.querySelector('#mf-create').click(); out.noName = document.body.innerText.includes('اكتب اسمك');
@@ -1894,6 +1895,12 @@ const CANNED_BANK = (() => {
           out.kept = document.querySelector('[data-pick="3"]').classList.contains('on');
           document.querySelector('#mf-send').click(); await new Promise(r => setTimeout(r, 50));
         }
+        if (phase === 'day') {
+          out.phrases = Object.keys(MAFIA_SAY).every(k => (k < 20) === MAFIA_SAY[k].includes('{n}'));
+          document.querySelector('[data-say="20"]').click(); await new Promise(r => setTimeout(r, 50));
+          document.querySelector('[data-to="2"]').click(); document.querySelector('[data-say="1"]').click(); await new Promise(r => setTimeout(r, 50));
+          out.feed = document.querySelectorAll('.mf-say').length;
+        }
         if (phase === 'vote') { document.querySelector('[data-pick="0"]').click(); document.querySelector('#mf-send').click(); await new Promise(r => setTimeout(r, 50)); }
       }
       out.xss = !!window.__x;
@@ -1907,6 +1914,7 @@ const CANNED_BANK = (() => {
     for (const k in want) if (r.ads[k] !== want[k]) throw new Error('البانر بمرحلة ' + k + ': ' + r.ads[k]);
     if (!r.kept) throw new Error('اختيار اللاعب ضاع ويّا التحديث');
     if (JSON.stringify(r.calls) !== '[3,null]') throw new Error('الاختيارات المرسلة: ' + JSON.stringify(r.calls));
+    if (!r.phrases || r.feed !== 2 || JSON.stringify(r.said) !== '[[20,null],[1,2]]') throw new Error('جمل النقاش: ' + JSON.stringify([r.phrases, r.feed, r.said]));
     if (r.xss) throw new Error('اسم اللاعب انحط كـHTML');
     if (!r.left || r.poll || r.saved) throw new Error('الطلعة ما نظّفت: ' + JSON.stringify([r.left, r.poll, r.saved]));
   });

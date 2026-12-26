@@ -1297,3 +1297,13 @@
   .mf-skip{width:100%; margin-top:8px; min-height:46px;}
   .mf-mates{margin:10px 0; padding:10px; border-radius:12px; border:1px solid var(--rose);}
   .mf-mine > div{margin-top:10px; line-height:1.8;}
+  .mf-feed{display:grid; gap:6px; margin-top:10px; max-height:230px; overflow-y:auto;}
+  .mf-say{padding:7px 12px; border-radius:12px; background:var(--panel-2); border:1px solid var(--line); overflow-wrap:anywhere;}
+  .mf-say.me{border-color:var(--gold);}
+  .mf-say small{display:block; font-size:12px; color:var(--muted);}
+  .mf-phrases{display:flex; flex-wrap:wrap; gap:7px; margin-top:12px;}
+  .mf-phrase{min-height:44px; padding:8px 14px; border-radius:22px; border:1px solid var(--line); background:var(--panel-2);
+    color:var(--ivory); font:inherit; font-size:14.5px; cursor:pointer; overflow-wrap:anywhere;}
+  .mf-phrase.name{font-weight:700;}
+  .mf-phrase.on{border-color:var(--gold); background:rgba(212,168,87,0.18);}
+  .mf-phrase:disabled{opacity:.5;}

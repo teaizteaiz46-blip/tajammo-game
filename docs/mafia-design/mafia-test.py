@@ -3,7 +3,7 @@ import psycopg2, sys, json, secrets, random, collections
 db = psycopg2.connect(sys.argv[1]); db.autocommit = True; c = db.cursor()
 ow = psycopg2.connect(sys.argv[2]); ow.autocommit = True; o = ow.cursor()
 def rpc(f, *a):
-    c.execute(f"select public.tajammo_mafia_{f}({','.join(['%s']*len(a))})", a); return c.fetchone()[0]
+    c.execute(f"select public.tajammo_mafia_{f}({','.join('%s' for i in range(len(a)))})", a); return c.fetchone()[0]
 tok = lambda: secrets.token_hex(32)
 def room(n, m, po, nu):
     T = [tok() for _ in range(n)]
@@ -49,11 +49,21 @@ act(0, I[3]); act(1, I[0]); act(2, I[3]); act(3, I[0]); act(4, I[0]); s = act(5,
 assert s['phase'] == 'dawn' and s['result']['saved'] and s['result']['out'] is None, s
 p = rpc('state', code, T[1]); assert p['me']['notes'][0]['mafia'] is True
 assert rpc('state', code, T[3])['me']['notes'] == []
-assert nxt(code, T)['phase'] == 'day'; assert nxt(code, T)['phase'] == 'vote'
+assert nxt(code, T)['phase'] == 'day'
+say = lambda i, k, to=None: rpc('say', code, T[i], k, to)
+s = say(3, 1, I[0]); assert [(x['by'], x['k'], x['to']) for x in s['says']] == [(I[3], 1, I[0])], s
+assert say(3, 20)['status'] == 'too_fast'
+for a in ((1, 1, None), (1, 20, I[0]), (1, 1, I[1]), (1, 40, None), (1, 1, 999999)): assert say(*a)['status'] == 'bad_input', a
+assert len(say(1, 21)['says']) == 2 and rpc('state', code, T[0])['says'][1]['n'] == 2
+for _ in range(45):
+    o.execute("update tajammo_mafia_players set said_at=null where id=%s", (I[2],)); s = say(2, 20)
+assert len(s['says']) == 40 and s['says'][-1]['n'] == 47
+assert nxt(code, T)['phase'] == 'vote'
 # تعادل: محد يطلع
 act(0, I[3]); act(1, I[0]); act(2, I[0]); act(3, None); act(4, I[3]); s = act(5, None)
 assert s['phase'] == 'verdict' and s['result']['tie'] and s['result']['out'] is None, s
 assert len(s['result']['votes']) == 6
+assert say(1, 20)['says'] == []
 assert nxt(code, T)['round'] == 2
 assert act(2, I[3])['status'] == 'bad_pick'                       # نفس الشخص ليلتين
 old = rpc('state', code, T[0])['rev']

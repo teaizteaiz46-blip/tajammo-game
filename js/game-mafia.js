@@ -31,11 +31,20 @@ const MAFIA_MSG = {
   not_host: 'بس الكيم ماستر يكدر يسوي هاي',
   few_players: 'لازم ٤ لاعبين على الأقل',
   bad_roles: 'الأدوار أكثر من اللازم على هالعدد — قلّلها',
+  too_fast: 'على كيفك — ثانية بين جملة وجملة',
   bad_pick: 'ما تكدر تختار هذا — اختار غيره',
   network: 'تعذّر الاتصال — تأكد من الإنترنت'
 };
+/* جمل النقاش الجاهزة — للي يلعبون وهم بعيدين. نرسل الرقم بس (الترتيب ما يتغيّر: نسخ قديمة تقراه).
+   ١..١٩ عن لاعب ({n} = اسمه)، ٢٠..٣٩ عامة. بلا كتابة حرة، فماكو شي يحتاج مراقبة */
+const MAFIA_SAY = {
+  1: 'أشك بـ {n}', 2: 'أثق بـ {n}', 3: 'كلام {n} مو مقنع', 4: '{n} ليش هالسكوت؟', 5: 'أتفق ويّا {n}',
+  6: 'صوّتوا على {n}', 7: 'كشفت {n}: مافيا 🕵️', 8: 'كشفت {n}: مو مافيا ✅',
+  20: 'مو آني! 😤', 21: 'آني مواطن 🙂', 22: 'آني الشرطي 👮', 23: 'آني الممرض 💉', 24: 'شنو الدليل؟',
+  25: 'ما عندي فكرة 🤷', 26: 'لا تستعجلون', 27: 'خلونا نصوّت 🗳️', 28: '😂😂'
+};
 const mafia = { s: null, code: '', token: '', name: '', join: '', err: '', busy: false, showRole: false,
-                sel: null, reported: {}, poll: null, tick: null, endAt: 0, asking: false, seq: 0, offline: false,
+                sel: null, sayTo: null, reported: {}, poll: null, tick: null, endAt: 0, asking: false, seq: 0, offline: false,
                 key: '', streakGame: 0 };
 
 /* ---------------- أدوات ---------------- */
@@ -178,7 +187,7 @@ function mafiaApply(r){
 /* ترجع true إذا أكو شي يبين تغيّر (غير الوقت) — حتى ما نرسم الشاشة كل ثانيتين على الفاضي */
 function mafiaTake(r){
   const prev = mafia.s;
-  if(!prev || prev.rev !== r.rev){ mafia.sel = null; mafia.showRole = false; mafia.err = ''; }
+  if(!prev || prev.rev !== r.rev){ mafia.sel = null; mafia.sayTo = null; mafia.showRole = false; mafia.err = ''; }
   mafia.s = r;
   mafia.endAt = r.left_ms === null ? 0 : Date.now() + r.left_ms;
   if(r.phase === 'end' && mafia.streakGame !== r.game){
@@ -289,6 +298,7 @@ function renderMafiaRoom(){
                  vote: mafiaVote, verdict: mafiaResult, end: mafiaEnd }[s.phase];
   w.appendChild(body(s));
   if(mafiaPlaying()){
+    if(s.phase === 'day' || s.phase === 'vote') w.appendChild(mafiaTalk(s));
     if(s.phase !== 'role') w.appendChild(mafiaMine(s));
     w.appendChild(mafiaRoster(s));
     if(s.me.host) w.appendChild(mafiaNextBtn(s));
@@ -419,6 +429,38 @@ function mafiaDay(s){
   const t = mafiaResultText(s);
   return el(`<div class="panel mf-center">${mafiaHead('💬', 'وقت النقاش', s.me.alive ? 'احچوا بيناتكم: منو تتوقعون المافيا؟ بعدها التصويت.' : 'أنت طلعت من اللعبة — تفرّج وانت ساكت 🤐')}
     <div class="mf-hint">آخر ليلة: ${t.t}</div></div>`);
+}
+function mafiaSayText(x){
+  const t = MAFIA_SAY[x.k];
+  return t ? escapeHtml(t).split('{n}').join('<b>' + escapeHtml(x.to ? mafiaName(x.to) : '') + '</b>') : '';
+}
+/* شنو انحچى (الأحدث فوگ) */
+function mafiaFeed(s){
+  const says = (s.says || []).filter(x => MAFIA_SAY[x.k]).slice().reverse();
+  return says.length ? `<div class="mf-feed" aria-live="polite">${says.map(x =>
+    `<div class="mf-say ${x.by === s.me.id ? 'me' : ''}"><small>${escapeHtml(mafiaName(x.by))}</small><span>${mafiaSayText(x)}</span></div>`).join('')}</div>` : '';
+}
+function mafiaTalk(s){
+  const feed = mafiaFeed(s);
+  if(s.phase !== 'day' || !s.me.alive) return feed ? el(`<div class="panel"><div class="section-title" style="font-size:15px;">النقاش</div>${feed}</div>`) : el('<div hidden></div>');
+  const to = s.players.find(p => p.id === mafia.sayTo && p.alive);
+  const btn = k => `<button class="mf-phrase" data-say="${k}" ${mafia.busy ? 'disabled' : ''}>${mafiaSayText({ k, to: to && k < 20 ? to.id : null })}</button>`;
+  const keys = Object.keys(MAFIA_SAY).map(Number);
+  const w = el(`<div class="panel"><div class="section-title" style="font-size:15px;">بعيدين؟ احچوا من هنا</div>
+    ${feed || '<div class="mf-hint">اضغط جملة وتطلع للكل</div>'}
+    <div class="mf-phrases">${keys.filter(k => k >= 20).map(btn).join('')}</div>
+    <div class="mf-hint">أو احچي عن لاعب:</div>
+    <div class="mf-phrases">${s.players.filter(p => p.alive && p.id !== s.me.id).map(p =>
+      `<button class="mf-phrase name ${to && to.id === p.id ? 'on' : ''}" data-to="${p.id}" aria-pressed="${!!(to && to.id === p.id)}">${escapeHtml(p.name)}</button>`).join('')}</div>
+    ${to ? `<div class="mf-phrases mf-about">${keys.filter(k => k < 20).map(btn).join('')}</div>` : ''}</div>`);
+  w.querySelectorAll('[data-to]').forEach(b => b.addEventListener('click', () => {
+    const id = Number(b.dataset.to); mafia.sayTo = mafia.sayTo === id ? null : id; render();
+  }));
+  w.querySelectorAll('[data-say]').forEach(b => b.addEventListener('click', () => {
+    const k = Number(b.dataset.say);
+    mafiaDo('say', { p_k: k, p_to: k < 20 ? mafia.sayTo : null });
+  }));
+  return w;
 }
 
 /* دوري: مخفي، ويبين بضغطة — وينخفي وحده بكل مرحلة */
