@@ -293,6 +293,16 @@
       </div>
       <div id="m-r-list"></div>
 
+      <!-- بلاغات أسماء «مافيا»: الاسم مكتوب للغرفة بس وما مربوط بحساب -->
+      <div class="card">
+        <h2>🕵️ بلاغات أسماء «مافيا» <span class="tiny" id="m-mf-count"></span></h2>
+        <div class="hint">
+          الاسم يكتبه اللاعب للغرفة بس، بلا حساب، والغرفة تنمسح لحالها — فالإجراء هو <b>منع الكلمة</b> حتى ما تنكتب مرة ثانية.
+          «🚫 امنع كلمة» ينقل الاسم لبطاقة (ج) تحت: خلّي الكلمة المسيئة بس، عاين، وأضف. بعدها ارجع واضغط «✓ انحل».
+        </div>
+        <div id="m-mf-list"></div>
+      </div>
+
       <div class="gate-grid">
         <!-- (ج) كلمة ممنوعة -->
         <div class="card">
@@ -1550,14 +1560,20 @@ function modErrText(error){
 async function loadModSummary(showErr){
   if(role !== 'admin') return false;
   const seq = ++modSSeq;
-  const { data, error } = await sb.rpc('tajammo_admin_mod_summary');
+  const [{ data, error }] = await Promise.all([sb.rpc('tajammo_admin_mod_summary'), loadMafiaReports()]);
   if(seq !== modSSeq) return !error;
   if(error){
     renderModHead(null);
     if(showErr) say($('m-msg'), modErrText(error), 'err');
     return false;
   }
-  renderModHead(data && typeof data === 'object' ? data : {});
+  const s = Object.assign({}, data && typeof data === 'object' ? data : {});
+  /* بلاغات مافيا تنحسب بنفس الشارة ونفس وعد الـ٢٤ ساعة */
+  if(modMafia.length){
+    s.open_reports = (+s.open_reports || 0) + modMafia.length;
+    s.oldest_open_report_at = [s.oldest_open_report_at, modMafia[0].first_at].filter(Boolean).sort((a, b) => Date.parse(a) - Date.parse(b))[0];
+  }
+  renderModHead(s);
   return true;
 }
 
@@ -1727,6 +1743,45 @@ $('m-n-list').addEventListener('click', e => {
   const b = e.target.closest('button[data-act]'); if(!b || b.disabled) return;
   const r = modNames[+b.closest('[data-i]').dataset.i];
   if(r) modNameAct(r, b.dataset.act);
+});
+
+/* ─── بلاغات أسماء «مافيا» (docs/mafia-design/mafia-admin.sql) ─── */
+let modMafia = [];
+async function loadMafiaReports(){
+  const { data, error } = await sb.rpc('tajammo_admin_mafia_reports');
+  modMafia = error ? [] : (data && Array.isArray(data.items) ? data.items : []).filter(r => r && r.name);
+  const box = $('m-mf-list');
+  $('m-mf-count').textContent = error ? '' : '(' + arNum(modMafia.length) + ')';
+  if(error){ mPut(box, mEl('div', { class: 'msg err' }, modErrText(error))); return; }
+  if(!modMafia.length){ mPut(box, mEl('div', { class: 'tiny' }, 'ماكو بلاغات مفتوحة 🎉')); return; }
+  mPut(box, ...modMafia.map((r, i) => {
+    const h = modHours(r.first_at);
+    return mEl('div', { class: 'fb-item m-item' },
+      mEl('div', { class: 'm-names' }, '«', mEl('bdi', { dir: 'auto' }, mStr(r.name)), '»'),
+      mEl('div', { class: 'm-line' }, '🚩 ' + arNum(+r.n || 0) + ' بلاغ من ' + arNum(+r.reporters || 0) + ' لاعبين · ',
+        mEl('span', { class: h != null && h >= MOD_LATE_H ? 'm-late' : null }, 'أقدمها من ' + modAge(r.first_at)),
+        r.filtered ? ' · ✅ الفلتر يرفضه هسه' : ''),
+      mEl('div', { class: 'fb-btns' },
+        mEl('button', { class: 'btn btn-sm btn-ghost', 'data-mf': 'dismissed', 'data-i': i }, 'تجاهل'),
+        mEl('button', { class: 'btn btn-sm btn-ghost', 'data-mf': 'ban', 'data-i': i }, '🚫 امنع كلمة'),
+        mEl('button', { class: 'btn btn-sm btn-ghost', 'data-mf': 'handled', 'data-i': i }, '✓ انحل')));
+  }));
+}
+$('m-mf-list').addEventListener('click', async e => {
+  const b = e.target.closest('[data-mf]');
+  if(!b || b.disabled || role !== 'admin') return;
+  const r = modMafia[+b.dataset.i];
+  if(!r) return;
+  if(b.dataset.mf === 'ban'){
+    const t = $('m-term');
+    t.value = r.name; t.dispatchEvent(new Event('input', { bubbles: true })); t.focus();
+    return;
+  }
+  $('m-mf-list').querySelectorAll('button').forEach(x => { x.disabled = true; });
+  const { error } = await sb.rpc('tajammo_admin_mafia_close', { p_name: r.name, p_action: b.dataset.mf });
+  if(error) say($('m-msg'), 'ما انسدّ البلاغ: ' + modErrText(error), 'err');
+  else say($('m-msg'), '✓ انسدّت بلاغات «' + r.name + '»', 'ok');
+  await loadModSummary();
 });
 
 /* ─── (ب) البلاغات ─── */

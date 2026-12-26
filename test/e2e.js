@@ -10260,6 +10260,29 @@ window.supabase = { createClient: function(){
   };
   const gateSetCalls = p => p.evaluate(() => (window.__adminCalls || []).filter(c => c.name === 'tajammo_app_gate_set').map(c => c.params));
 
+  await step('لوحة الإدارة: بلاغات أسماء «مافيا» تنحسب بالشارة، الاسم نص سادة، «امنع كلمة» ينقله لبطاقة المنع، والسد يرسل الاسم والإجراء', async () => {
+    const p = await mkAdminPage('admin', { __modSummary: { pending_names: 0, open_reports: 1, oldest_open_report_at: new Date().toISOString() } });
+    try {
+      await p.evaluate(() => {
+        window.__left = [{ name: '<img src=x onerror=window.__x=1>', n: 3, reporters: 2, first_at: new Date(Date.now() - 13 * 3600e3).toISOString(), filtered: false }];
+        window.__modMock = { tajammo_admin_mafia_reports: () => ({ data: { items: window.__left }, error: null }),
+          tajammo_admin_mafia_close: () => { window.__left = []; return { data: 3, error: null }; } };
+      });
+      await p.click('#tab-btn-m');
+      await p.waitForSelector('[data-mf="ban"]', { timeout: 3000 });
+      const s = await p.evaluate(() => ({ txt: document.getElementById('m-mf-list').textContent, x: !!window.__x,
+        badge: document.getElementById('m-badge').textContent, late: document.getElementById('m-badge').classList.contains('late') }));
+      if (s.x || s.txt.indexOf('<img') === -1) throw new Error('الاسم مو نص سادة');
+      if (s.badge.indexOf('٢') === -1 || !s.late) throw new Error('الشارة: ' + JSON.stringify(s));
+      await p.click('[data-mf="ban"]');
+      if ((await p.inputValue('#m-term')).indexOf('<img') !== 0) throw new Error('الاسم ما انتقل لبطاقة المنع');
+      await p.click('[data-mf="handled"]');
+      await p.waitForFunction(() => document.getElementById('m-mf-list').textContent.indexOf('ماكو بلاغات') !== -1, null, { timeout: 3000 });
+      const c = await p.evaluate(() => window.__adminCalls.filter(c => c.name === 'tajammo_admin_mafia_close').map(c => c.params));
+      if (c.length !== 1 || c[0].p_action !== 'handled' || c[0].p_name.indexOf('<img') !== 0) throw new Error(JSON.stringify(c));
+    } finally { await p.close(); }
+  });
+
   await step('لوحة الإدارة: المشرف يشوف «إجبار التحديث» بالحالة المحفوظة، والحفظ يرسل (p_platform, p_force, p_min) بعد تحذير «لازم تكون منشورة»', async () => {
     const p = await mkAdminPage('admin');
     const dialogs = [];
