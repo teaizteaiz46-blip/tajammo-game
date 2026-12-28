@@ -13528,7 +13528,7 @@ window.supabase = { createClient: function(){
   };
   const ip = await introPage();
 
-  await step('تطلع فوك التطبيق أول ما ينفتح: الرمز + الاسم (١٥ قطعة) والضوه', async () => {
+  await step('تطلع فوك التطبيق أول ما ينفتح: رمز AZ (قطعتين) + الاسم (٧ حروف) والضوه', async () => {
     await ip.waitForTimeout(400);
     const r = await ip.evaluate(() => {
       const el = document.getElementById('az-intro');
@@ -13538,7 +13538,7 @@ window.supabase = { createClient: function(){
     });
     if (!r.el || !r.showing) throw new Error('المقدمة ما طلعت: ' + JSON.stringify(r));
     if (!r.onTop) throw new Error('المقدمة مو فوك التطبيق');
-    if (r.paths !== 16) throw new Error('عدد القطع غلط: ' + r.paths);
+    if (r.paths !== 10) throw new Error('عدد القطع غلط (لازم ٩ + الضوه): ' + r.paths);
   });
 
   await step('البانر ممنوع وقت المقدمة (شاشة بلا محتوى)', async () => {
