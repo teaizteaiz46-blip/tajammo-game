@@ -218,6 +218,9 @@ function bannerSpacePx(){
 }
 
 function bannerBlocked(){
+  /* مقدمة الشركة (js/azaxium-intro.js) بعدها على الشاشة — شاشة بلا محتوى، فماكو بانر.
+     هي تنادي syncBanner() لمن تخلص حتى يرجع */
+  if(typeof azaxiumIntroShowing === 'function' && azaxiumIntroShowing()) return true;
   if(typeof appGateShown === 'function' && appGateShown()) return true;
   if(typeof state === 'undefined') return false;
   if(NO_BANNER_SCREENS.indexOf(state.screen) !== -1) return true;

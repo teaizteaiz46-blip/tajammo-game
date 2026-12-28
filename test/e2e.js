@@ -10739,11 +10739,14 @@ window.supabase = { createClient: function(){
      بلا أي تغيير) ويّا صفحة الفريق على طابور مزيّف بـNode (exposeBinding) */
   console.log('\nصفحة الفريق (staff/)');
 
-  await step('صفحة الفريق: نفس سكربتات التطبيق وبنفس الترتيب (بلا main.js) بين pre.js وstaff.js، البصمات محدّثة، noindex والأيقونات، وwww/ ما بيها staff/', async () => {
+  await step('صفحة الفريق: نفس سكربتات التطبيق وبنفس الترتيب (بلا main.js ولا مقدمة الشركة) بين pre.js وstaff.js، البصمات محدّثة، noindex والأيقونات، وwww/ ما بيها staff/', async () => {
     const appHtml = fs.readFileSync(path.join(__dirname, '..', 'index.html'), 'utf8');
     const html = fs.readFileSync(path.join(STAFF_DIR, 'index.html'), 'utf8');
     const srcs = h => Array.from(h.matchAll(/<script\b[^>]*\bsrc="([^"]+)"/g), m => m[1]);
-    const app = srcs(appHtml), got = srcs(html);
+    /* مقدمة الشركة (js/azaxium-intro.js) للتطبيق بس — صفحة الفريق ما تحتاجها، مثل main.js */
+    const INTRO = 'js/azaxium-intro.js';
+    const app = srcs(appHtml).filter(s => s !== INTRO), got = srcs(html);
+    if (got.some(s => s.includes('azaxium-intro'))) throw new Error('صفحة الفريق ما تحتاج مقدمة الشركة');
     if (app[app.length - 1] !== 'js/main.js') throw new Error('آخر سكربت بالتطبيق مو main.js: ' + app[app.length - 1]);
     /* supabase: من unpkg (هسه) أو نسخة محلية (فرع اللعب بلا نت يحطها بـjs/vendor/) — صفحة الفريق لازم نفسها */
     const sbLocal = /^js\/vendor\/supabase[\w.-]*\.js$/.test(app[0]);
@@ -13505,6 +13508,91 @@ window.supabase = { createClient: function(){
   await step('ماكو أخطاء جافاسكربت بصفحات «بلا نت»', async () => {
     if (offErrors.length) throw new Error(offErrors.join(' | '));
   });
+
+  /* ---------- مقدمة الشركة (js/azaxium-intro.js) ----------
+     كل التستات فوك تشتغل بـ navigator.webdriver = true فالمقدمة ما تطلع بيها.
+     هنا بس نخليه false (مثل جهاز حقيقي) ونفحص إنها تطلع، تمنع البانر، وتنشال وحدها. */
+  console.log('\nمقدمة الشركة AZAXIUM');
+  const introCtx = await browser.newContext({ viewport: { width: 390, height: 844 } });
+  await introCtx.addInitScript(() => {
+    Object.defineProperty(Navigator.prototype, 'webdriver', { get: () => false });
+    try { localStorage.setItem('tajammo.feedbackIntroSeen', '1'); } catch (e) {}
+  });
+  await introCtx.route('**/*', routeAll);
+  const introErrors = [];
+  const introPage = async (q) => {
+    const p = await introCtx.newPage();
+    p.on('pageerror', e => introErrors.push(e.message));
+    await p.goto(BASE + (q || ''), { waitUntil: 'domcontentloaded' });
+    return p;
+  };
+  const ip = await introPage();
+
+  await step('تطلع فوك التطبيق أول ما ينفتح: الرمز + الاسم (١٥ قطعة) والضوه', async () => {
+    await ip.waitForTimeout(400);
+    const r = await ip.evaluate(() => {
+      const el = document.getElementById('az-intro');
+      const top = document.elementFromPoint(innerWidth / 2, innerHeight / 2);
+      return { el: !!el, onTop: !!(el && el.contains(top)), showing: azaxiumIntroShowing(),
+               paths: el ? el.querySelectorAll('path').length : 0 };
+    });
+    if (!r.el || !r.showing) throw new Error('المقدمة ما طلعت: ' + JSON.stringify(r));
+    if (!r.onTop) throw new Error('المقدمة مو فوك التطبيق');
+    if (r.paths !== 16) throw new Error('عدد القطع غلط: ' + r.paths);
+  });
+
+  await step('البانر ممنوع وقت المقدمة (شاشة بلا محتوى)', async () => {
+    if (!(await ip.evaluate(() => bannerBlocked()))) throw new Error('bannerBlocked() رجّعت false والمقدمة ظاهرة');
+  });
+
+  await step('تنشال وحدها بعد ~٣٫٤ ثانية والتطبيق يشتغل عادي', async () => {
+    await ip.waitForSelector('#az-intro', { state: 'detached', timeout: 8000 });
+    if (await ip.evaluate(() => azaxiumIntroShowing())) throw new Error('azaxiumIntroShowing() بعدها true');
+    await ip.click('#card-cat');
+    await ip.waitForSelector('#ct-new', { timeout: 15000 });
+  });
+
+  await step('مرة وحدة بكل فتحة: تحديث الصفحة ما يعيدها', async () => {
+    await ip.goto(BASE, { waitUntil: 'domcontentloaded' });
+    await ip.waitForTimeout(300);
+    if (await ip.$('#az-intro')) throw new Error('رجعت تطلع بنفس الجلسة');
+  });
+  await ip.close();
+
+  await step('ضغطة على الشاشة تعدّيها', async () => {
+    const ctx2 = await browser.newContext({ viewport: { width: 390, height: 844 } });
+    await ctx2.addInitScript(() => Object.defineProperty(Navigator.prototype, 'webdriver', { get: () => false }));
+    await ctx2.route('**/*', routeAll);
+    const p = await ctx2.newPage();
+    p.on('pageerror', e => introErrors.push(e.message));
+    try {
+      await p.goto(BASE, { waitUntil: 'domcontentloaded' });
+      await p.waitForSelector('#az-intro', { timeout: 5000 });
+      await p.waitForTimeout(500);
+      const t0 = Date.now();
+      await p.mouse.click(195, 422);
+      await p.waitForSelector('#az-intro', { state: 'detached', timeout: 2000 });
+      if (Date.now() - t0 > 1500) throw new Error('بطيئة بعد الضغطة');
+    } finally { await ctx2.close(); }
+  });
+
+  await step('?nointro يشيلها', async () => {
+    const ctx3 = await browser.newContext();
+    await ctx3.addInitScript(() => Object.defineProperty(Navigator.prototype, 'webdriver', { get: () => false }));
+    await ctx3.route('**/*', routeAll);
+    const p = await ctx3.newPage();
+    try {
+      await p.goto(BASE + '?nointro', { waitUntil: 'domcontentloaded' });
+      await p.waitForTimeout(300);
+      if (await p.$('#az-intro')) throw new Error('طلعت ويّا ?nointro');
+      if ((await p.evaluate(() => typeof azaxiumIntroShowing)) !== 'undefined') throw new Error('انعرّفت azaxiumIntroShowing');
+    } finally { await ctx3.close(); }
+  });
+
+  await step('ماكو أخطاء جافاسكربت بالمقدمة', async () => {
+    if (introErrors.length) throw new Error(introErrors.join(' | '));
+  });
+  await introCtx.close();
 
   console.log('\nأخطاء جافاسكربت غير متوقعة');
   if (errors.length) { console.log('  ✗ ' + errors.join('\n  ')); fail++; }
